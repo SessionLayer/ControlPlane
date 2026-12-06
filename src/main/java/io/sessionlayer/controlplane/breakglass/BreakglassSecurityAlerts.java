@@ -1,5 +1,6 @@
 package io.sessionlayer.controlplane.breakglass;
 
+import io.sessionlayer.controlplane.observability.SecurityAlertMetrics;
 import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -14,13 +15,17 @@ public class BreakglassSecurityAlerts {
 	private static final Logger LOG = LoggerFactory.getLogger(BreakglassSecurityAlerts.class);
 
 	private final List<BreakglassSecurityAlertSink> sinks;
+	private final SecurityAlertMetrics metrics;
 
-	public BreakglassSecurityAlerts(List<BreakglassSecurityAlertSink> sinks) {
+	public BreakglassSecurityAlerts(List<BreakglassSecurityAlertSink> sinks, SecurityAlertMetrics metrics) {
 		this.sinks = sinks;
+		this.metrics = metrics;
 	}
 
+	// Counted before any sink runs, so the page survives a sink that fails.
 	public Mono<Void> authenticated(String identity, UUID nodeId, String sourceIp, String method) {
-		return Flux.fromIterable(sinks)
+		return Mono.fromRunnable(() -> metrics.alertRaised(SecurityAlertMetrics.BREAKGLASS_AUTHENTICATED))
+				.thenMany(Flux.fromIterable(sinks))
 				.flatMap(sink -> sink.authenticated(identity, nodeId, sourceIp, method).onErrorResume(failed -> {
 					LOG.error(
 							"SECURITY: break-glass alert sink {} FAILED for identity {} ({}) - authentication stands "
