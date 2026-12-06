@@ -32,6 +32,9 @@ recording:
     region: "eu-west-1"
     bucket: "sessionlayer-recordings"
     pathStyleAccess: true
+    tls:
+      caBundle:
+        existingConfigMap: "worm-store-ca"
 
 oidc:
   enabled: true

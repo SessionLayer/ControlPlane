@@ -24,6 +24,9 @@ data:
   SESSIONLAYER_RECORDING_WORM_REGION: {{ .Values.recording.worm.region | quote }}
   SESSIONLAYER_RECORDING_WORM_BUCKET: {{ .Values.recording.worm.bucket | quote }}
   SESSIONLAYER_RECORDING_WORM_PATH_STYLE_ACCESS: {{ .Values.recording.worm.pathStyleAccess | quote }}
+  {{- if .Values.recording.worm.tls.caBundle.existingConfigMap }}
+  SESSIONLAYER_RECORDING_WORM_TLS_CA_FILE: "/etc/sessionlayer/worm-ca/ca.pem"
+  {{- end }}
 
   SESSIONLAYER_OIDC_ENABLED: {{ .Values.oidc.enabled | quote }}
   {{- if .Values.oidc.enabled }}

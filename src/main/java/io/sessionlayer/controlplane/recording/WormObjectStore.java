@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
+import javax.net.ssl.TrustManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -19,6 +20,7 @@ import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.http.apache5.Apache5HttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
@@ -71,6 +73,11 @@ public class WormObjectStore implements RecordingStore {
 		if (endpoint != null) {
 			clientBuilder.endpointOverride(endpoint);
 			presignerBuilder.endpointOverride(endpoint);
+		}
+		// The presigner opens no connection, so only the client needs the trust.
+		TrustManager[] trust = WormTlsTrust.forProperties(properties);
+		if (trust != null) {
+			clientBuilder.httpClientBuilder(Apache5HttpClient.builder().tlsTrustManagersProvider(() -> trust));
 		}
 		this.s3 = clientBuilder.build();
 		this.presigner = presignerBuilder.build();

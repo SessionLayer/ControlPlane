@@ -102,6 +102,11 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.recording.worm.tls.caBundle.existingConfigMap }}
+            - name: worm-ca
+              mountPath: /etc/sessionlayer/worm-ca
+              readOnly: true
+            {{- end }}
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -109,6 +114,14 @@ spec:
         - name: tmp
           emptyDir:
             {{- toYaml .Values.tmpVolume | nindent 12 }}
+        {{- with .Values.recording.worm.tls.caBundle.existingConfigMap }}
+        - name: worm-ca
+          configMap:
+            name: {{ . }}
+            items:
+              - key: {{ $.Values.recording.worm.tls.caBundle.key }}
+                path: ca.pem
+        {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

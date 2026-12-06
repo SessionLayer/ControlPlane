@@ -80,7 +80,21 @@
             "endpoint": { "type": "string", "pattern": "^$|^https?://" },
             "region": { "type": "string", "minLength": 1 },
             "bucket": { "type": "string", "minLength": 1 },
-            "pathStyleAccess": { "type": "boolean" }
+            "pathStyleAccess": { "type": "boolean" },
+            "tls": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "caBundle": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "existingConfigMap": { "type": "string" },
+                    "key": { "type": "string", "minLength": 1 }
+                  }
+                }
+              }
+            }
           }
         }
       }

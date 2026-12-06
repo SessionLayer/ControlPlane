@@ -252,6 +252,21 @@ jobs:
             *) echo "::error::image.digest did not win over image.tag: $ref"; exit 1 ;;
           esac
 
+          # A store behind a private CA: the bundle from the named ConfigMap
+          # reaches the process as the file the S3 client reads, and only when
+          # one is named.
+          prod_out="$RUNNER_TEMP/production-values.rendered.yaml"
+          grep -q 'SESSIONLAYER_RECORDING_WORM_TLS_CA_FILE: "/etc/sessionlayer/worm-ca/ca.pem"' "$prod_out" \
+            || { echo "::error::recording.worm.tls.caBundle did not reach sessionlayer.recording.worm.tls.ca-file"; exit 1; }
+          grep -q '^            name: worm-store-ca$' "$prod_out" \
+            || { echo "::error::recording.worm.tls.caBundle did not mount the named ConfigMap"; exit 1; }
+          no_bundle=$(helm template chart-ci "$CHART" -f "$CHART"/ci/production-values.yaml \
+                        --set recording.worm.tls.caBundle.existingConfigMap=)
+          if grep -q -E 'WORM_TLS_CA_FILE|worm-ca' <<<"$no_bundle"; then
+            echo "::error::a WORM CA bundle rendered with no ConfigMap named"
+            exit 1
+          fi
+
       - name: Assert the chart refuses an install it must refuse
         run: |
           set -euo pipefail

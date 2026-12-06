@@ -250,6 +250,17 @@
 		</dependency>
 
 		<!--
+		  The S3 client's sync transport, which the SDK already puts on the runtime
+		  classpath. Named at compile scope because a WORM store behind a private CA
+		  (sessionlayer.recording.worm.tls.ca-file) needs its trust managers set on
+		  this builder; the version comes from the SDK BOM.
+		-->
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>apache5-client</artifactId>
+		</dependency>
+
+		<!--
 		  The three exclusions are load-bearing, not tidying:
 
 		  * `azure-core-http-netty` is built against Netty 4.1 and reactor-netty
