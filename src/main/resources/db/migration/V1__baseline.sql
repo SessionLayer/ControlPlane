@@ -624,12 +624,15 @@ ALTER TABLE runtime.audit_event ALTER COLUMN seq ADD GENERATED ALWAYS AS IDENTIT
 CREATE TABLE runtime.auth_rate_limit (
     bucket text NOT NULL,
     window_start timestamp with time zone NOT NULL,
+    window_end timestamp with time zone NOT NULL,
     count integer DEFAULT 0 NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT auth_rate_limit_count_check CHECK ((count >= 0))
 );
 
 COMMENT ON TABLE runtime.auth_rate_limit IS 'Durable fixed-window rate-limit counters for OTP-verify + token endpoints (per-source-IP / per-identity bucket).';
+
+COMMENT ON COLUMN runtime.auth_rate_limit.window_end IS 'When the current window ends. The maintenance prune deletes a bucket only after this, so a window longer than the prune interval keeps its count.';
 
 CREATE TABLE runtime.breakglass_activation (
     id uuid NOT NULL,

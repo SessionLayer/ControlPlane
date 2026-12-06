@@ -15,12 +15,13 @@ import reactor.core.publisher.Mono;
 public class RateLimiter {
 
 	private static final String UPSERT = """
-			INSERT INTO runtime.auth_rate_limit (bucket, window_start, count, updated_at)
-			VALUES (:bucket, :windowStart, 1, now())
+			INSERT INTO runtime.auth_rate_limit (bucket, window_start, window_end, count, updated_at)
+			VALUES (:bucket, :windowStart, :windowEnd, 1, now())
 			ON CONFLICT (bucket) DO UPDATE SET
 			  count = CASE WHEN runtime.auth_rate_limit.window_start = :windowStart
 			               THEN runtime.auth_rate_limit.count + 1 ELSE 1 END,
 			  window_start = :windowStart,
+			  window_end = :windowEnd,
 			  updated_at = now()
 			RETURNING count""";
 
@@ -63,7 +64,8 @@ public class RateLimiter {
 	public Mono<Boolean> tryAcquire(String bucket, int max, Duration window) {
 		long windowMillis = Math.max(1, window.toMillis());
 		Instant windowStart = Instant.ofEpochMilli((System.currentTimeMillis() / windowMillis) * windowMillis);
-		return db.sql(UPSERT).bind("bucket", bucket).bind("windowStart", windowStart).map(row -> row.get(0, Long.class))
-				.one().map(count -> count != null && count <= max).onErrorReturn(false);
+		return db.sql(UPSERT).bind("bucket", bucket).bind("windowStart", windowStart)
+				.bind("windowEnd", windowStart.plusMillis(windowMillis)).map(row -> row.get(0, Long.class)).one()
+				.map(count -> count != null && count <= max).onErrorReturn(false);
 	}
 }
