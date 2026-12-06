@@ -111,6 +111,48 @@ $$;
 
 COMMENT ON FUNCTION runtime.audit_event_immutable() IS 'Append-only guard for runtime.audit_event.';
 
+CREATE FUNCTION runtime.audit_event_prune_guard() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'runtime'
+    AS $$
+BEGIN
+    -- An audit.prune row is the record a verification anchors the retained chain
+    -- on, so only runtime.audit_prune_before may write one: it runs as the table
+    -- owner (SECURITY DEFINER), and the runtime role cannot forge a prune to
+    -- explain a cut someone else made.
+    IF NEW.action = 'audit.prune' THEN
+        IF current_user IS DISTINCT FROM (SELECT pg_get_userbyid(c.relowner) FROM pg_class c
+                                          WHERE c.oid = 'runtime.audit_event'::regclass) THEN
+            RAISE EXCEPTION 'audit.prune events are written only by runtime.audit_prune_before'
+                USING ERRCODE = 'insufficient_privilege';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+COMMENT ON FUNCTION runtime.audit_event_prune_guard() IS 'Refuses an audit.prune row from anyone but the table owner, which runtime.audit_prune_before runs as.';
+
+CREATE FUNCTION config.operator_settings_retention_ratchet() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'config'
+    AS $$
+BEGIN
+    -- The prune function's floor is audit_retention_days, so only the table owner
+    -- may shorten it; the API refuses a decrease, and so does the database.
+    IF NEW.audit_retention_days < OLD.audit_retention_days THEN
+        IF current_user IS DISTINCT FROM (SELECT pg_get_userbyid(c.relowner) FROM pg_class c
+                                          WHERE c.oid = 'config.operator_settings'::regclass) THEN
+            RAISE EXCEPTION 'audit_retention_days only grows; shortening it is a database-owner action'
+                USING ERRCODE = 'insufficient_privilege';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+COMMENT ON FUNCTION config.operator_settings_retention_ratchet() IS 'Refuses a decrease of audit_retention_days from anyone but the table owner.';
+
 CREATE FUNCTION runtime.audit_hash_field(value text) RETURNS bytea
     LANGUAGE sql IMMUTABLE
     SET search_path TO 'pg_catalog', 'runtime'
@@ -1806,6 +1848,10 @@ CREATE TRIGGER audit_event_no_truncate BEFORE TRUNCATE ON runtime.audit_event FO
 
 CREATE TRIGGER audit_event_no_update_delete BEFORE DELETE OR UPDATE ON runtime.audit_event FOR EACH ROW EXECUTE FUNCTION runtime.audit_event_immutable();
 
+CREATE TRIGGER audit_event_prune_guard BEFORE INSERT ON runtime.audit_event FOR EACH ROW EXECUTE FUNCTION runtime.audit_event_prune_guard();
+
+CREATE TRIGGER operator_settings_retention_ratchet BEFORE UPDATE ON config.operator_settings FOR EACH ROW EXECUTE FUNCTION config.operator_settings_retention_ratchet();
+
 CREATE TRIGGER ca_key_claim_no_truncate BEFORE TRUNCATE ON runtime.ca_key_claim FOR EACH STATEMENT EXECUTE FUNCTION runtime.ca_key_claim_immutable();
 
 CREATE TRIGGER ca_config_keep_active BEFORE DELETE ON config.ca_config FOR EACH ROW EXECUTE FUNCTION config.ca_config_keep_active();
@@ -1876,6 +1922,10 @@ REVOKE ALL ON FUNCTION runtime.audit_ensure_partitions(from_month date, num_mont
 GRANT ALL ON FUNCTION runtime.audit_ensure_partitions(from_month date, num_months integer) TO cp_runtime;
 
 REVOKE ALL ON FUNCTION runtime.audit_event_immutable() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION runtime.audit_event_prune_guard() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION config.operator_settings_retention_ratchet() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION runtime.audit_prune_before(cutoff timestamp with time zone) FROM PUBLIC;
 

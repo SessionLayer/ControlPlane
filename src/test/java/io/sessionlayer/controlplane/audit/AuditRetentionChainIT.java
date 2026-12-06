@@ -26,6 +26,7 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -34,6 +35,7 @@ import org.springframework.transaction.reactive.TransactionalOperator;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import reactor.test.StepVerifier;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -200,6 +202,34 @@ class AuditRetentionChainIT {
 		AuditEvent futureRow = events.findHead().block();
 		assertThat(futureRow.actor()).isEqualTo("future");
 		assertThat(partitionOf(futureRow)).isEqualTo("runtime." + partition(future));
+	}
+
+	/**
+	 * W-85: the prune's floor is audit_retention_days, so the database lets only
+	 * its owner shorten it; the runtime role may keep or lengthen it.
+	 */
+	@Test
+	void onlyTheDatabaseOwnerShortensAuditRetention() {
+		owner().sql("INSERT INTO config.operator_settings (id) VALUES (gen_random_uuid()) ON CONFLICT (singleton) "
+				+ "DO NOTHING").then().block();
+		Integer before = retentionDays();
+
+		StepVerifier
+				.create(db.sql("UPDATE config.operator_settings SET audit_retention_days = :d").bind("d", before - 1)
+						.then())
+				.verifyErrorMatches(e -> NestedExceptionUtils.getMostSpecificCause(e).getMessage()
+						.contains("audit_retention_days only grows"));
+		assertThat(retentionDays()).isEqualTo(before);
+
+		db.sql("UPDATE config.operator_settings SET audit_retention_days = :d").bind("d", before + 35).then().block();
+		assertThat(retentionDays()).isEqualTo(before + 35);
+		owner().sql("UPDATE config.operator_settings SET audit_retention_days = $1").bind(0, before).then().block();
+		assertThat(retentionDays()).isEqualTo(before);
+	}
+
+	private Integer retentionDays() {
+		return db.sql("SELECT audit_retention_days FROM config.operator_settings")
+				.map(row -> row.get("audit_retention_days", Integer.class)).one().block();
 	}
 
 	private PostgresAuditEventStore replicaAt(Instant now) {

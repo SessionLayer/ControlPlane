@@ -2,6 +2,8 @@ package io.sessionlayer.controlplane.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.r2dbc.spi.ConnectionFactories;
+import io.r2dbc.spi.ConnectionFactoryOptions;
 import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.config.OperatorSettings;
 import io.sessionlayer.controlplane.data.config.OperatorSettingsRepository;
@@ -17,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.r2dbc.core.DatabaseClient;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 class OperatorSettingsCrudIT extends AbstractConfigApiIT {
 
@@ -27,16 +30,27 @@ class OperatorSettingsCrudIT extends AbstractConfigApiIT {
 
 	// The singleton is shared context state, so every test restores the cold-start
 	// values it started from rather than leaving a ratcheted row behind for the
-	// next one.
+	// next one. As the database owner: the database refuses the runtime role a
+	// shorter audit retention, as the API does.
 	@AfterEach
 	void resetSingleton() {
-		db.sql("UPDATE config.operator_settings SET audit_retention_days = 365, recording_retention_days = 365,"
+		ownerDb().sql("UPDATE config.operator_settings SET audit_retention_days = 365, recording_retention_days = 365,"
 				+ " default_worm_mode = 'governance', otp_ttl_seconds = 120, default_max_session_seconds = :max,"
 				+ " default_idle_timeout_seconds = :idle, default_max_concurrent_sessions = :concurrent,"
 				+ " origin = 'default' WHERE singleton = true")
 				.bind("max", OperatorSettings.DEFAULT_MAX_SESSION_SECONDS)
 				.bind("idle", OperatorSettings.DEFAULT_IDLE_TIMEOUT_SECONDS)
 				.bind("concurrent", OperatorSettings.DEFAULT_MAX_CONCURRENT_SESSIONS).fetch().rowsUpdated().block();
+	}
+
+	private static DatabaseClient ownerDb() {
+		return DatabaseClient.create(ConnectionFactories.get(ConnectionFactoryOptions.builder()
+				.option(ConnectionFactoryOptions.DRIVER, "postgresql")
+				.option(ConnectionFactoryOptions.HOST, POSTGRES.getHost())
+				.option(ConnectionFactoryOptions.PORT, POSTGRES.getMappedPort(PostgreSQLContainer.POSTGRESQL_PORT))
+				.option(ConnectionFactoryOptions.DATABASE, POSTGRES.getDatabaseName())
+				.option(ConnectionFactoryOptions.USER, POSTGRES.getUsername())
+				.option(ConnectionFactoryOptions.PASSWORD, POSTGRES.getPassword()).build()));
 	}
 
 	private long version() {
