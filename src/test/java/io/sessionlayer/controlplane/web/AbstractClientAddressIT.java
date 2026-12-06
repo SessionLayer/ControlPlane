@@ -92,9 +92,10 @@ abstract class AbstractClientAddressIT extends AbstractAuthIT {
 
 	/** An unknown client: always 401 (or 429 once its bucket is spent). */
 	WebTestClient.ResponseSpec token(String forwardedFor) {
-		return http.post().uri("/v1/oauth2/token").contentType(MediaType.APPLICATION_JSON)
-				.headers(h -> forwardedFor(h, forwardedFor)).bodyValue(Map.of("grant_type", "client_credentials",
-						"client_id", "nobody-" + System.nanoTime(), "client_secret", "wrong"))
+		return http.post().uri("/v1/oauth2/token").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+				.headers(h -> forwardedFor(h, forwardedFor))
+				.body(BodyInserters.fromFormData("grant_type", "client_credentials")
+						.with("client_id", "nobody-" + System.nanoTime()).with("client_secret", "wrong"))
 				.exchange();
 	}
 

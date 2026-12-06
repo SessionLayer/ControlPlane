@@ -113,12 +113,10 @@ class StuckRecordingReaperIT extends AbstractRecordingIT {
 		RecordingRef recent = recordingCreatedAt(forRecent.id(), Instant.now().minus(Duration.ofMinutes(5)));
 		SshSession forFinalized = session(null, null);
 		endSession(forFinalized.id(), LONG_AGO);
-		RecordingRef finalized = recordings
-				.save(RecordingRef
-						.begin(UUID.randomUUID(), forFinalized.id(), objectKey(forFinalized.id()), "kms://customer-1",
-								"governance", Instant.now().plusSeconds(86_400))
-						.finalized(null, null, null, null, "finalized"))
-				.block();
+		RecordingRef finalized = recordings.save(RecordingRef
+				.begin(UUID.randomUUID(), forFinalized.id(), objectKey(forFinalized.id()), "kms://customer-1",
+						"governance", Instant.now().plusSeconds(86_400), null)
+				.finalized(null, null, null, null, "finalized")).block();
 		backdate(finalized.id(), LONG_AGO);
 
 		reaper.reap(Instant.now()).block();
@@ -179,7 +177,7 @@ class StuckRecordingReaperIT extends AbstractRecordingIT {
 
 	private RecordingRef recordingCreatedAt(UUID sessionId, Instant createdAt) {
 		RecordingRef saved = recordings.save(RecordingRef.begin(UUID.randomUUID(), sessionId, objectKey(sessionId),
-				"kms://customer-1", "governance", Instant.now().plusSeconds(86_400))).block();
+				"kms://customer-1", "governance", Instant.now().plusSeconds(86_400), null)).block();
 		backdate(saved.id(), createdAt);
 		return saved;
 	}

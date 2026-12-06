@@ -370,7 +370,9 @@ public class MachineIdentityService {
 
 	private Mono<IssuedToken> mint(ServiceAccount serviceAccount, String sourceIp) {
 		long ttl = properties.getTokenTtl().getSeconds();
-		return Mono.fromCallable(() -> signer.mint(serviceAccount.name(), List.of()))
+		return Mono
+				.fromCallable(
+						() -> signer.mint(serviceAccount.name(), List.of()))
 				.subscribeOn(Schedulers.boundedElastic())
 				.flatMap(token -> audit
 						.record(AuditRecord.builder(serviceAccount.name(), null, "machine.token.issue", "success")

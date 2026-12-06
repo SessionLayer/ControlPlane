@@ -166,8 +166,11 @@ class RecordingGovernanceIT extends AbstractRecordingIT {
 		String key = objectKey(sessionId);
 		putObject(key, "governance", "sealed".getBytes());
 		String versionId = currentVersion(key);
-		RecordingRef ref = recordings.save(RecordingRef.begin(UUID.randomUUID(), sessionId, key, "kms://customer-1",
-				"governance", Instant.now().plusSeconds(86_400)).finalized(null, null, versionId, null, "finalized"))
+		RecordingRef ref = recordings
+				.save(RecordingRef
+						.begin(UUID.randomUUID(), sessionId, key, "kms://customer-1", "governance",
+								Instant.now().plusSeconds(86_400), null)
+						.finalized(null, null, versionId, null, "finalized"))
 				.block();
 		String token = tokenWith("svc-rec-s3hold-" + unique(), PlatformPermissions.RECORDING_DELETE);
 
