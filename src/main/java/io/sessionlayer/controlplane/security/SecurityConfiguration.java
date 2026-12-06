@@ -100,7 +100,7 @@ public class SecurityConfiguration {
 	ReactiveAuthenticationManagerResolver<ServerWebExchange> jwtManagerResolver(IdpJwtDecoder idpDecoder,
 			IdTokenValidator idTokenValidator, OidcProperties oidc, MachineTokenSigner machineTokenSigner,
 			MachineTokenProperties machine, GroupSnapshotService groupSnapshots) {
-		ReactiveAuthenticationManager idpManager = idpManager(idpDecoder, idTokenValidator, groupSnapshots);
+		ReactiveAuthenticationManager idpManager = idpManager(idpDecoder, idTokenValidator, oidc, groupSnapshots);
 		ReactiveAuthenticationManager cpManager = cpMachineTokenManager(machineTokenSigner, machine);
 		ReactiveAuthenticationManagerResolver<String> byIssuer = issuer -> {
 			if (oidc.isEnabled() && issuer.equals(oidc.getIssuer())) {
@@ -115,7 +115,7 @@ public class SecurityConfiguration {
 	}
 
 	private ReactiveAuthenticationManager idpManager(IdpJwtDecoder idpDecoder, IdTokenValidator idTokenValidator,
-			GroupSnapshotService groupSnapshots) {
+			OidcProperties oidc, GroupSnapshotService groupSnapshots) {
 		JwtReactiveAuthenticationManager manager = new JwtReactiveAuthenticationManager(idpDecoder);
 		manager.setJwtAuthenticationConverter(jwt -> {
 			ResolvedIdentity resolved;
@@ -130,9 +130,12 @@ public class SecurityConfiguration {
 			RestAuthenticationToken token = new RestAuthenticationToken(
 					new AuthenticatedPrincipal(resolved.identity(), resolved.groups(), AuthMethod.OIDC_BEARER));
 			// A validated IdP bearer (the Dashboard's sign-in) is also a group assertion
-			// for SSH authorization. The capture never fails the request.
+			// for SSH authorization. The capture never fails the request. A bearer
+			// without the groups claim asserts nothing: whoever requested the token
+			// chose its scopes, and "no claim" must not read as "no groups".
+			List<String> assertedGroups = jwt.getClaims().get(oidc.getGroupsClaim()) != null ? resolved.groups() : null;
 			return groupSnapshots
-					.observeBearer(resolved.identity(), resolved.groups(), jwt.getIssuedAt(), jwt.getSubject())
+					.observeBearer(resolved.identity(), assertedGroups, jwt.getIssuedAt(), jwt.getSubject())
 					.thenReturn(token);
 		});
 		return manager;

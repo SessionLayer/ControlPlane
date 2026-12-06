@@ -78,6 +78,14 @@ class GroupSnapshotServiceTest {
 	}
 
 	@Test
+	void aTokenWithoutTheGroupsClaimAssertsNothingAndTouchesNoStore() {
+		// No database is wired: reaching it would throw.
+		GroupSnapshotService service = service(GroupSnapshotProperties.StalePolicy.DENY);
+		assertThat(service.capture("alice", null, NOW, GroupSnapshotSource.WEB_LOGIN, "sub").block()).isFalse();
+		assertThat(service.observeBearer("alice", null, NOW, "sub").block()).isFalse();
+	}
+
+	@Test
 	void capturedGroupsAreDedupedSortedAndBlankFree() {
 		assertThat(GroupSnapshotService.normalize(Arrays.asList("sre", "", null, "admins", "sre", " ")))
 				.containsExactly("admins", "sre");

@@ -164,8 +164,7 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 		channels.forEach(AbstractMtlsIT::shutdown);
 	}
 
-	// ---- OuterLegAuth -> Authorize, no hand-carried groups
-	// -------------------------
+	// OuterLegAuth -> Authorize, no hand-carried groups.
 
 	@Test
 	void aDeviceFlowLoginAuthorizesThroughAGroupRuleWithNoGroupsOnTheWire() {
@@ -254,8 +253,27 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 		assertThat(context(allowed).getIdentityGroupsList()).containsExactly(allowGroup);
 	}
 
-	// ---- fresh / stale / missing x allow / deny / lock / limit
-	// ---------------------
+	@Test
+	void aSignInWithoutTheGroupsClaimCannotShedADeniedGroup() {
+		String deniedGroup = "contractors-" + unique();
+		Scope scope = scope();
+		EnrolledGateway gateway = enroll("gw-grp-scope-" + unique());
+		String contractor = identity("scoped");
+		allow(scope, identitiesSelector(contractor), "deploy");
+		deny(scope, groupsSelector(deniedGroup));
+		signIn("web_login", null, contractor, List.of(deniedGroup));
+
+		// The browser carries the authorize request, so the user can drop the groups
+		// scope: the IdP then issues a valid token with no groups claim at all.
+		signIn("web_login", null, contractor, null);
+
+		assertThat(snapshots.membership(contractor, Instant.now()).block().restrictiveGroups())
+				.containsExactly(deniedGroup);
+		assertThat(decision(gateway, contractor, scope)).isEqualTo(Decision.DECISION_DENY);
+		assertThat(captureSources(contractor)).containsExactly("web_login");
+	}
+
+	// Fresh / stale / missing x allow / deny / lock / limit.
 
 	@Test
 	void aGroupAllowNeedsAFreshSnapshot() {
@@ -369,8 +387,7 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 		assertThat(breakglass(gateway, member, principal, scope).getDecision()).isEqualTo(Decision.DECISION_DENY);
 	}
 
-	// ---- the snapshot itself
-	// --------------------------------------------------------
+	// The snapshot itself.
 
 	@Test
 	void capturesAreMonotonicAndAudited() {
@@ -396,8 +413,7 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 		assertThat(membership.restrictUnknown()).isFalse();
 	}
 
-	// ---- the lock feed
-	// ------------------------------------------------------------
+	// The lock feed.
 
 	@Test
 	void aGroupLockOnTheFeedNamesTheLiveSessionsItCovers() {
@@ -439,8 +455,7 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 		}
 	}
 
-	// ---- fixtures
-	// -------------------------------------------------------------------
+	// Fixtures.
 
 	/** One node with its own label, so rules scoped to it touch no other test. */
 	private record Scope(String nodeName, String labelValue) {
@@ -574,8 +589,7 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 		return out;
 	}
 
-	// ---- gRPC
-	// -----------------------------------------------------------------------
+	// gRPC calls.
 
 	private Decision decision(EnrolledGateway gateway, String identity, Scope scope) {
 		return authorize(gateway, identity, List.of(), scope.nodeName(), "deploy").getDecision();

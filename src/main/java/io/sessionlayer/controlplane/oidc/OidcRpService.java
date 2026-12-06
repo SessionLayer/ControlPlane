@@ -1,5 +1,6 @@
 package io.sessionlayer.controlplane.oidc;
 
+import com.nimbusds.jwt.SignedJWT;
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.audit.AuditEventStore.AuditRecord;
 import io.sessionlayer.controlplane.auth.Secrets;
@@ -7,6 +8,7 @@ import io.sessionlayer.controlplane.authz.AuditSourceIp;
 import io.sessionlayer.controlplane.data.runtime.OidcLoginRepository;
 import io.sessionlayer.controlplane.groups.GroupSnapshotService;
 import io.sessionlayer.controlplane.groups.GroupSnapshotSource;
+import java.text.ParseException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -156,7 +158,9 @@ public class OidcRpService {
 				.one().switchIfEmpty(Mono.error(new IdTokenValidator.InvalidIdToken("unknown/expired/replayed state")))
 				.flatMap(consumed -> requireBinding(consumed, bindingSecret).then(metadata.discovery())
 						.flatMap(discovery -> client.exchangeCode(discovery, code, derivation.verifier(state)))
-						.flatMap(idToken -> idTokenValidator.validate(idToken, derivation.nonce(state)))
+						.flatMap(idToken -> idTokenValidator.validate(idToken, derivation.nonce(state))
+								.flatMap(resolved -> captureGroups(idToken, resolved, consumed.purpose())
+										.thenReturn(resolved)))
 						.flatMap(resolved -> finish(consumed, resolved.identity(), "completed")
 								.thenReturn(new LoginResult(consumed.id(), resolved.identity(), resolved.groups(),
 										consumed.purpose(), consumed.deviceFlowId(), browserSourceIp, true))
@@ -167,7 +171,6 @@ public class OidcRpService {
 																"success")
 														.detail(Map.of("purpose", consumed.purpose()))
 														.sourceIp(auditableIp(browserSourceIp)).build())
-												.then(captureGroups(resolved, consumed.purpose()))
 												.thenReturn(result)))
 						.onErrorResume(
 								err -> finish(consumed, null, "failed")
@@ -199,14 +202,28 @@ public class OidcRpService {
 				: err.getClass().getSimpleName();
 	}
 
-	// The token was issued moments ago by the code exchange, so its assertion time
-	// is now. The capture never fails the sign-in.
-	private Mono<Boolean> captureGroups(ResolvedIdentity resolved, String purpose) {
+	// The token was issued moments ago by the code exchange, so its assertion
+	// time is now. The capture never fails the sign-in. A token without the
+	// groups claim asserts nothing: the browser carries the authorize request,
+	// so a user can drop the groups scope, and reading that as "no groups"
+	// would let them shed a denied group.
+	private Mono<Boolean> captureGroups(String idToken, ResolvedIdentity resolved, String purpose) {
 		GroupSnapshotSource source = "device".equals(purpose)
 				? GroupSnapshotSource.DEVICE_FLOW
 				: GroupSnapshotSource.WEB_LOGIN;
-		return groupSnapshots.capture(resolved.identity(), resolved.groups(), Instant.now(), source,
-				resolved.subject());
+		List<String> groups = groupsClaimPresent(idToken) ? resolved.groups() : null;
+		return groupSnapshots.capture(resolved.identity(), groups, Instant.now(), source, resolved.subject());
+	}
+
+	// Only reached for a token the validator has just accepted, so this reads
+	// the claim set of a verified token and decides nothing beyond whether the
+	// claim is there.
+	private boolean groupsClaimPresent(String idToken) {
+		try {
+			return SignedJWT.parse(idToken).getJWTClaimsSet().getClaim(properties.getGroupsClaim()) != null;
+		} catch (ParseException unparseable) {
+			return false;
+		}
 	}
 
 	private Mono<Long> finish(Consumed consumed, String identity, String status) {

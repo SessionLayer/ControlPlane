@@ -71,6 +71,25 @@ class GroupSnapshotBearerIT extends AbstractConfigApiIT {
 	}
 
 	@Test
+	void aNewerBearerWithoutTheGroupsClaimCannotShedAGroup() {
+		String identity = "dash-scoped-" + UUID.randomUUID() + "@corp.example";
+		String withGroups = IDP.idToken("sub-" + identity, identity, List.of("contractors"), CLIENT_ID,
+				Instant.now().minusSeconds(120), Instant.now().plusSeconds(600));
+		client.get().uri("/v1/locks").header("Authorization", "Bearer " + withGroups).exchange().expectStatus()
+				.isForbidden();
+
+		// The same user mints a later token with the groups scope left out.
+		String withoutClaim = IDP.idToken("sub-" + identity, identity, null, CLIENT_ID, Instant.now(),
+				Instant.now().plusSeconds(600));
+		client.get().uri("/v1/locks").header("Authorization", "Bearer " + withoutClaim).exchange().expectStatus()
+				.isForbidden();
+
+		assertThat(snapshots.membership(identity, Instant.now()).block().restrictiveGroups())
+				.containsExactly("contractors");
+		assertThat(captures(identity)).isEqualTo(1L);
+	}
+
+	@Test
 	void anOldBearerIsCapturedButAlreadyStale() {
 		String identity = "dash-old-" + UUID.randomUUID() + "@corp.example";
 		String token = IDP.idToken("sub-" + identity, identity, List.of("sre"), CLIENT_ID,

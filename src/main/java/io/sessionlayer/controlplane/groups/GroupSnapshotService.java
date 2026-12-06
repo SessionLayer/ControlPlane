@@ -156,10 +156,18 @@ public class GroupSnapshotService implements GroupMembershipSource {
 	 * fails the caller's sign-in: a capture that cannot be written leaves the
 	 * previous membership in place, which only ages towards unknown (fail closed).
 	 *
+	 * @param groups
+	 *            the asserted groups, or null when the token carried no groups
+	 *            claim at all. A missing claim asserts nothing and changes nothing:
+	 *            the requester picks a token's scopes, so treating "no claim" as
+	 *            "no groups" would let a user shed a denied group.
 	 * @return true when the snapshot row changed
 	 */
 	public Mono<Boolean> capture(String identity, Collection<String> groups, Instant assertedAt,
 			GroupSnapshotSource source, String subject) {
+		if (groups == null) {
+			return noAssertion(source);
+		}
 		return write(identity, normalize(groups), assertedAt, source, subject, Duration.ZERO)
 				.onErrorResume(failure -> captureFailed(source, failure));
 	}
@@ -167,9 +175,13 @@ public class GroupSnapshotService implements GroupMembershipSource {
 	/**
 	 * A REST bearer from the configured IdP. Presented on every API call, so an
 	 * assertion this replica has already handled is skipped without a database
-	 * round trip, and unchanged groups refresh the row at most hourly.
+	 * round trip, and unchanged groups refresh the row at most hourly. A null
+	 * {@code groups} (no claim) asserts nothing, as for {@link #capture}.
 	 */
 	public Mono<Boolean> observeBearer(String identity, Collection<String> groups, Instant issuedAt, String subject) {
+		if (groups == null) {
+			return noAssertion(GroupSnapshotSource.REST_BEARER);
+		}
 		if (identity == null || identity.isBlank() || issuedAt == null) {
 			// No iat: the assertion's age is unknowable, so it cannot vouch for freshness.
 			return Mono.just(false);
@@ -194,6 +206,11 @@ public class GroupSnapshotService implements GroupMembershipSource {
 						}
 					}
 				}).onErrorResume(failure -> captureFailed(GroupSnapshotSource.REST_BEARER, failure));
+	}
+
+	private static Mono<Boolean> noAssertion(GroupSnapshotSource source) {
+		LOG.debug("a {} token carried no groups claim; the stored group snapshot is left as it was", source.value());
+		return Mono.just(false);
 	}
 
 	private static Mono<Boolean> captureFailed(GroupSnapshotSource source, Throwable failure) {
