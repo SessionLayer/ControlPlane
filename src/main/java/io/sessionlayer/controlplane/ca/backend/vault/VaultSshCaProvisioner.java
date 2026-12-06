@@ -54,11 +54,28 @@ public class VaultSshCaProvisioner implements CaKeyProvisioner {
 	/**
 	 * A Vault mount holds the keys of every role on it, and on OpenBao its default
 	 * issuer can be moved between them, so the mount is the unit that must never
-	 * back two CA kinds.
+	 * back two CA kinds. It is named by its full path: a namespace can be given in
+	 * the header or as a path prefix, so mount {@code ssh} in namespace {@code ns1}
+	 * and mount {@code ns1/ssh} with none are one mount with one key.
 	 */
 	@Override
 	public Optional<String> keyContainer(String keyReference) {
-		return Optional.of("Vault mount '" + VaultSshKeyReference.parse(keyReference).mount() + "'");
+		return Optional.of("Vault mount '"
+				+ canonicalMount(factory.namespace(), VaultSshKeyReference.parse(keyReference).mount()) + "'");
+	}
+
+	/**
+	 * {@code <namespace>/<mount>}. The namespace {@code root} is the root namespace
+	 * itself - one cannot be created by that name - so it adds nothing.
+	 */
+	static String canonicalMount(String namespace, String mount) {
+		String prefix = namespace == null ? "" : namespace;
+		if (prefix.equals("root")) {
+			prefix = "";
+		} else if (prefix.startsWith("root/")) {
+			prefix = prefix.substring("root/".length());
+		}
+		return prefix.isEmpty() ? mount : prefix + "/" + mount;
 	}
 
 	@Override
