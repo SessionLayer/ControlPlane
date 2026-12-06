@@ -39,6 +39,9 @@ public interface AuditEventStore {
 
 	Mono<AuditEvent> findById(UUID id);
 
+	/**
+	 * Walks the whole retained chain from its oldest row, recomputing every hash.
+	 */
 	Mono<AuditChainVerifier.Result> verifyChain();
 
 	/**

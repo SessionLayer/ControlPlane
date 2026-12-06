@@ -6,6 +6,7 @@ import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.data.runtime.AuditEvent;
 import io.sessionlayer.controlplane.data.runtime.AuditEventRepository;
 import io.sessionlayer.controlplane.web.CursorPages;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -13,10 +14,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.reactive.TransactionSynchronization;
@@ -38,8 +41,19 @@ public class PostgresAuditEventStore implements AuditEventStore {
 
 	private static final Duration FORWARD_TIMEOUT = Duration.ofSeconds(5);
 
-	private static final String LATEST_HASH = "SELECT record_hash FROM runtime.audit_event "
+	private static final String CHAIN_HEAD = "SELECT record_hash, occurred_at FROM runtime.audit_event "
 			+ "WHERE record_hash IS NOT NULL ORDER BY seq DESC LIMIT 1";
+
+	/**
+	 * How far behind the chain head's occurred_at a writer's clock may be and still
+	 * be lifted to it. Clock skew between replicas and the wait for the chain lock
+	 * are milliseconds; a clock further behind than this is a fault, and its writer
+	 * keeps its own time rather than stamping later rows with a head that may
+	 * itself be from a clock running ahead.
+	 */
+	static final Duration MAX_CLOCK_LAG = Duration.ofMinutes(1);
+
+	private static final long LAG_WARNING_INTERVAL_NANOS = Duration.ofMinutes(1).toNanos();
 
 	// The identity sequence behind audit_event.seq (V1__baseline.sql, CACHE 1).
 	private static final String ALLOCATE_SEQ = "SELECT nextval('runtime.audit_event_seq_seq') AS seq "
@@ -60,15 +74,24 @@ public class PostgresAuditEventStore implements AuditEventStore {
 	private final TransactionalOperator tx;
 	private final AuditForwarder forwarder;
 	private final IdentityMatching identities;
+	private final Clock clock;
+	private final AtomicLong lastLagWarning = new AtomicLong(System.nanoTime() - LAG_WARNING_INTERVAL_NANOS);
 
+	@Autowired
 	public PostgresAuditEventStore(AuditEventRepository events, ObjectMapper objectMapper, DatabaseClient db,
 			TransactionalOperator tx, AuditForwarder forwarder, IdentityMatching identities) {
+		this(events, objectMapper, db, tx, forwarder, identities, Clock.systemUTC());
+	}
+
+	PostgresAuditEventStore(AuditEventRepository events, ObjectMapper objectMapper, DatabaseClient db,
+			TransactionalOperator tx, AuditForwarder forwarder, IdentityMatching identities, Clock clock) {
 		this.events = events;
 		this.objectMapper = objectMapper;
 		this.db = db;
 		this.tx = tx;
 		this.forwarder = forwarder;
 		this.identities = identities;
+		this.clock = clock;
 	}
 
 	@Override
@@ -110,20 +133,71 @@ public class PostgresAuditEventStore implements AuditEventStore {
 	}
 
 	private Mono<Void> insert(AuditRecord rec, ObjectNode detailNode) {
-		// Truncate to microseconds so the value hashed equals the value that
-		// round-trips from the timestamptz column (the chain must recompute exactly).
-		Instant occurredAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
-		AuditEvent event = AuditEvent.create(occurredAt, rec.actor(), rec.subject(), rec.action(), rec.outcome(),
+		// occurred_at is stamped under the chain lock (appendTime).
+		AuditEvent unstamped = AuditEvent.create(null, rec.actor(), rec.subject(), rec.action(), rec.outcome(),
 				rec.correlationId(), rec.sessionId(), rec.nodeId(), labelsNode(rec.nodeLabels()), rec.sourceIp(),
 				rec.accessModel(), rec.capabilities(), detailNode);
 		Mono<AuditEvent> chainedInsert = db.sql("SELECT pg_advisory_xact_lock(:k)").bind("k", CHAIN_LOCK).fetch()
-				.rowsUpdated()
-				.then(db.sql(LATEST_HASH).map((row, meta) -> row.get("record_hash", String.class)).first()
-						.defaultIfEmpty(AuditRecordHash.GENESIS))
-				.flatMap(
-						prevHash -> events.save(event.withChain(prevHash, AuditRecordHash.recordHash(prevHash, event))))
-				.flatMap(saved -> forwardAfterCommit(saved).thenReturn(saved));
+				.rowsUpdated().then(chainHead()).flatMap(head -> {
+					AuditEvent event = unstamped.withOccurredAt(appendTime(head));
+					return events.save(
+							event.withChain(head.recordHash(), AuditRecordHash.recordHash(head.recordHash(), event)));
+				}).flatMap(saved -> forwardAfterCommit(saved).thenReturn(saved));
 		return tx.transactional(chainedInsert).then();
+	}
+
+	private record ChainHead(String recordHash, Instant occurredAt) {
+	}
+
+	private Mono<ChainHead> chainHead() {
+		return db.sql(CHAIN_HEAD)
+				.map((row, meta) -> new ChainHead(row.get("record_hash", String.class),
+						row.get("occurred_at", Instant.class)))
+				.first().defaultIfEmpty(new ChainHead(AuditRecordHash.GENESIS, null));
+	}
+
+	/**
+	 * The occurred_at of a row appended after {@code head}, read under the chain
+	 * lock: the writer's clock, but never before the head's own occurred_at.
+	 *
+	 * <p>
+	 * Chain order is seq order, and retention drops whole occurred_at partitions.
+	 * If occurred_at ran backwards along the chain - a replica whose clock is a few
+	 * milliseconds behind another's, writing just after a month boundary - a row
+	 * would land in the older partition while its predecessor sits in the newer
+	 * one, and dropping the older partition would cut a hole in the retained chain
+	 * rather than a prefix, failing every later verification. Keeping occurred_at
+	 * non-decreasing along seq makes each partition a contiguous run of the chain.
+	 * Truncated to microseconds so the value hashed is the value that round-trips
+	 * from the timestamptz column.
+	 */
+	private Instant appendTime(ChainHead head) {
+		Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+		Instant stamped = notBeforeHead(now, head.occurredAt());
+		if (stamped.equals(now) && head.occurredAt() != null && now.isBefore(head.occurredAt())) {
+			warnClockLag(now, head.occurredAt());
+		}
+		return stamped;
+	}
+
+	static Instant notBeforeHead(Instant now, Instant headOccurredAt) {
+		if (headOccurredAt == null || !now.isBefore(headOccurredAt)
+				|| Duration.between(now, headOccurredAt).compareTo(MAX_CLOCK_LAG) > 0) {
+			return now;
+		}
+		return headOccurredAt;
+	}
+
+	private void warnClockLag(Instant now, Instant headOccurredAt) {
+		long last = lastLagWarning.get();
+		long nanos = System.nanoTime();
+		if (nanos - last >= LAG_WARNING_INTERVAL_NANOS && lastLagWarning.compareAndSet(last, nanos)) {
+			LOG.warn(
+					"this replica's clock is {} behind the newest audit event (more than {}); its audit events keep "
+							+ "their own time, so retention may later cut the audit chain mid-run. Check clock "
+							+ "synchronisation on every Control Plane replica.",
+					Duration.between(now, headOccurredAt), MAX_CLOCK_LAG);
+		}
 	}
 
 	/**
@@ -145,25 +219,23 @@ public class PostgresAuditEventStore implements AuditEventStore {
 		if (records.isEmpty()) {
 			return Mono.empty();
 		}
-		List<AuditEvent> unchained = new ArrayList<>(records.size());
+		List<AuditEvent> unstamped = new ArrayList<>(records.size());
 		for (AuditRecord rec : records) {
-			Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
 			// version and created_at as save() stamps them: the initial version, and
-			// the auditing clock.
-			AuditEvent created = AuditEvent.create(now, rec.actor(), rec.subject(), rec.action(), rec.outcome(),
+			// the auditing clock. occurred_at is stamped under the chain lock.
+			AuditEvent created = AuditEvent.create(null, rec.actor(), rec.subject(), rec.action(), rec.outcome(),
 					rec.correlationId(), rec.sessionId(), rec.nodeId(), labelsNode(rec.nodeLabels()), rec.sourceIp(),
 					rec.accessModel(), rec.capabilities(), detailNode(rec.detail(), null, null));
-			unchained.add(new AuditEvent(created.id(), created.occurredAt(), created.actor(), created.subject(),
+			unstamped.add(new AuditEvent(created.id(), created.occurredAt(), created.actor(), created.subject(),
 					created.action(), created.outcome(), created.correlationId(), created.sessionId(), created.nodeId(),
 					created.nodeLabels(), created.sourceIp(), created.accessModel(), created.capabilities(),
 					created.detail(), null, null, 0L, Instant.now(), null));
 		}
 		Mono<List<AuditEvent>> chainedInsert = db.sql("SELECT pg_advisory_xact_lock(:k)").bind("k", CHAIN_LOCK).fetch()
-				.rowsUpdated()
-				.then(db.sql(LATEST_HASH).map((row, meta) -> row.get("record_hash", String.class)).first()
-						.defaultIfEmpty(AuditRecordHash.GENESIS))
-				.flatMap(prevHash -> allocateSeq(unchained.size()).flatMap(seqs -> {
-					List<AuditEvent> chained = AuditRecordHash.chain(prevHash, unchained);
+				.rowsUpdated().then(chainHead()).flatMap(head -> allocateSeq(unstamped.size()).flatMap(seqs -> {
+					Instant occurredAt = appendTime(head);
+					List<AuditEvent> chained = AuditRecordHash.chain(head.recordHash(),
+							unstamped.stream().map(e -> e.withOccurredAt(occurredAt)).toList());
 					return insertBatch(chained, seqs).thenReturn(chained);
 				})).flatMap(chained -> Flux.fromIterable(chained).concatMap(this::forwardAfterCommit).then()
 						.thenReturn(chained));
@@ -304,6 +376,11 @@ public class PostgresAuditEventStore implements AuditEventStore {
 
 	@Override
 	public Mono<AuditChainVerifier.Result> verifyChain() {
-		return events.findChainOrdered().collectList().map(AuditChainVerifier::verify);
+		// Streamed: the walk holds two rows, not the table, and stops reading at the
+		// first failure.
+		return Mono.defer(() -> {
+			AuditChainVerifier.Walk walk = new AuditChainVerifier.Walk();
+			return events.findChainOrdered().takeWhile(walk::accept).then(Mono.fromSupplier(walk::result));
+		});
 	}
 }

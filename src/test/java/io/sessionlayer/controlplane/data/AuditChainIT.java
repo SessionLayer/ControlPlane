@@ -6,7 +6,9 @@ import io.sessionlayer.controlplane.audit.AuditChainVerifier;
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.data.runtime.AuditEvent;
 import io.sessionlayer.controlplane.data.runtime.AuditEventRepository;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -38,6 +40,14 @@ class AuditChainIT extends AbstractDataIT {
 		});
 		AuditChainVerifier.Result result = AuditChainVerifier.verify(chain);
 		assertThat(result.valid()).as("recomputed chain: %s", result.failure()).isTrue();
+		// Nothing in this database has been pruned, so the walk must reach genesis.
+		assertThat(result.startsAtGenesis()).isTrue();
+		assertThat(result.rows()).isEqualTo(chain.size());
+		assertThat(audit.verifyChain().block()).satisfies(streamed -> {
+			assertThat(streamed.valid()).as("streamed walk: %s", streamed.failure()).isTrue();
+			assertThat(streamed.startsAtGenesis()).isTrue();
+			assertThat(streamed.rows()).isGreaterThanOrEqualTo(chain.size());
+		});
 	}
 
 	@Test
@@ -72,6 +82,11 @@ class AuditChainIT extends AbstractDataIT {
 		AuditChainVerifier.Result result = AuditChainVerifier.verify(chain);
 		assertThat(result.valid()).as("recomputed chain: %s", result.failure()).isTrue();
 		assertThat(chain.stream().map(AuditEvent::prevHash).toList()).doesNotHaveDuplicates();
+		// occurred_at is stamped under the chain lock, so it never runs backwards
+		// along the chain, however the racers interleave.
+		List<Instant> racers = chain.stream().filter(e -> session.equals(e.sessionId())).map(AuditEvent::occurredAt)
+				.toList();
+		assertThat(racers).hasSize(concurrency).isSortedAccordingTo(Comparator.naturalOrder());
 	}
 
 	@Test
@@ -88,5 +103,7 @@ class AuditChainIT extends AbstractDataIT {
 		AuditChainVerifier.Result result = AuditChainVerifier.verify(excised);
 		assertThat(result.valid()).isFalse();
 		assertThat(result.failure()).contains("prev_hash link broken");
+		assertThat(result.reason()).isEqualTo(AuditChainVerifier.Reason.PREV_HASH_MISMATCH);
+		assertThat(result.failedAt()).isEqualTo(excised.get(excised.size() - 1));
 	}
 }
