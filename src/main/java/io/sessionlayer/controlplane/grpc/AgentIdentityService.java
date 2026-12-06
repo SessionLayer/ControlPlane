@@ -32,6 +32,12 @@ public class AgentIdentityService extends AgentIdentityGrpc.AgentIdentityImplBas
 
 	@Override
 	public void enrollAgent(EnrollAgentRequest request, StreamObserver<EnrollAgentResponse> observer) {
+		// Before the proof is verified or consumed and before anything is written:
+		// a refused range leaves the join token usable for a retry by a fixed Agent.
+		if (ProtocolNegotiation.resolve(request.getClient()).isEmpty()) {
+			observer.onError(ProtocolNegotiation.noCommonVersion(request.getClient(), "EnrollAgent"));
+			return;
+		}
 		ReactiveBridge.forward(enrollment.enroll(request).map(AgentIdentityService::toEnrollResponse), observer,
 				properties.getRpcTimeout(), "EnrollAgent");
 	}
@@ -39,6 +45,12 @@ public class AgentIdentityService extends AgentIdentityGrpc.AgentIdentityImplBas
 	@Override
 	public void renewAgentIdentity(RenewAgentIdentityRequest request,
 			StreamObserver<RenewAgentIdentityResponse> observer) {
+		// Before the generation is compared or advanced: an Agent on an unsupported
+		// version neither renews nor trips clone detection.
+		if (ProtocolNegotiation.resolve(request.getClient()).isEmpty()) {
+			observer.onError(ProtocolNegotiation.noCommonVersion(request.getClient(), "RenewAgentIdentity"));
+			return;
+		}
 		// The interceptor resolved the caller synchronously into the gRPC context; read
 		// it before subscribing (the reactive callbacks run on other threads). Resolve
 		// the caller agent ONLY from the re-validated client-cert SAN, never a field.

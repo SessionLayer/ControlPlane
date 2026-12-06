@@ -46,15 +46,18 @@ class MtlsPlaneIT extends AbstractMtlsIT {
 		}
 	}
 
+	// 1.0 is retired (VERSIONING.md §4): 1.1 is the GA baseline, so the N-1
+	// window at 1.1 reaches no older peer.
 	@Test
-	void n1PeerNegotiatesOnePointZero() {
+	void aRetiredOnePointZeroPeerIsRefused() {
 		EnrolledGateway gateway = enroll("gw-n1");
 		SslContext ssl = MtlsTestSupport.clientSslContext(caCertificate(), gateway.certificate(),
 				gateway.keyPair().getPrivate());
 		ManagedChannel channel = MtlsTestSupport.channel(grpcPort(), ssl);
 		try {
-			ServerHello reply = HandshakeGrpc.newBlockingStub(channel).negotiate(hello(1, 0, 1, 0));
-			assertThat(reply.getSelected().getMinor()).isZero();
+			StatusRuntimeException error = catchThrowableOfType(StatusRuntimeException.class,
+					() -> HandshakeGrpc.newBlockingStub(channel).negotiate(hello(1, 0, 1, 0)));
+			assertThat(error.getStatus().getCode()).isEqualTo(Status.Code.FAILED_PRECONDITION);
 		} finally {
 			shutdown(channel);
 		}

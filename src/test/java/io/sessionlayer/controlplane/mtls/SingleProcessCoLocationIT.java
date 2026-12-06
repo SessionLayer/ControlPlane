@@ -34,12 +34,12 @@ class SingleProcessCoLocationIT extends AbstractMtlsIT {
 			ServerHello reply = HandshakeGrpc.newBlockingStub(channel)
 					.negotiate(ClientHello.newBuilder()
 							.setClient(ComponentInfo.newBuilder().setName("SessionLayer Gateway").setSemver("0.1.0")
-									.setProtocolMin(ProtocolVersions.of(1, 0)).setProtocolMax(ProtocolVersions.of(1, 0))
+									.setProtocolMin(ProtocolVersions.of(1, 1)).setProtocolMax(ProtocolVersions.of(1, 1))
 									.build())
 							.build());
 
 			assertThat(reply.getSelected().getMajor()).isEqualTo(1);
-			assertThat(reply.getSelected().getMinor()).isEqualTo(0);
+			assertThat(reply.getSelected().getMinor()).isEqualTo(1);
 			assertThat(reply.getServer().getName()).isEqualTo(ComponentDescriptor.NAME);
 		} finally {
 			channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
