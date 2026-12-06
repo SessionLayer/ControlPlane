@@ -1,5 +1,6 @@
 package io.sessionlayer.controlplane.oidc;
 
+import io.sessionlayer.controlplane.authz.Identities;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -83,7 +84,8 @@ public class IdTokenValidator {
 	 * The one rule for naming a principal from any IdP-signed token (ID token,
 	 * bearer, logout token): the configured claim, required; with
 	 * {@code identity-claim=email}, vouched for by {@code email_verified} unless
-	 * the opt-out covers its absence.
+	 * the opt-out covers its absence. An email is returned in its canonical form
+	 * ({@link Identities#canonical}).
 	 *
 	 * @throws InvalidIdToken
 	 *             with {@link InvalidIdToken#IDENTITY_CLAIM_MISSING} or
@@ -98,6 +100,7 @@ public class IdTokenValidator {
 		}
 		if (EMAIL_CLAIM.equals(claim)) {
 			requireVerifiedEmail(jwt);
+			return Identities.canonical(identity);
 		}
 		return identity;
 	}

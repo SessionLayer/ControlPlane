@@ -149,6 +149,14 @@ public class OidcProperties {
 		this.groupsClaim = groupsClaim;
 	}
 
+	/**
+	 * The ID-token claim a principal is keyed by. With {@code email} (the default)
+	 * the address must be verified (see {@link #isRequireEmailVerified()}) and is
+	 * case-folded and Unicode-composed, so one mailbox is one principal however the
+	 * IdP spells it. Provider aliases such as {@code +tags} stay distinct
+	 * identities. {@code sub} is the strict choice: an opaque, immutable key per
+	 * user, compared exactly.
+	 */
 	public String getIdentityClaim() {
 		return identityClaim;
 	}

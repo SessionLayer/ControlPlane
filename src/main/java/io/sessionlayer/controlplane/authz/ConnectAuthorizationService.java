@@ -144,9 +144,12 @@ public class ConnectAuthorizationService {
 	 * an input, so a Gateway can neither earn a group allow nor dodge a group deny,
 	 * lock or limit by what it claims.
 	 */
-	public Mono<ConnectDecision> authorize(UUID callerGatewayId, String presentedFingerprint, String identity,
+	public Mono<ConnectDecision> authorize(UUID callerGatewayId, String presentedFingerprint, String rawIdentity,
 			UUID nodeId, String nodeName, String requestedPrincipal, String sourceIp, UUID sessionId,
 			String breakglassToken, List<String> credentialPrincipals) {
+		// One spelling per principal from here on: leases, session rows and audit are
+		// keyed by it, so a case variant cannot open a second session-limit bucket.
+		String identity = Identities.canonical(rawIdentity);
 		boolean hasName = !isBlank(nodeName);
 		if (callerGatewayId == null || sessionId == null || isBlank(identity) || isBlank(requestedPrincipal)
 				|| (!hasName && nodeId == null)) {

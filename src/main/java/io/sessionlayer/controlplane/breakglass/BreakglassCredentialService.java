@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.breakglass;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.auth.Secrets;
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.runtime.BreakglassCredential;
 import io.sessionlayer.controlplane.data.runtime.BreakglassCredentialRepository;
 import io.sessionlayer.controlplane.data.runtime.BreakglassOfflineCode;
@@ -42,8 +43,9 @@ public class BreakglassCredentialService {
 	public record IssuedCodes(List<UUID> ids, List<String> rawCodes, Instant expiresAt) {
 	}
 
-	public Mono<BreakglassCredential> register(byte[] skBlob, String identity, List<String> allowedPrincipals,
+	public Mono<BreakglassCredential> register(byte[] skBlob, String rawIdentity, List<String> allowedPrincipals,
 			JsonNode nodeSelector, Instant expiresAt, String actor) {
+		String identity = Identities.canonical(rawIdentity);
 		if (identity == null || identity.isBlank()) {
 			return Mono.error(new InvalidBreakglassException("identity is required"));
 		}
@@ -79,8 +81,9 @@ public class BreakglassCredentialService {
 		return credentials.findAll();
 	}
 
-	public Mono<IssuedCodes> issueOfflineCodes(String identity, List<String> allowedPrincipals, JsonNode nodeSelector,
-			String sourceCidr, Integer count, Integer ttlSeconds, String actor) {
+	public Mono<IssuedCodes> issueOfflineCodes(String rawIdentity, List<String> allowedPrincipals,
+			JsonNode nodeSelector, String sourceCidr, Integer count, Integer ttlSeconds, String actor) {
+		String identity = Identities.canonical(rawIdentity);
 		if (identity == null || identity.isBlank()) {
 			return Mono.error(new InvalidBreakglassException("identity is required"));
 		}

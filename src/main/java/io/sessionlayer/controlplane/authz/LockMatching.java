@@ -39,13 +39,13 @@ public final class LockMatching {
 		}
 		if (target.has("identity")) {
 			recognized = true;
-			if (equalsNonNull(Selectors.text(target.get("identity")), subject.identity())) {
+			if (Identities.same(Selectors.text(target.get("identity")), subject.identity())) {
 				return true;
 			}
 		}
 		if (target.has("identities")) {
 			recognized = true;
-			if (containsText(target.get("identities"), subject.identity())) {
+			if (containsIdentity(target.get("identities"), subject.identity())) {
 				return true;
 			}
 		}
@@ -102,6 +102,18 @@ public final class LockMatching {
 		// An object with no facet we understand could be meant to lock this connect;
 		// fail closed rather than silently ignore it.
 		return !recognized;
+	}
+
+	private static boolean containsIdentity(JsonNode array, String identity) {
+		if (array == null || !array.isArray()) {
+			return false;
+		}
+		for (JsonNode element : array) {
+			if (Identities.same(Selectors.text(element), identity)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static boolean principalLocked(String locked, LockSubject subject) {

@@ -11,6 +11,7 @@ import java.net.URI;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -110,6 +111,31 @@ class OidcIdentitySemanticsIT extends AbstractAuthIT {
 
 		assertThat(oidcRpService.handleCallback(code, params.get("state"), "203.0.113.5").block().identity())
 				.isEqualTo("ok@corp.example");
+	}
+
+	/** One person, one principal: the email is case-folded and composed (W-132). */
+	@Test
+	void aMixedCaseEmailSignsInUnderItsCanonicalSpelling() {
+		Map<String, String> params = begin();
+		String code = "code-" + UUID.randomUUID();
+		IDP.registerCode(code, "sub-mixed", "Erin.Ren\u0065\u0301@Corp.Example", List.of(), CLIENT_ID,
+				params.get("nonce"), Instant.now().plusSeconds(300));
+
+		assertThat(oidcRpService.handleCallback(code, params.get("state"), "203.0.113.5").block().identity())
+				.isEqualTo("erin.ren\u00e9@corp.example");
+	}
+
+	/** A pin an admin created under one spelling is the same principal's pin. */
+	@Test
+	void aPinCreatedUnderAnotherSpellingIsRevokedWithTheCanonicalOne() {
+		String local = "gina-" + UUID.randomUUID();
+		pinService.create("SHA256:" + UUID.randomUUID(), local.toUpperCase(Locale.ROOT) + "@Corp.Example", null,
+				List.of("deploy"), 600, "test").block();
+
+		logout("sub-" + UUID.randomUUID(), Map.of("email", local + "@corp.example", "email_verified", true))
+				.expectStatus().isOk();
+
+		assertThat(pinService.listActive(local + "@CORP.example").collectList().block()).isEmpty();
 	}
 
 	/**

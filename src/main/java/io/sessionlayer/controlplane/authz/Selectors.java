@@ -22,7 +22,7 @@ public final class Selectors {
 		JsonNode identities = selector.get("identities");
 		if (identity != null && identities != null && identities.isArray()) {
 			for (JsonNode n : identities.values()) {
-				if (identity.equals(text(n))) {
+				if (Identities.same(identity, text(n))) {
 					return true;
 				}
 			}

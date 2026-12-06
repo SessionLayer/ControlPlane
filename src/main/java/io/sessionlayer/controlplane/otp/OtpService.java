@@ -4,6 +4,7 @@ import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.auth.AuthProperties;
 import io.sessionlayer.controlplane.auth.RateLimiter;
 import io.sessionlayer.controlplane.auth.Secrets;
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.config.OperatorSettingsRepository;
 import io.sessionlayer.controlplane.data.runtime.Otp;
 import io.sessionlayer.controlplane.data.runtime.OtpRepository;
@@ -54,8 +55,9 @@ public class OtpService {
 	public record Resolved(String identity, List<String> principals) {
 	}
 
-	public Mono<IssuedOtp> issue(String identity, List<String> allowedPrincipals, String sourceCidr, Integer ttlSeconds,
-			String actor) {
+	public Mono<IssuedOtp> issue(String rawIdentity, List<String> allowedPrincipals, String sourceCidr,
+			Integer ttlSeconds, String actor) {
+		String identity = Identities.canonical(rawIdentity);
 		if (identity == null || identity.isBlank() || allowedPrincipals == null || allowedPrincipals.isEmpty()) {
 			return Mono.error(new IllegalArgumentException("identity and at least one principal are required"));
 		}
