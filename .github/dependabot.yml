@@ -32,7 +32,9 @@ updates:
           - patch
 
   - package-ecosystem: docker
-    directory: "/deploy"
+    directories:
+      - "/deploy"
+      - "/src/test/resources/testnode/sshd"
     schedule:
       interval: weekly
     labels:
