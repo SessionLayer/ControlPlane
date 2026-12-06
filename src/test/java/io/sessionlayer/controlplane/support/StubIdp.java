@@ -26,6 +26,7 @@ public final class StubIdp implements AutoCloseable {
 	private final KeyPair keyPair;
 	private final RSAKey jwk;
 	private final Map<String, JWTClaimsSet> codes = new ConcurrentHashMap<>();
+	private final Map<String, String> challenges = new ConcurrentHashMap<>();
 
 	public StubIdp(String clientId) throws Exception {
 		KeyPairGenerator gen = KeyPairGenerator.getInstance("RSA");
@@ -45,7 +46,8 @@ public final class StubIdp implements AutoCloseable {
 			String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
 			String code = param(body, "code");
 			JWTClaimsSet claims = code == null ? null : codes.remove(code);
-			if (claims == null) {
+			String challenge = code == null ? null : challenges.remove(code);
+			if (claims == null || challenge != null && !challenge.equals(s256(param(body, "code_verifier")))) {
 				json(ex, 400, "{\"error\":\"invalid_grant\"}");
 				return;
 			}
@@ -77,6 +79,26 @@ public final class StubIdp implements AutoCloseable {
 			b.claim("nonce", nonce);
 		}
 		codes.put(code, b.build());
+	}
+
+	/**
+	 * Makes the token endpoint enforce PKCE (RFC 7636 §4.6) for {@code code}: the
+	 * exchange must present the verifier this {@code S256} challenge was made from.
+	 */
+	public void requirePkce(String code, String codeChallenge) {
+		challenges.put(code, codeChallenge);
+	}
+
+	private static String s256(String verifier) {
+		if (verifier == null) {
+			return null;
+		}
+		try {
+			return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(java.security.MessageDigest
+					.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
+		} catch (java.security.NoSuchAlgorithmException e) {
+			throw new IllegalStateException(e);
+		}
 	}
 
 	public String workloadToken(String audience, String claimName, String claimValue, Instant expiry) {
