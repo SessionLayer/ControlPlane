@@ -12,6 +12,7 @@ import io.sessionlayer.controlplane.ca.backend.vault.VaultSshSignerFactory;
 import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterialRepository;
 import io.sessionlayer.controlplane.observability.SloMetrics;
+import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import reactor.core.publisher.Mono;
@@ -34,7 +35,7 @@ class CaSignerMetricsTest {
 		@SuppressWarnings("unchecked")
 		ObjectProvider<VaultSshSignerFactory> noVaultFactory = mock(ObjectProvider.class);
 		CaSignerService service = new CaSignerService(configs, keys, factory, new SloMetrics(registry), noAzureFactory,
-				noKmsFactory, noVaultFactory);
+				noKmsFactory, noVaultFactory, new SigningDeadline(Duration.ofSeconds(8)));
 
 		StepVerifier.create(service.activeSigner("session")).expectError(NoSignerAvailable.class).verify();
 		assertThat(registry.get("sessionlayer.ca.signer").tag("kind", "session").tag("source", "request")

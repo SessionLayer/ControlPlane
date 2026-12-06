@@ -31,7 +31,10 @@ public class AzureKeyVaultProperties {
 
 	private String clientId;
 
-	private Duration timeout = Duration.ofSeconds(10);
+	// Short enough that a call's every attempt fits inside
+	// sessionlayer.ca.sign-timeout
+	// (SigningDeadline checks it at startup).
+	private Duration timeout = Duration.ofSeconds(3);
 
 	public boolean isEnabled() {
 		return enabled;

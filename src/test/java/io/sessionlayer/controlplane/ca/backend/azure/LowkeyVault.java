@@ -13,7 +13,9 @@ import java.nio.file.Path;
 import java.security.KeyStore;
 import java.security.cert.Certificate;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.UUID;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
@@ -52,9 +54,10 @@ final class LowkeyVault implements AutoCloseable {
 	LowkeyVault(String resourceHost) {
 		this.container = new GenericContainer<>(DockerImageName.parse(TestImages.LOWKEY_VAULT))
 				// RELAXED_PORTS: the vault answers on whatever port Docker maps it to.
+				// DEBUG_REQUEST_LOG: it logs every request's method and path, for requests().
 				.withEnv("LOWKEY_ARGS",
-						"--LOWKEY_VAULT_RELAXED_PORTS=true --LOWKEY_VAULT_NAMES=lowkey --LOWKEY_AUTH_RESOURCE="
-								+ resourceHost)
+						"--LOWKEY_VAULT_RELAXED_PORTS=true --LOWKEY_VAULT_NAMES=lowkey --LOWKEY_DEBUG_REQUEST_LOG=true"
+								+ " --LOWKEY_AUTH_RESOURCE=" + resourceHost)
 				.withExposedPorts(HTTPS_PORT, METADATA_PORT)
 				.waitingFor(Wait.forHttp("/metadata/default-cert/password").forPort(METADATA_PORT));
 	}
@@ -73,6 +76,22 @@ final class LowkeyVault implements AutoCloseable {
 	 */
 	String address() throws Exception {
 		return InetAddress.getByName(container.getHost()).getHostAddress();
+	}
+
+	/**
+	 * Every request the vault has received, as {@code METHOD /path?query}, oldest
+	 * first.
+	 */
+	List<String> requests() {
+		List<String> requests = new ArrayList<>();
+		for (String line : container.getLogs().split("\n")) {
+			int at = line.indexOf("Before request [");
+			if (at >= 0) {
+				String request = line.substring(at + "Before request [".length());
+				requests.add(request.substring(0, request.indexOf(',')));
+			}
+		}
+		return requests;
 	}
 
 	/**

@@ -46,7 +46,10 @@ public class VaultSshProperties {
 
 	private String namespace;
 
-	private Duration timeout = Duration.ofSeconds(10);
+	// Short enough that a call's every attempt fits inside
+	// sessionlayer.ca.sign-timeout
+	// (SigningDeadline checks it at startup).
+	private Duration timeout = Duration.ofSeconds(3);
 
 	private final Tls tls = new Tls();
 

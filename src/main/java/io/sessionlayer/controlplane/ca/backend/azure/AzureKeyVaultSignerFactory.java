@@ -3,6 +3,8 @@ package io.sessionlayer.controlplane.ca.backend.azure;
 import com.azure.core.credential.TokenCredential;
 import com.azure.core.http.HttpClient;
 import com.azure.core.http.jdk.httpclient.JdkHttpClientBuilder;
+import com.azure.core.http.policy.FixedDelayOptions;
+import com.azure.core.http.policy.RetryOptions;
 import com.azure.identity.DefaultAzureCredentialBuilder;
 import com.azure.identity.ManagedIdentityCredentialBuilder;
 import com.azure.identity.WorkloadIdentityCredentialBuilder;
@@ -17,6 +19,7 @@ import com.azure.security.keyvault.keys.models.KeyType;
 import com.azure.security.keyvault.keys.models.KeyVaultKey;
 import java.security.KeyPair;
 import java.security.interfaces.ECPublicKey;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
@@ -44,6 +47,14 @@ import org.springframework.stereotype.Component;
 @ConditionalOnBooleanProperty(name = "sessionlayer.ca.azure.enabled")
 public class AzureKeyVaultSignerFactory {
 
+	/** Attempts per Key Vault call: the first, and one retry. */
+	public static final int ATTEMPTS = 2;
+
+	/** The pause before the retry. */
+	static final Duration RETRY_DELAY = Duration.ofMillis(200);
+
+	private static final RetryOptions RETRY = new RetryOptions(new FixedDelayOptions(ATTEMPTS - 1, RETRY_DELAY));
+
 	private final AzureKeyVaultProperties properties;
 	private final TokenCredential credential;
 	private final HttpClient httpClient;
@@ -53,7 +64,18 @@ public class AzureKeyVaultSignerFactory {
 		this.properties = properties;
 		this.credential = buildCredential(properties);
 		this.httpClient = new JdkHttpClientBuilder().connectionTimeout(properties.getTimeout())
-				.responseTimeout(properties.getTimeout()).build();
+				.responseTimeout(properties.getTimeout()).readTimeout(properties.getTimeout()).build();
+	}
+
+	/**
+	 * The longest one Key Vault call can take before its client gives up:
+	 * {@link #ATTEMPTS} attempts of {@code timeout} each (connect and response
+	 * headers share one timer per attempt in the JDK client) and the pause between
+	 * them. {@code SigningDeadline} refuses a configuration where this outlives
+	 * {@code sessionlayer.ca.sign-timeout}.
+	 */
+	public static Duration worstCase(Duration timeout) {
+		return timeout.multipliedBy(ATTEMPTS).plus(RETRY_DELAY.multipliedBy(ATTEMPTS - 1));
 	}
 
 	public String vaultUri() {
@@ -62,14 +84,17 @@ public class AzureKeyVaultSignerFactory {
 
 	public KeyVaultSigner signerFor(KeyVaultKeyReference ref, ECPublicKey pinnedPublicKey) {
 		CryptographyClient client = cryptographyClients.computeIfAbsent(ref.keyIdentifier(),
+				// disableKeyCaching: without it the client first GETs the key, to sign locally
+				// when it can. A Key Vault EC private key never leaves the vault, so that GET
+				// is a second call, with its own retries, before every first signature.
 				keyIdentifier -> new CryptographyClientBuilder().keyIdentifier(keyIdentifier).credential(credential)
-						.httpClient(httpClient).buildClient());
+						.httpClient(httpClient).retryOptions(RETRY).disableKeyCaching().buildClient());
 		return new AzureKeyVaultSigner(client, pinnedPublicKey, ref.keyIdentifier());
 	}
 
 	public ECPublicKey fetchPublicKey(KeyVaultKeyReference ref) {
 		KeyClient keyClient = new KeyClientBuilder().vaultUrl(ref.vaultUrl()).credential(credential)
-				.httpClient(httpClient).buildClient();
+				.httpClient(httpClient).retryOptions(RETRY).buildClient();
 		KeyVaultKey key = keyClient.getKey(ref.keyName(), ref.keyVersion());
 		assertRequestedKeyReturned(ref, key);
 		JsonWebKey jwk = key.getKey();

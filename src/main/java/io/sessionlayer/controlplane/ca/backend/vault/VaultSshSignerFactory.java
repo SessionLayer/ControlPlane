@@ -5,6 +5,7 @@ import io.sessionlayer.controlplane.ca.SshCertSigner;
 import jakarta.annotation.PreDestroy;
 import java.security.interfaces.ECPublicKey;
 import java.time.Clock;
+import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
@@ -46,6 +47,17 @@ public class VaultSshSignerFactory implements AutoCloseable {
 		} else {
 			LOG.info("Vault CA backend enabled at {}", address);
 		}
+	}
+
+	/**
+	 * The longest one signature can take before the client gives up, when the token
+	 * has to be fetched first: an AppRole login and the sign, each bounded by
+	 * {@code timeout}. A cached token the server refuses costs one login and sign
+	 * more; {@code SigningDeadline} cuts that path at its budget. It refuses a
+	 * configuration where this outlives {@code sessionlayer.ca.sign-timeout}.
+	 */
+	public static Duration worstCase(Duration timeout) {
+		return timeout.multipliedBy(2);
 	}
 
 	public VaultSshEngine engine() {

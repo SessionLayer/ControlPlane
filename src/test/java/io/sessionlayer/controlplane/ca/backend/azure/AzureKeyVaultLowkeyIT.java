@@ -267,6 +267,28 @@ class AzureKeyVaultLowkeyIT {
 		assertThat(crossed.message()).contains("does not verify against the pinned public key");
 	}
 
+	/**
+	 * A signature costs Key Vault one sign request (two on a fresh client: the
+	 * first, unauthenticated, draws the bearer challenge). No key read comes first:
+	 * it would be a second call, with its own retries, inside the signing budget,
+	 * and it needs a permission the signer has no use for.
+	 */
+	@Test
+	void aSignatureSendsOnlySignRequestsAndReadsNoKey() throws Exception {
+		String kid = createKey(vault.vaultUri());
+		String pinned = adopt(kid);
+		String fresh = "fresh-" + UUID.randomUUID();
+		factory(fresh, vault.vaultUri(), "PT10S");
+		String path = URI.create(kid).getPath();
+		int before = vault.requests().size();
+
+		assertThat(signDigest(fresh, kid, pinned, message()).ok()).isTrue();
+
+		List<String> requests = vault.requests();
+		assertThat(requests.subList(before, requests.size())).filteredOn(request -> request.contains(path)).isNotEmpty()
+				.allMatch(request -> request.startsWith("POST " + path + "/sign?"));
+	}
+
 	@Test
 	void anUnversionedReferenceIsRefusedAtAdoption() throws Exception {
 		String kid = createKey(vault.vaultUri());
@@ -331,7 +353,7 @@ class AzureKeyVaultLowkeyIT {
 		String kid = createKey(vault.vaultUri());
 		String pinned = adopt(kid);
 		String impatient = "impatient-" + UUID.randomUUID();
-		factory(impatient, vault.vaultUri(), "PT1S");
+		factory(impatient, vault.vaultUri(), "PT2S");
 		assertThat(signDigest(impatient, kid, pinned, message()).ok()).isTrue();
 
 		vault.pause();
@@ -347,7 +369,9 @@ class AzureKeyVaultLowkeyIT {
 		assertThat(signing.ok()).isFalse();
 		assertThat(signing.chain()).startsWith("KeyVaultSigningException>");
 		assertThat(signing.retryable()).isEqualTo("true");
-		assertThat(took).isLessThan(Duration.ofSeconds(30));
+		// Two attempts of 2 s and the pause between them, with room for a loaded
+		// machine.
+		assertThat(took).isLessThan(AzureKeyVaultSignerFactory.worstCase(Duration.ofSeconds(2)).plusSeconds(4));
 		assertThat(signDigest(impatient, kid, pinned, message()).ok()).isTrue();
 	}
 

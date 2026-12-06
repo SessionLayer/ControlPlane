@@ -9,6 +9,7 @@ import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
 import java.security.spec.ECParameterSpec;
 import java.security.spec.X509EncodedKeySpec;
+import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
@@ -17,6 +18,7 @@ import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.http.SdkHttpClient;
 import software.amazon.awssdk.http.apache5.Apache5HttpClient;
 import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.retries.api.BackoffStrategy;
 import software.amazon.awssdk.services.kms.KmsClient;
 import software.amazon.awssdk.services.kms.KmsClientBuilder;
 import software.amazon.awssdk.services.kms.model.GetPublicKeyRequest;
@@ -52,6 +54,12 @@ public class AwsKmsSignerFactory implements AutoCloseable {
 
 	private static final Logger LOG = LoggerFactory.getLogger(AwsKmsSignerFactory.class);
 
+	/** Attempts per KMS call: the first, and one retry. */
+	public static final int ATTEMPTS = 2;
+
+	/** The pause before the retry, throttled or not. */
+	static final Duration RETRY_DELAY = Duration.ofMillis(200);
+
 	private final KmsKeyArn.Anchor anchor;
 	private final DefaultCredentialsProvider credentialsProvider;
 	private final SdkHttpClient httpClient;
@@ -76,6 +84,16 @@ public class AwsKmsSignerFactory implements AutoCloseable {
 				+ " establishes the CA's pinned public key and receives the credentials SigV4 signs each request"
 				+ " with. Intended for a local KMS in development and test; do not run production this way.{}",
 				endpoint, properties.isAllowInsecureEndpoint() ? " Plaintext HTTP is permitted on it." : "");
+	}
+
+	/**
+	 * The longest one KMS call can take before its client gives up:
+	 * {@link #ATTEMPTS} attempts of {@code timeout} each and the pause between
+	 * them. It is also the call's whole-call bound. {@code SigningDeadline} refuses
+	 * a configuration where it outlives {@code sessionlayer.ca.sign-timeout}.
+	 */
+	public static Duration worstCase(Duration timeout) {
+		return timeout.multipliedBy(ATTEMPTS).plus(RETRY_DELAY.multipliedBy(ATTEMPTS - 1));
 	}
 
 	public KmsKeyArn.Anchor anchor() {
@@ -165,9 +183,12 @@ public class AwsKmsSignerFactory implements AutoCloseable {
 				.credentialsProvider(credentialsProvider).httpClient(httpClient)
 				// The HTTP client's own timeouts bound a stalled connect or a silent
 				// socket; neither bounds a response that trickles bytes forever, which
-				// is why the API-call bound is set as well.
-				.overrideConfiguration(override -> override.apiCallTimeout(properties.getTimeout())
-						.apiCallAttemptTimeout(properties.getTimeout()));
+				// is why the per-attempt and whole-call bounds are set as well.
+				.overrideConfiguration(override -> override.apiCallAttemptTimeout(properties.getTimeout())
+						.apiCallTimeout(worstCase(properties.getTimeout()))
+						.retryStrategy(retry -> retry.maxAttempts(ATTEMPTS)
+								.backoffStrategy(BackoffStrategy.fixedDelayWithoutJitter(RETRY_DELAY))
+								.throttlingBackoffStrategy(BackoffStrategy.fixedDelayWithoutJitter(RETRY_DELAY))));
 		String endpointOverride = properties.getEndpointOverride();
 		if (endpointOverride != null && !endpointOverride.isBlank()) {
 			builder.endpointOverride(URI.create(endpointOverride));
