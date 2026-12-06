@@ -112,7 +112,7 @@ the restricted `cp_runtime` role.
 
 | Key | Default | Notes |
 |---|---|---|
-| `mtls.port` | `9443` | The gRPC plane Gateways and Agents dial. The application's own default is `9090`; every SessionLayer deployment example uses `9443`, and the Gateway and Agent endpoint defaults match. |
+| `mtls.port` | `9443` | The gRPC plane Gateways and Agents dial. `9443` is the application's own default, and the Gateway and Agent endpoint defaults match; any other value is passed to the application as `SESSIONLAYER_MTLS_SERVER_PORT`. |
 | `mtls.extraHostnames` | `[]` | Extra SANs for the certificate the process mints at runtime. In-cluster service names are added for you. |
 | `service.name` | `controlplane` | Fixed rather than release-derived, because the Gateway's `cp_mtls_endpoint` and the Agent's `--cp-endpoint` default to `controlplane.<namespace>.svc`. One release per namespace follows from this. |
 | `service.type` | `ClusterIP` | |

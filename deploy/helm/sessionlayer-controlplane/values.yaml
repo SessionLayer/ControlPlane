@@ -29,9 +29,10 @@ database:
   flywayUsername: "sessionlayer"
 
 mtls:
-  # The gRPC plane Gateways and Agents dial. The built-in default is 9090; 9443
-  # is what every SessionLayer deployment example exposes, and the Gateway's
-  # cp_mtls_endpoint and the Agent's --cp-endpoint both default to it.
+  # The gRPC plane Gateways and Agents dial. 9443 is the application's own
+  # default and the port its image exposes, and the Gateway's cp_mtls_endpoint
+  # and the Agent's --cp-endpoint both default to it. Any other value is passed
+  # to the application as SESSIONLAYER_MTLS_SERVER_PORT.
   port: 9443
   extraHostnames: []
 
