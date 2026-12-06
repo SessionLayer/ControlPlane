@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.images.builder.Transferable;
@@ -37,6 +38,9 @@ import tools.jackson.databind.json.JsonMapper;
  * client-credentials client) against {@code /v1/oauth2/token}, then scrapes
  * {@code /actuator/prometheus} with the token it got.
  */
+// Its own server context, closed after the class so that it does not hold a
+// connection pool against the shared Postgres for the rest of the suite.
+@DirtiesContext
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
 		"sessionlayer.mtls.server.port=0", "sessionlayer.auth.token-endpoint.max=1000000"})
 class PrometheusOAuthScrapeIT extends AbstractAuthIT {
