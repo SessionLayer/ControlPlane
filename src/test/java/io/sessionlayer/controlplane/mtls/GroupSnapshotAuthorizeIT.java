@@ -258,6 +258,32 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 		assertThat(captureSources(identity)).containsExactly("web_login");
 	}
 
+	/**
+	 * Every outer leg is held to the sign-in rules. KELVIN SIGN folds to ASCII k,
+	 * so a user certificate whose key id spells kate's address with it would
+	 * otherwise authorize as kate: the key id resolves to no one, and an Authorize
+	 * naming it is refused, audited, before it is folded. A malformed
+	 * service-account principal is refused the same way.
+	 */
+	@Test
+	void anIdentityThatCouldPassForAnotherIsRefusedOnEveryLeg() {
+		Scope scope = scope();
+		String kate = identity("kate");
+		allow(scope, identitiesSelector(kate), "deploy");
+		EnrolledGateway gateway = enroll("gw-confusable-" + unique());
+		assertThat(decision(gateway, kate, scope)).isEqualTo(Decision.DECISION_ALLOW);
+
+		String kelvin = "\u212A" + kate.substring(1);
+		assertThat(resolveUserCert(gateway, signUserCert(kelvin, List.of("deploy"))).getResolved()).isFalse();
+		assertThat(decision(gateway, kelvin, scope)).isEqualTo(Decision.DECISION_DENY);
+		assertThat(decisionAudit(kelvin)).containsEntry("note", "identity_not_accepted");
+
+		String shouting = "SA:robot-" + unique();
+		identities.add(shouting);
+		assertThat(decision(gateway, shouting, scope)).isEqualTo(Decision.DECISION_DENY);
+		assertThat(decisionAudit(shouting)).containsEntry("note", "identity_not_accepted");
+	}
+
 	@Test
 	void groupsTheGatewaySuppliesHaveNoEffect() {
 		String allowGroup = "ops-" + unique();

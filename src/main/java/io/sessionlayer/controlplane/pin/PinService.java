@@ -22,6 +22,13 @@ public class PinService {
 	private final AuditEventStore audit;
 	private final IdentityMatching identities;
 
+	/**
+	 * An admin-written identity is held to the rules a sign-in is: an email that
+	 * could pass for another, or a malformed {@code sa:} principal, names no one.
+	 */
+	public static final String IDENTITY_REFUSED = "the identity is not one a principal can have: an email with a"
+			+ " character that could pass for another address, or a service account not spelled sa:<name>";
+
 	public PinService(PinRepository pins, AuthzProperties authzProperties, AuditEventStore audit,
 			IdentityMatching identities) {
 		this.pins = pins;
@@ -36,6 +43,9 @@ public class PinService {
 		if (fingerprint == null || fingerprint.isBlank() || identity == null || identity.isBlank() || principals == null
 				|| principals.isEmpty()) {
 			return Mono.error(new IllegalArgumentException("fingerprint, identity and principals are required"));
+		}
+		if (identities.refusal(rawIdentity, true) != null) {
+			return Mono.error(new IllegalArgumentException(IDENTITY_REFUSED));
 		}
 		long cappedSeconds = Math.min(Math.max(1, ttlSeconds), authzProperties.getMaxGrantTtl().getSeconds());
 		Instant expiresAt = Instant.now().plus(Duration.ofSeconds(cappedSeconds));

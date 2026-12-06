@@ -14,7 +14,7 @@ class LockIngestValidationTest {
 
 	@Test
 	void identitiesAreStoredCanonical() {
-		LockTarget target = new LockTarget().identities(List.of(" Mallory@Corp.Example ", "sa:Deploy-Bot"));
+		LockTarget target = new LockTarget().identities(List.of(" Mallory@Corp.Example ", "SA:Deploy-Bot"));
 
 		assertThat(LockIngestValidation.toSelector(target, IdentityMatching.EMAIL).get("identities").values())
 				.extracting(node -> node.stringValue()).containsExactly("mallory@corp.example", "sa:Deploy-Bot");

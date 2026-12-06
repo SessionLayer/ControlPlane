@@ -4,10 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.ca.CaKeyType;
 import io.sessionlayer.controlplane.ca.CaRotationService;
 import io.sessionlayer.controlplane.ca.CaRotationService.TrustedCa;
@@ -61,7 +63,7 @@ class UserCertResolverTest {
 	private UserCertResolver resolver(String pattern) {
 		VaultSshProperties.UserCert settings = new VaultSshProperties.UserCert();
 		settings.setKeyIdPattern(pattern);
-		return new UserCertResolver(rotation, audit, VaultUserCertIdentity.from(settings));
+		return new UserCertResolver(rotation, audit, VaultUserCertIdentity.from(settings), IdentityMatching.EMAIL);
 	}
 
 	@Test
@@ -102,6 +104,38 @@ class UserCertResolverTest {
 				.resolve(certificate(localCa, "heidi@corp"), "10.0.0.1").block();
 
 		assertThat(resolved.identity()).isEqualTo("heidi@corp");
+	}
+
+	/**
+	 * A key id is held to the sign-in rules: KELVIN SIGN would fold to kate's
+	 * address, so the certificate resolves to no one, whichever CA signed it.
+	 */
+	@Test
+	void aKeyIdThatCouldPassForAnotherAddressResolvesToNothing() {
+		assertThat(resolver("^oidc-(.+)$").resolve(certificate(localCa, "\u212Aate@corp.example"), "10.0.0.1").block())
+				.isNull();
+		assertThat(resolver("^oidc-(.+)$").resolve(certificate(vaultCa, "oidc-\u212Aate@corp.example"), "10.0.0.1")
+				.block()).isNull();
+		verify(audit, times(2)).record(eq("system"), any(), eq("usercert.resolve"), eq("denied"), any(), any(),
+				eq(Map.of("reason", "identity_not_accepted", "source_ip", "10.0.0.1")));
+	}
+
+	/**
+	 * A user signs a Vault certificate for themselves, so its capture names a
+	 * person, never a service account; an operator's own CA may name one, spelled
+	 * {@code sa:<name>}.
+	 */
+	@Test
+	void onlyAnOperatorCaMayNameAServiceAccount() {
+		assertThat(resolver("^oidc-(.+)$").resolve(certificate(vaultCa, "oidc-sa:deploy-bot@corp.example"), "10.0.0.1")
+				.block()).isNull();
+		verify(audit).record(eq("system"), any(), eq("usercert.resolve"), eq("denied"), any(), any(),
+				eq(Map.of("reason", "service_account_not_allowed", "source_ip", "10.0.0.1")));
+
+		assertThat(
+				resolver("^oidc-(.+)$").resolve(certificate(localCa, "sa:deploy-bot"), "10.0.0.1").block().identity())
+				.isEqualTo("sa:deploy-bot");
+		assertThat(resolver("^oidc-(.+)$").resolve(certificate(localCa, "SA:deploy-bot"), "10.0.0.1").block()).isNull();
 	}
 
 	private static byte[] certificate(KeyPair ca, String keyId) {

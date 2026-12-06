@@ -18,17 +18,36 @@ import reactor.core.publisher.Flux;
  * closed rather than half work.
  *
  * <p>
- * Only columns every writer canonicalizes are checked. A JIT requester or an
- * audit actor can legitimately be a Basic or service-account name kept exactly,
- * so they are not.
+ * Only live rows are read: unrevoked, unused and unexpired credentials, open
+ * leases and sessions, unexpired device flows. Those are what an exact lookup
+ * acts on (a revocation, a limit, a grant), and they stay few however long the
+ * install has run, so the check costs the same on every boot. History (ended
+ * sessions, spent codes, break-glass activations) is only listed, and listings
+ * match both spellings. Only columns every writer canonicalizes are checked: a
+ * JIT requester or an audit actor can legitimately be a Basic or
+ * service-account name kept exactly.
  */
 @Component
 class StoredIdentityGuard implements SmartInitializingSingleton {
 
-	static final List<String> COLUMNS = List.of("runtime.pin.identity", "runtime.otp.identity",
-			"runtime.breakglass_credential.identity", "runtime.breakglass_offline_code.identity",
-			"runtime.breakglass_token.identity", "runtime.breakglass_activation.identity",
-			"runtime.device_flow.identity", "runtime.session_lease.identity", "runtime.ssh_session.identity");
+	/**
+	 * A table in the runtime schema, its identity column, and what makes a row
+	 * live.
+	 */
+	record Checked(String table, String column, String live) {
+	}
+
+	static final List<Checked> COLUMNS = List.of(
+			new Checked("pin", "identity", "revoked_at IS NULL AND expires_at > now()"),
+			new Checked("otp", "identity", "used IS NOT TRUE AND expires_at > now()"),
+			new Checked("breakglass_credential", "identity",
+					"revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())"),
+			new Checked("breakglass_offline_code", "identity",
+					"used IS NOT TRUE AND revoked_at IS NULL AND expires_at > now()"),
+			new Checked("breakglass_token", "identity", "used IS NOT TRUE AND expires_at > now()"),
+			new Checked("device_flow", "identity", "expires_at > now()"),
+			new Checked("session_lease", "identity", "released_at IS NULL AND expires_at > now()"),
+			new Checked("ssh_session", "identity", "ended_at IS NULL"));
 
 	private static final Duration TIMEOUT = Duration.ofMinutes(2);
 
@@ -54,17 +73,16 @@ class StoredIdentityGuard implements SmartInitializingSingleton {
 		if (identities != IdentityMatching.EMAIL) {
 			return Flux.empty();
 		}
-		return Flux.fromIterable(COLUMNS).concatMap(qualified -> {
-			int dot = qualified.lastIndexOf('.');
-			String table = qualified.substring(0, dot);
-			String column = qualified.substring(dot + 1);
+		return Flux.fromIterable(COLUMNS).concatMap(checked -> {
+			String column = checked.column();
 			// Candidates only: an ASCII value PostgreSQL's lower() leaves alone is
 			// already lower case, so just upper-case or non-ASCII values reach the check.
-			String sql = "SELECT DISTINCT " + column + " FROM " + table + " WHERE " + column + " LIKE '%@%' AND ("
-					+ column + " <> lower(" + column + ") OR octet_length(" + column + ") <> char_length(" + column
-					+ "))";
+			String sql = "SELECT DISTINCT " + column + " FROM runtime." + checked.table() + " WHERE (" + checked.live()
+					+ ") AND " + column + " LIKE '%@%' AND (" + column + " <> lower(" + column + ") OR octet_length("
+					+ column + ") <> char_length(" + column + "))";
 			return db.sql(sql).map(row -> row.get(0, String.class)).all()
-					.filter(value -> !value.equals(identities.canonical(value))).next().map(value -> qualified);
+					.filter(value -> !value.equals(identities.canonical(value))).next()
+					.map(value -> "runtime." + checked.table() + "." + column);
 		});
 	}
 }

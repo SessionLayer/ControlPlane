@@ -158,6 +158,44 @@ class IdentitiesTest {
 		assertThat(EXACT.spellings("Kerberos@REALM")).containsExactly("Kerberos@REALM");
 	}
 
+	/**
+	 * Every identity a credential names (a user certificate's key id, a pin, an
+	 * OTP, the Authorize request) is held to the sign-in rules before any fold.
+	 */
+	@Test
+	void anIdentityIsRefusedBeforeItIsFolded() {
+		assertThat(EMAIL.refusal("kate@corp.example", false)).isNull();
+		assertThat(EMAIL.refusal("Kate@Corp.Example", false)).isNull();
+		assertThat(EMAIL.refusal("deploy-bot", false)).isNull();
+		assertThat(EMAIL.refusal("\u212Aate@corp.example", true)).isEqualTo(IdentityMatching.NOT_ACCEPTED);
+		assertThat(EMAIL.refusal("kate@corp.example.", true)).isEqualTo(IdentityMatching.NOT_ACCEPTED);
+		assertThat(EMAIL.refusal(" ", true)).isEqualTo(IdentityMatching.NOT_ACCEPTED);
+		// A service account only from a source that may name one, and only as
+		// sa:<name>.
+		assertThat(EMAIL.refusal("sa:deploy-bot", true)).isNull();
+		assertThat(EMAIL.refusal("sa:deploy-bot", false)).isEqualTo(IdentityMatching.SERVICE_ACCOUNT_NOT_ALLOWED);
+		assertThat(EMAIL.refusal("SA:deploy-bot", false)).isEqualTo(IdentityMatching.SERVICE_ACCOUNT_NOT_ALLOWED);
+		assertThat(EMAIL.refusal("SA:deploy-bot", true)).isEqualTo(IdentityMatching.NOT_ACCEPTED);
+		assertThat(EMAIL.refusal("sa:", true)).isEqualTo(IdentityMatching.NOT_ACCEPTED);
+		// An opaque claim is not an email, but the namespace still holds.
+		assertThat(EXACT.refusal("\u212Aate@REALM", false)).isNull();
+		assertThat(EXACT.refusal("sa:deploy-bot", false)).isEqualTo(IdentityMatching.SERVICE_ACCOUNT_NOT_ALLOWED);
+	}
+
+	/**
+	 * The prefix is ours, so it has one spelling in either mode; the name is kept.
+	 */
+	@Test
+	void theServiceAccountPrefixHasOneSpelling() {
+		for (IdentityMatching mode : IdentityMatching.values()) {
+			assertThat(mode.canonical("SA:Deploy-Bot")).isEqualTo("sa:Deploy-Bot");
+			assertThat(mode.canonical("sa:Deploy-Bot")).isEqualTo("sa:Deploy-Bot");
+			assertThat(mode.mayBe("SA:Deploy-Bot", "sa:Deploy-Bot")).isTrue();
+			assertThat(mode.mayBe("sa:deploy-bot", "sa:Deploy-Bot")).isFalse();
+			assertThat(mode.names("SA:Deploy-Bot", "sa:Deploy-Bot")).isFalse();
+		}
+	}
+
 	/** A search finds a person's canonical rows and an exactly-stored actor. */
 	@Test
 	void aSearchCoversTheTypedAndTheCanonicalSpelling() {

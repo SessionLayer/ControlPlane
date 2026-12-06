@@ -29,9 +29,47 @@ public enum IdentityMatching {
 		return "email".equals(identityClaim) ? EMAIL : EXACT;
 	}
 
-	/** The stored and compared spelling of an identity. */
+	/** Refusal reason: the identity cannot name a principal here. */
+	public static final String NOT_ACCEPTED = "identity_not_accepted";
+	/**
+	 * Refusal reason: a service-account principal from a source that names people.
+	 */
+	public static final String SERVICE_ACCOUNT_NOT_ALLOWED = "service_account_not_allowed";
+
+	/**
+	 * The stored and compared spelling of an identity: folded in email mode; in
+	 * either mode the service-account prefix is spelled {@code sa:}.
+	 */
 	public String canonical(String identity) {
-		return this == EMAIL ? Identities.fold(identity) : identity;
+		return this == EMAIL ? Identities.fold(identity) : Identities.namespaced(identity);
+	}
+
+	/**
+	 * Why a credential's identity cannot become a principal, or {@code null} if it
+	 * can. Checked before any fold, wherever an identity enters: an email (in email
+	 * mode) must be one sign-in would accept
+	 * ({@link Identities#isAcceptableEmail}); a service-account principal must be
+	 * spelled {@code sa:<name>} and come from a source an operator designates for
+	 * machines.
+	 *
+	 * @param machines
+	 *            whether this source may name a service account
+	 */
+	public String refusal(String identity, boolean machines) {
+		if (identity == null || identity.isBlank()) {
+			return NOT_ACCEPTED;
+		}
+		if (Identities.isReserved(identity)) {
+			if (!machines) {
+				return SERVICE_ACCOUNT_NOT_ALLOWED;
+			}
+			return identity.startsWith(Identities.SERVICE_ACCOUNT_PREFIX)
+					&& identity.length() > Identities.SERVICE_ACCOUNT_PREFIX.length() ? null : NOT_ACCEPTED;
+		}
+		if (this == EMAIL && identity.indexOf('@') >= 0 && !Identities.isAcceptableEmail(identity)) {
+			return NOT_ACCEPTED;
+		}
+		return null;
 	}
 
 	/**
@@ -61,7 +99,6 @@ public enum IdentityMatching {
 		if (configured == null || principal == null) {
 			return false;
 		}
-		return configured.equals(principal)
-				|| this == EMAIL && Identities.fold(configured).equals(Identities.fold(principal));
+		return configured.equals(principal) || canonical(configured).equals(canonical(principal));
 	}
 }

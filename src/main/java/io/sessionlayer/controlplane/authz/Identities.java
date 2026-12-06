@@ -89,11 +89,26 @@ public final class Identities {
 	}
 
 	/**
-	 * The one spelling of an email-shaped identity: lower case and NFC. A value
-	 * without {@code @}, or in the service-account namespace, is returned as is.
+	 * The service-account prefix in its one spelling, {@code sa:}; the account name
+	 * after it is kept exactly. Anything else is returned as is.
+	 */
+	public static String namespaced(String identity) {
+		if (!isReserved(identity) || identity.startsWith(SERVICE_ACCOUNT_PREFIX)) {
+			return identity;
+		}
+		return SERVICE_ACCOUNT_PREFIX + identity.substring(SERVICE_ACCOUNT_PREFIX.length());
+	}
+
+	/**
+	 * The one spelling of an email-shaped identity: lower case and NFC. In the
+	 * service-account namespace only the prefix is normalized
+	 * ({@link #namespaced}); a value without {@code @} is returned as is.
 	 */
 	public static String fold(String identity) {
-		if (identity == null || identity.indexOf('@') < 0 || isReserved(identity)) {
+		if (isReserved(identity)) {
+			return namespaced(identity);
+		}
+		if (identity == null || identity.indexOf('@') < 0) {
 			return identity;
 		}
 		// Lower-casing can decompose (U+0130 becomes i + U+0307), so compose again.

@@ -53,7 +53,7 @@ class LockCodecTest {
 	void identityTargetsReachTheGatewayCanonical() {
 		ObjectNode selector = JSON.objectNode().put("identity", "Mallory@Corp.Example");
 		selector.set("identities",
-				JSON.arrayNode().add("BOB@corp.example").add("sa:Deploy-Bot").add("Ren\u0065\u0301@Corp.Example"));
+				JSON.arrayNode().add("BOB@corp.example").add("SA:Deploy-Bot").add("Ren\u0065\u0301@Corp.Example"));
 		AccessLock lock = AccessLock.create(selector, "strict", null, null, "incident", "admin");
 
 		assertThat(LockCodec.toProto(lock, IdentityMatching.EMAIL).getTarget().getIdentitiesList())

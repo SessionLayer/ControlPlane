@@ -7,6 +7,7 @@ import io.sessionlayer.controlplane.data.runtime.BreakglassCredential;
 import io.sessionlayer.controlplane.data.runtime.BreakglassCredentialRepository;
 import io.sessionlayer.controlplane.data.runtime.BreakglassOfflineCode;
 import io.sessionlayer.controlplane.data.runtime.BreakglassOfflineCodeRepository;
+import io.sessionlayer.controlplane.pin.PinService;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -52,6 +53,9 @@ public class BreakglassCredentialService {
 		if (identity == null || identity.isBlank()) {
 			return Mono.error(new InvalidBreakglassException("identity is required"));
 		}
+		if (identities.refusal(rawIdentity, true) != null) {
+			return Mono.error(new InvalidBreakglassException(PinService.IDENTITY_REFUSED));
+		}
 		if (allowedPrincipals == null || allowedPrincipals.isEmpty()) {
 			return Mono.error(new InvalidBreakglassException("at least one allowed principal is required"));
 		}
@@ -89,6 +93,9 @@ public class BreakglassCredentialService {
 		String identity = identities.canonical(rawIdentity);
 		if (identity == null || identity.isBlank()) {
 			return Mono.error(new InvalidBreakglassException("identity is required"));
+		}
+		if (identities.refusal(rawIdentity, true) != null) {
+			return Mono.error(new InvalidBreakglassException(PinService.IDENTITY_REFUSED));
 		}
 		if (allowedPrincipals == null || allowedPrincipals.isEmpty()) {
 			return Mono.error(new InvalidBreakglassException("at least one allowed principal is required"));

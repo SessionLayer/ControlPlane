@@ -149,14 +149,23 @@ public class ConnectAuthorizationService {
 	public Mono<ConnectDecision> authorize(UUID callerGatewayId, String presentedFingerprint, String rawIdentity,
 			UUID nodeId, String nodeName, String requestedPrincipal, String sourceIp, UUID sessionId,
 			String breakglassToken, List<String> credentialPrincipals) {
+		boolean hasName = !isBlank(nodeName);
+		if (callerGatewayId == null || sessionId == null || isBlank(rawIdentity) || isBlank(requestedPrincipal)
+				|| (!hasName && nodeId == null)) {
+			return denyMissingInput(callerGatewayId, rawIdentity, nodeId, sourceIp);
+		}
+		// Every outer-leg source (device flow, pin, OTP, user certificate, break-glass)
+		// converges here, so an identity that could pass for another, or a malformed
+		// service-account principal, is refused before it is folded into someone's.
+		String refusal = identities.refusal(rawIdentity, true);
+		if (refusal != null) {
+			return auditDeny(callerGatewayId, rawIdentity, nodeId, sourceIp,
+					DataPlaneDecision.deny(DataPlaneDecision.Reason.NO_MATCHING_ALLOW, null, null), refusal, null, null)
+					.thenReturn(ConnectDecision.denied());
+		}
 		// One spelling per principal from here on: leases, session rows and audit are
 		// keyed by it, so a case variant cannot open a second session-limit bucket.
 		String identity = identities.canonical(rawIdentity);
-		boolean hasName = !isBlank(nodeName);
-		if (callerGatewayId == null || sessionId == null || isBlank(identity) || isBlank(requestedPrincipal)
-				|| (!hasName && nodeId == null)) {
-			return denyMissingInput(callerGatewayId, identity, nodeId, sourceIp);
-		}
 		Mono<Node> resolved = hasName ? nodes.findByName(nodeName) : nodes.findById(nodeId);
 		// The caller Gateway is a first-class lockable principal, so EVERY connect
 		// decision is gated on the same active-status + fingerprint pin the sign path

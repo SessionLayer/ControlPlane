@@ -143,6 +143,24 @@ class OidcIdentitySemanticsIT extends AbstractAuthIT {
 		assertThat(latestDeniedLoginReason()).isEqualTo("identity_not_accepted");
 	}
 
+	/**
+	 * An admin-written identity is held to the sign-in rules: a pin for a KELVIN
+	 * spelling or a malformed service-account principal names no one and is
+	 * refused, while sa:<name> pins a machine.
+	 */
+	@Test
+	void aPinIsHeldToTheSignInRules() {
+		String tag = UUID.randomUUID().toString();
+		assertThatThrownBy(() -> pinService.create("SHA256:" + UUID.randomUUID(), "\u212Aate-" + tag + "@corp.example",
+				null, List.of("deploy"), 600, "test").block()).isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> pinService
+				.create("SHA256:" + UUID.randomUUID(), "SA:robot-" + tag, null, List.of("deploy"), 600, "test").block())
+				.isInstanceOf(IllegalArgumentException.class);
+		assertThat(pinService
+				.create("SHA256:" + UUID.randomUUID(), "sa:robot-" + tag, null, List.of("deploy"), 600, "test").block()
+				.identity()).isEqualTo("sa:robot-" + tag);
+	}
+
 	/** A pin an admin created under one spelling is the same principal's pin. */
 	@Test
 	void aPinCreatedUnderAnotherSpellingIsRevokedWithTheCanonicalOne() {
