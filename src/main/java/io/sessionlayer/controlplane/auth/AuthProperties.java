@@ -1,12 +1,19 @@
 package io.sessionlayer.controlplane.auth;
 
+import jakarta.annotation.PostConstruct;
 import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties(prefix = "sessionlayer.auth")
 public class AuthProperties {
 
-	private int otpEntropyBytes = 16;
+	/**
+	 * The fewest random bytes an OTP may carry (FR-AUTH-9): 128 bits, so the code
+	 * cannot be guessed even by a client that gets past the verify rate limit.
+	 */
+	static final int MIN_OTP_ENTROPY_BYTES = 16;
+
+	private int otpEntropyBytes = MIN_OTP_ENTROPY_BYTES;
 
 	private final RateLimit otpVerify = new RateLimit(5, Duration.ofMinutes(1));
 	private final RateLimit tokenEndpoint = new RateLimit(30, Duration.ofMinutes(1));
@@ -24,6 +31,20 @@ public class AuthProperties {
 
 	public void setOtpEntropyBytes(int otpEntropyBytes) {
 		this.otpEntropyBytes = otpEntropyBytes;
+	}
+
+	/**
+	 * Fails the application context when the OTP entropy is set below the floor: a
+	 * weaker setting would otherwise mint guessable one-time passwords quietly from
+	 * the first request on. Pure value validation, no I/O.
+	 */
+	@PostConstruct
+	void validate() {
+		if (otpEntropyBytes < MIN_OTP_ENTROPY_BYTES) {
+			throw new IllegalStateException("sessionlayer.auth.otp-entropy-bytes=" + otpEntropyBytes
+					+ " is below the floor of " + MIN_OTP_ENTROPY_BYTES + " bytes (" + MIN_OTP_ENTROPY_BYTES * 8
+					+ " bits); a one-time password must not be guessable");
+		}
 	}
 
 	public RateLimit getOtpVerify() {
