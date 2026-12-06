@@ -41,8 +41,9 @@ public class AuthPagesController {
 			return Mono
 					.just(html(HttpStatus.NOT_FOUND.value(), page("Unavailable", "OIDC sign-in is not configured.")));
 		}
-		String browserIp = sourceIp(exchange);
-		return rateLimiter.tryAcquire("verify:" + browserIp, authProperties.getDevicePoll()).flatMap(allowed -> {
+		String browserIp = ClientAddresses.sourceIp(exchange);
+		String bucket = "verify:" + RateLimiter.addressKey(browserIp);
+		return rateLimiter.tryAcquire(bucket, authProperties.getDevicePoll()).flatMap(allowed -> {
 			if (!allowed) {
 				return Mono.just(html(429, page("Slow down", "Too many attempts. Please wait and try again.")));
 			}
@@ -67,7 +68,7 @@ public class AuthPagesController {
 		if (error != null) {
 			return Mono.just(html(400, page("Sign-in failed", "The identity provider returned an error.")));
 		}
-		String browserIp = sourceIp(exchange);
+		String browserIp = ClientAddresses.sourceIp(exchange);
 		return oidcRpService.handleCallback(code, state, browserIp).flatMap(result -> {
 			if ("device".equals(result.purpose()) && result.deviceFlowId() != null) {
 				return deviceFlowService.approve(result.deviceFlowId(), result.identity(), browserIp)
@@ -99,10 +100,5 @@ public class AuthPagesController {
 		}
 		return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'",
 				"&#39;");
-	}
-
-	private static String sourceIp(ServerWebExchange exchange) {
-		var remote = exchange.getRequest().getRemoteAddress();
-		return remote == null || remote.getAddress() == null ? "" : remote.getAddress().getHostAddress();
 	}
 }

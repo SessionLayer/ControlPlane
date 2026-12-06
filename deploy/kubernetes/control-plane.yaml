@@ -68,6 +68,20 @@ data:
   SESSIONLAYER_OIDC_CLIENT_ID: "sessionlayer-controlplane"
   SESSIONLAYER_OIDC_REDIRECT_URI: "https://cp.example.com/v1/auth/callback"
 
+  # The proxies in front of the REST port (ingress controller, L7 load
+  # balancer) whose X-Forwarded-For is believed, as CIDRs. Unset, nothing is
+  # believed: every client arriving through the ingress is keyed by the
+  # ingress's own address, so they all share its rate-limit buckets.
+  #
+  # Any peer inside these ranges can name any client address, so list only the
+  # proxies' own addresses: the ingress controller's pods or nodes, or a
+  # dedicated proxy subnet. Do NOT list the whole pod network: every pod in the
+  # cluster could then reach :8080 and forge its address. If the only stable
+  # range you have for the ingress pods is the pod network, apply the 8080 rule
+  # in networkpolicy.yaml first, so that only the ingress controller's
+  # namespace can reach this port at all.
+  # SESSIONLAYER_WEB_TRUSTED_PROXIES: "10.0.12.0/28"
+
   # Container-aware heap sizing: without this the JVM's default
   # MaxRAMPercentage (25%) undersizes the heap against the resources.limits
   # below for a WebFlux + gRPC + R2DBC workload.

@@ -1,8 +1,12 @@
 package io.sessionlayer.controlplane.auth;
 
 import io.sessionlayer.controlplane.auth.AuthProperties.RateLimit;
+import java.net.Inet6Address;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
@@ -24,6 +28,32 @@ public class RateLimiter {
 
 	public RateLimiter(DatabaseClient db) {
 		this.db = db;
+	}
+
+	/**
+	 * The bucket suffix for a client address: an IPv4 address as itself, an IPv6
+	 * address as its /64, and {@code ""} (one shared bucket) when the address is
+	 * unknown. A /64 is what one IPv6 subscriber is typically given, so keying by
+	 * /128 would hand each client 2^64 fresh buckets.
+	 */
+	public static String addressKey(String ip) {
+		if (ip == null || ip.isBlank()) {
+			return "";
+		}
+		if (ip.indexOf(':') < 0) {
+			return ip;
+		}
+		try {
+			InetAddress address = InetAddress.ofLiteral(ip.trim());
+			if (!(address instanceof Inet6Address)) {
+				return address.getHostAddress(); // an IPv4-mapped literal
+			}
+			byte[] prefix = Arrays.copyOf(address.getAddress(), 16);
+			Arrays.fill(prefix, 8, 16, (byte) 0);
+			return Inet6Address.getByAddress(null, prefix, -1).getHostAddress() + "/64";
+		} catch (IllegalArgumentException | UnknownHostException notALiteral) {
+			return ip;
+		}
 	}
 
 	public Mono<Boolean> tryAcquire(String bucket, RateLimit limit) {

@@ -1,7 +1,9 @@
 package io.sessionlayer.controlplane.oidc;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
+import io.sessionlayer.controlplane.audit.AuditEventStore.AuditRecord;
 import io.sessionlayer.controlplane.auth.Secrets;
+import io.sessionlayer.controlplane.authz.AuditSourceIp;
 import io.sessionlayer.controlplane.data.runtime.OidcLoginRepository;
 import java.time.Duration;
 import java.time.Instant;
@@ -82,21 +84,31 @@ public class OidcRpService {
 				.flatMap(
 						consumed -> metadata.discovery()
 								.flatMap(discovery -> client.exchangeCode(discovery, code, derivation.verifier(state)))
-								.flatMap(idToken -> idTokenValidator.validate(idToken, derivation.nonce(state)))
+								.flatMap(
+										idToken -> idTokenValidator.validate(idToken, derivation.nonce(state)))
 								.flatMap(resolved -> finish(consumed, resolved.identity(), "completed")
 										.thenReturn(new LoginResult(resolved.identity(), resolved.groups(),
 												consumed.purpose(), consumed.deviceFlowId(), browserSourceIp, true))
-										.flatMap(result -> audit
-												.record(resolved.identity(), resolved.identity(), "oidc.login",
-														"success", null, null, Map.of("purpose", consumed.purpose()))
-												.thenReturn(result)))
+										.flatMap(
+												result -> audit
+														.record(AuditRecord
+																.builder(resolved.identity(), resolved.identity(),
+																		"oidc.login", "success")
+																.detail(Map.of("purpose", consumed.purpose()))
+																.sourceIp(auditableIp(browserSourceIp)).build())
+														.thenReturn(result)))
 								.onErrorResume(err -> finish(consumed, null, "failed")
-										.then(audit.record("unknown", null, "oidc.login", "denied", null, null,
-												Map.of("reason", err.getClass().getSimpleName())))
+										.then(audit.record(AuditRecord.builder("unknown", null, "oidc.login", "denied")
+												.detail(Map.of("reason", err.getClass().getSimpleName()))
+												.sourceIp(auditableIp(browserSourceIp)).build()))
 										.then(Mono.error(err))));
 	}
 
 	private record Consumed(UUID id, String purpose, UUID deviceFlowId) {
+	}
+
+	private static String auditableIp(String sourceIp) {
+		return AuditSourceIp.isCanonicalLiteral(sourceIp) ? sourceIp : null;
 	}
 
 	private Mono<Long> finish(Consumed consumed, String identity, String status) {

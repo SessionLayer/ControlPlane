@@ -76,24 +76,28 @@ public class OtpService {
 
 	public Mono<Resolved> validate(String presentedOtp, String sourceIp) {
 		String ip = sourceIp == null ? "" : sourceIp;
-		return rateLimiter.tryAcquire("otp:verify:" + ip, authProperties.getOtpVerify()).flatMap(allowed -> {
-			if (!allowed) {
-				return audit.record("system", null, "otp.verify", "denied", null, null,
-						Map.of("reason", "rate_limited", "source_ip", ip)).then(Mono.empty());
-			}
-			String hash = Secrets.sha256Hex(presentedOtp == null ? "" : presentedOtp);
-			return db.sql(CONSUME).bind("hash", hash).bind("sourceIp", ip)
-					.map((row, meta) -> new Resolved(row.get("identity", String.class),
-							listOf(row.get("allowed_principals", String[].class))))
-					.one()
-					.flatMap(resolved -> audit
-							.record(resolved.identity(), null, "otp.verify", "success", null, null, Map.of())
-							.thenReturn(resolved))
-					.switchIfEmpty(audit.record("system", null, "otp.verify", "denied", null, null,
-							Map.of("reason", "invalid_or_expired", "source_ip", ip)).then(Mono.empty()))
-					.onErrorResume(err -> audit.record("system", null, "otp.verify", "error", null, null,
-							Map.of("reason", "evaluation_error", "source_ip", ip)).then(Mono.empty()));
-		});
+		return rateLimiter.tryAcquire("otp:verify:" + RateLimiter.addressKey(ip), authProperties.getOtpVerify())
+				.flatMap(allowed -> {
+					if (!allowed) {
+						return audit.record("system", null, "otp.verify", "denied", null, null,
+								Map.of("reason", "rate_limited", "source_ip", ip)).then(Mono.empty());
+					}
+					String hash = Secrets.sha256Hex(presentedOtp == null ? "" : presentedOtp);
+					return db.sql(CONSUME).bind("hash", hash).bind("sourceIp", ip)
+							.map((row, meta) -> new Resolved(row.get("identity", String.class),
+									listOf(row.get("allowed_principals", String[].class))))
+							.one()
+							.flatMap(resolved -> audit
+									.record(resolved.identity(), null, "otp.verify", "success", null, null, Map.of())
+									.thenReturn(resolved))
+							.switchIfEmpty(audit.record("system", null, "otp.verify", "denied", null, null,
+									Map.of("reason", "invalid_or_expired", "source_ip", ip)).then(Mono.empty()))
+							.onErrorResume(
+									err -> audit
+											.record("system", null, "otp.verify", "error", null, null,
+													Map.of("reason", "evaluation_error", "source_ip", ip))
+											.then(Mono.empty()));
+				});
 	}
 
 	private Mono<Integer> defaultTtlSeconds() {

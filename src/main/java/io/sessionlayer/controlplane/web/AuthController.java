@@ -64,7 +64,7 @@ public class AuthController implements AuthApi {
 	public Mono<ResponseEntity<TokenResponse>> issueMachineToken(Mono<TokenRequest> tokenRequest,
 			ServerWebExchange exchange) {
 		X509Certificate clientCert = clientCertificate(exchange);
-		String sourceIp = sourceIp(exchange);
+		String sourceIp = ClientAddresses.sourceIp(exchange);
 		return tokenRequest.flatMap(req -> machineIdentity.issueToken(
 				new MachineIdentityService.TokenRequest(req.getGrantType(), req.getClientId(),
 						req.getClientAssertionType(), req.getClientAssertion(), req.getClientSecret(), req.getScope()),
@@ -204,11 +204,6 @@ public class AuthController implements AuthApi {
 			return null;
 		}
 		return ssl.getPeerCertificates()[0];
-	}
-
-	private static String sourceIp(ServerWebExchange exchange) {
-		var remote = exchange.getRequest().getRemoteAddress();
-		return remote == null || remote.getAddress() == null ? null : remote.getAddress().getHostAddress();
 	}
 
 	private String verificationBase() {

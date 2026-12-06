@@ -1,10 +1,12 @@
 package io.sessionlayer.controlplane.machine;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
+import io.sessionlayer.controlplane.audit.AuditEventStore.AuditRecord;
 import io.sessionlayer.controlplane.auth.AuthProperties;
 import io.sessionlayer.controlplane.auth.ConsumedAssertionStore;
 import io.sessionlayer.controlplane.auth.RateLimiter;
 import io.sessionlayer.controlplane.auth.Secrets;
+import io.sessionlayer.controlplane.authz.AuditSourceIp;
 import io.sessionlayer.controlplane.data.config.ServiceAccount;
 import io.sessionlayer.controlplane.data.config.ServiceAccountRepository;
 import io.sessionlayer.controlplane.data.runtime.ServiceAccountCredential;
@@ -150,22 +152,21 @@ public class MachineIdentityService {
 		}
 		// Bucket on the non-forgeable source IP, never the attacker-supplied client_id
 		// (which would give a fresh unthrottled bucket per request).
-		String bucketKey = sourceIp == null || sourceIp.isBlank() ? "no-source" : sourceIp;
+		String bucketKey = sourceIp == null || sourceIp.isBlank() ? "no-source" : RateLimiter.addressKey(sourceIp);
 		return rateLimiter.tryAcquire("token:" + bucketKey, authProperties.getTokenEndpoint()).flatMap(allowed -> {
 			if (!allowed) {
 				return Mono.<IssuedToken>error(new TokenRequestDenied("rate_limited"));
 			}
-			return authenticate(request, clientCertificate).flatMap(this::mint);
+			return authenticate(request, clientCertificate).flatMap(account -> mint(account, sourceIp));
 		}).onErrorResume(TokenRequestDenied.class,
 				denied -> auditDenied(request, sourceIp, denied.getMessage()).then(Mono.error(denied)));
 	}
 
 	private Mono<Void> auditDenied(TokenRequest request, String sourceIp, String reason) {
 		String actor = request.clientId() != null ? request.clientId() : "unknown";
-		return audit
-				.record(actor, null, "machine.token.issue", "denied", null, null,
-						Map.of("reason", reason, "source_ip", sourceIp == null ? "" : sourceIp))
-				.onErrorResume(e -> Mono.empty());
+		return audit.record(AuditRecord.builder(actor, null, "machine.token.issue", "denied")
+				.detail(Map.of("reason", reason, "source_ip", sourceIp == null ? "" : sourceIp))
+				.sourceIp(auditableIp(sourceIp)).build()).onErrorResume(e -> Mono.empty());
 	}
 
 	private Mono<ServiceAccount> authenticate(TokenRequest request, X509Certificate clientCertificate) {
@@ -237,14 +238,21 @@ public class MachineIdentityService {
 				.switchIfEmpty(Mono.error(new TokenRequestDenied("invalid_client")));
 	}
 
-	private Mono<IssuedToken> mint(ServiceAccount serviceAccount) {
+	private Mono<IssuedToken> mint(ServiceAccount serviceAccount, String sourceIp) {
 		long ttl = properties.getTokenTtl().getSeconds();
-		return Mono.fromCallable(() -> signer.mint(serviceAccount.name(), List.of()))
+		return Mono
+				.fromCallable(
+						() -> signer.mint(serviceAccount.name(), List.of()))
 				.subscribeOn(Schedulers.boundedElastic())
 				.flatMap(token -> audit
-						.record(serviceAccount.name(), null, "machine.token.issue", "success", null, null,
-								Map.of("service_account", serviceAccount.name()))
+						.record(AuditRecord.builder(serviceAccount.name(), null, "machine.token.issue", "success")
+								.detail(Map.of("service_account", serviceAccount.name()))
+								.sourceIp(auditableIp(sourceIp)).build())
 						.thenReturn(new IssuedToken(token, ttl)));
+	}
+
+	private static String auditableIp(String sourceIp) {
+		return AuditSourceIp.isCanonicalLiteral(sourceIp) ? sourceIp : null;
 	}
 
 	private static byte[] decodePublicKeyDer(String pem) {

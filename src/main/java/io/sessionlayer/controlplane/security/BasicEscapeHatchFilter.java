@@ -1,7 +1,7 @@
 package io.sessionlayer.controlplane.security;
 
 import io.sessionlayer.controlplane.authz.Cidrs;
-import java.net.InetSocketAddress;
+import io.sessionlayer.controlplane.web.ClientAddresses;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
@@ -54,15 +54,15 @@ final class BasicEscapeHatchFilter implements WebFilter {
 	}
 
 	private boolean sourceAllowed(ServerWebExchange exchange) {
-		InetSocketAddress remote = exchange.getRequest().getRemoteAddress();
-		// An address the client supplied can never satisfy this gate. Today a
-		// forwarded address arrives unresolved, so getAddress() is null and we deny;
-		// if that ever changes, the requirement does not. Do NOT "fix" it by falling
-		// back to getHostString(), which is the attacker's value.
-		if (remote == null || remote.getAddress() == null) {
+		// An address the client supplied can never satisfy this gate. The shared
+		// resolver gives the TCP peer, or - only when that peer is a configured
+		// trusted proxy - the hop that proxy appended to X-Forwarded-For; never a
+		// header value the client wrote. Unknown (absent, unresolved, scoped) is
+		// null, and null denies.
+		String ip = ClientAddresses.sourceIp(exchange);
+		if (ip == null) {
 			return false;
 		}
-		String ip = remote.getAddress().getHostAddress();
 		for (String cidr : config.getAllowedCidrs()) {
 			try {
 				if (Cidrs.contains(cidr, ip)) {
@@ -70,11 +70,11 @@ final class BasicEscapeHatchFilter implements WebFilter {
 				}
 			} catch (RuntimeException malformed) {
 				// Deny, never raise: this filter's contract is that it answers for no
-				// one. A link-local peer arrives as fe80::1%2 and a mis-typed CIDR has
-				// no prefix; both make Cidrs throw, which would surface as a 500.
-				// Do NOT "fix" this by stripping the %scope - a scope id is
-				// interface-relative and comparing it against a configured CIDR would
-				// match a link-local peer against a global rule.
+				// one. A mis-typed CIDR has no prefix and makes Cidrs throw, which
+				// would surface as a 500. (A scoped link-local peer, fe80::1%2, never
+				// gets here: its scope id is interface-relative, so the resolver
+				// reports it as unknown rather than strip it and match a link-local
+				// peer against a global rule.)
 			}
 		}
 		return false;
