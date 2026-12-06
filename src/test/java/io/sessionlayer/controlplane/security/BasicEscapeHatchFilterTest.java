@@ -2,6 +2,8 @@ package io.sessionlayer.controlplane.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.web.ClientAddressResolver;
+import io.sessionlayer.controlplane.web.TrustedProxyForwardedHeaderTransformer;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -24,7 +26,6 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilterChain;
-import org.springframework.web.server.adapter.ForwardedHeaderTransformer;
 
 /**
  * The Basic escape hatch is <b>deny-only</b>: every refusal continues the chain
@@ -48,6 +49,8 @@ class BasicEscapeHatchFilterTest {
 	private static final String USER = "installer";
 	private static final String PASSWORD = "install-time-secret";
 	private static final String LOOPBACK = "127.0.0.1/32";
+	private static final ClientAddressResolver NO_TRUSTED_PROXIES = new ClientAddressResolver(List.of());
+	private static final ClientAddressResolver PROXY_203 = new ClientAddressResolver(List.of("203.0.113.9/32"));
 
 	// Cost 4 (bcrypt's minimum) only to keep the matrix cheap - the property under
 	// test is which comparisons run, never the work factor.
@@ -222,30 +225,49 @@ class BasicEscapeHatchFilterTest {
 	}
 
 	/**
-	 * {@code server.forward-headers-strategy=framework} lets
-	 * {@link ForwardedHeaderTransformer} rewrite the peer address from a
-	 * client-supplied header before any filter runs, so the source gate must never
-	 * be satisfiable by a value the client chose.
+	 * Forwarding headers are read once, by the trusted-proxy transformer, before
+	 * any filter runs, and the gate sees only the address it resolved. A peer that
+	 * is not a trusted proxy cannot name an address inside the CIDRs, and the
+	 * standard {@code Forwarded} header never names one, whoever sends it.
 	 */
 	@Test
 	void aSpoofedForwardedForInsideTheAllowedCidrsDoesNotAuthenticate() {
 		assertRefused(runOn(config(USER, PASSWORD_HASH, LOOPBACK),
-				forwarded("X-Forwarded-For", "127.0.0.1", basic(USER, PASSWORD))));
+				forwarded(NO_TRUSTED_PROXIES, "203.0.113.9", "X-Forwarded-For", "127.0.0.1", basic(USER, PASSWORD))));
 		assertRefused(runOn(config(USER, PASSWORD_HASH, LOOPBACK),
-				forwarded("Forwarded", "for=127.0.0.1", basic(USER, PASSWORD))));
+				forwarded(NO_TRUSTED_PROXIES, "203.0.113.9", "Forwarded", "for=127.0.0.1", basic(USER, PASSWORD))));
+		assertRefused(runOn(config(USER, PASSWORD_HASH, LOOPBACK),
+				forwarded(PROXY_203, "203.0.113.9", "Forwarded", "for=127.0.0.1", basic(USER, PASSWORD))));
 	}
 
 	/**
-	 * The flip side of the same mechanism, pinned because it is an operational
-	 * constraint rather than a bug: the rewritten address is unresolved, so behind
-	 * an ingress that adds a forwarded header the hatch cannot be used at all -
-	 * even by the genuine peer the CIDRs name. Comparing on the forwarded value
-	 * instead would be the bypass above.
+	 * Only the hop the trusted proxy appended counts; an in-CIDR address the client
+	 * wrote to its left is ignored.
 	 */
 	@Test
-	void aForwardedHeaderMakesTheHatchUnusableEvenForAGenuinePeer() {
-		assertRefused(runOn(config(USER, PASSWORD_HASH, LOOPBACK),
-				forwarded("X-Forwarded-For", "203.0.113.9", basic(USER, PASSWORD))));
+	void aClientWrittenHopLeftOfTheProxysOwnDoesNotAuthenticate() {
+		assertRefused(runOn(config(USER, PASSWORD_HASH, LOOPBACK), forwarded(PROXY_203, "203.0.113.9",
+				"X-Forwarded-For", "127.0.0.1, 198.51.100.7", basic(USER, PASSWORD))));
+	}
+
+	@Test
+	void theHopATrustedProxyAppendedIsWhatTheGateChecks() {
+		Outcome outcome = runOn(config(USER, PASSWORD_HASH, LOOPBACK),
+				forwarded(PROXY_203, "203.0.113.9", "X-Forwarded-For", "127.0.0.1", basic(USER, PASSWORD)));
+
+		assertThat(outcome.authentication()).isInstanceOf(RestAuthenticationToken.class);
+	}
+
+	/**
+	 * From a peer that is not a trusted proxy the header is dropped unread, so it
+	 * neither opens the gate (above) nor locks the genuine peer out.
+	 */
+	@Test
+	void anUntrustedPeersForwardingHeaderDoesNotLockTheGenuinePeerOut() {
+		Outcome outcome = runOn(config(USER, PASSWORD_HASH, LOOPBACK),
+				forwarded(NO_TRUSTED_PROXIES, "127.0.0.1", "X-Forwarded-For", "203.0.113.9", basic(USER, PASSWORD)));
+
+		assertThat(outcome.authentication()).isInstanceOf(RestAuthenticationToken.class);
 	}
 
 	private static void assertRefused(Outcome outcome) {
@@ -281,12 +303,12 @@ class BasicEscapeHatchFilterTest {
 		return new Outcome(captured.get(), chainInvocations.get());
 	}
 
-	private static ServerWebExchange forwarded(String header, String value, String authorization) {
-		MockServerHttpRequest request = MockServerHttpRequest.get("/v1/cas")
-				.remoteAddress(new InetSocketAddress(InetAddress.ofLiteral("203.0.113.9"), 41234)).header(header, value)
-				.header(HttpHeaders.AUTHORIZATION, authorization).build();
+	private static ServerWebExchange forwarded(ClientAddressResolver proxies, String peer, String header, String value,
+			String authorization) {
+		MockServerHttpRequest request = MockServerHttpRequest.get("/v1/cas").remoteAddress(peer(peer))
+				.header(header, value).header(HttpHeaders.AUTHORIZATION, authorization).build();
 		MockServerWebExchange exchange = MockServerWebExchange.from(request);
-		return exchange.mutate().request(new ForwardedHeaderTransformer().apply(request)).build();
+		return exchange.mutate().request(new TrustedProxyForwardedHeaderTransformer(proxies).apply(request)).build();
 	}
 
 	private static MockServerWebExchange exchange(InetSocketAddress peer, String authorization) {

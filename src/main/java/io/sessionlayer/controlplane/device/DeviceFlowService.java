@@ -1,9 +1,11 @@
 package io.sessionlayer.controlplane.device;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
+import io.sessionlayer.controlplane.audit.AuditEventStore.AuditRecord;
 import io.sessionlayer.controlplane.auth.AuthProperties;
 import io.sessionlayer.controlplane.auth.RateLimiter;
 import io.sessionlayer.controlplane.auth.Secrets;
+import io.sessionlayer.controlplane.authz.AuditSourceIp;
 import io.sessionlayer.controlplane.authz.Cidrs;
 import io.sessionlayer.controlplane.data.runtime.DeviceFlow;
 import io.sessionlayer.controlplane.data.runtime.DeviceFlowRepository;
@@ -76,11 +78,12 @@ public class DeviceFlowService {
 					? flow.authorized(identity, Instant.now(), approverSourceIp, context, match).withStatus("denied")
 					: flow.authorized(identity, Instant.now(), approverSourceIp, context, match);
 			return deviceFlows.save(updated)
-					.flatMap(saved -> audit
-							.record(identity, identity, "device.approve", deny ? "denied" : "success", null, null,
-									Map.of("device_flow_id", deviceFlowId.toString(), "source_context_match",
-											String.valueOf(match), "enforced", String.valueOf(deny)))
-							.thenReturn(saved));
+					.flatMap(saved -> audit.record(AuditRecord
+							.builder(identity, identity, "device.approve", deny ? "denied" : "success")
+							.detail(Map.of("device_flow_id", deviceFlowId.toString(), "source_context_match",
+									String.valueOf(match), "enforced", String.valueOf(deny)))
+							.sourceIp(AuditSourceIp.isCanonicalLiteral(approverSourceIp) ? approverSourceIp : null)
+							.build()).thenReturn(saved));
 		});
 	}
 

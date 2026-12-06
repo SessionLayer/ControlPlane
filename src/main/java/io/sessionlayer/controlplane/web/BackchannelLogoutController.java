@@ -41,8 +41,9 @@ public class BackchannelLogoutController {
 		if (logoutToken == null || logoutToken.isBlank()) {
 			return Mono.just(ResponseEntity.badRequest().build());
 		}
-		String ip = sourceIp(exchange);
-		return rateLimiter.tryAcquire("bcl:" + ip, authProperties.getTokenEndpoint()).flatMap(allowed -> {
+		String ip = ClientAddresses.sourceIp(exchange);
+		String bucket = "bcl:" + (ip == null ? "" : ip);
+		return rateLimiter.tryAcquire(bucket, authProperties.getTokenEndpoint()).flatMap(allowed -> {
 			if (!allowed) {
 				return Mono.just(ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).<Void>build());
 			}
@@ -75,10 +76,5 @@ public class BackchannelLogoutController {
 	private String identityOf(Jwt jwt) {
 		String claimed = jwt.getClaimAsString(oidcProperties.getIdentityClaim());
 		return claimed != null && !claimed.isBlank() ? claimed : jwt.getSubject();
-	}
-
-	private static String sourceIp(ServerWebExchange exchange) {
-		var remote = exchange.getRequest().getRemoteAddress();
-		return remote == null || remote.getAddress() == null ? "" : remote.getAddress().getHostAddress();
 	}
 }

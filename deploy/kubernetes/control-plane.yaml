@@ -68,6 +68,13 @@ data:
   SESSIONLAYER_OIDC_CLIENT_ID: "sessionlayer-controlplane"
   SESSIONLAYER_OIDC_REDIRECT_URI: "https://cp.example.com/v1/auth/callback"
 
+  # The proxies in front of the REST port (ingress controller, L7 load
+  # balancer) whose X-Forwarded-For is believed, as CIDRs. Unset, nothing is
+  # believed: every client arriving through the ingress is keyed by the
+  # ingress's own address, so they all share its rate-limit buckets. List only
+  # the proxy tier - any peer inside these ranges can name any client address.
+  # SESSIONLAYER_WEB_TRUSTED_PROXIES: "10.244.0.0/16"
+
   # Container-aware heap sizing: without this the JVM's default
   # MaxRAMPercentage (25%) undersizes the heap against the resources.limits
   # below for a WebFlux + gRPC + R2DBC workload.
