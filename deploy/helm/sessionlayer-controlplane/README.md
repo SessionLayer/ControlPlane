@@ -32,6 +32,12 @@ Replace `sessionlayer` with your namespace, the `worm` and `idp` hosts with
 your object store and identity provider, and `<the digest you verified>` with
 the digest `cosign verify` reported for `ghcr.io/sessionlayer/controlplane`.
 
+Each release publishes the chart, signed, to
+`oci://ghcr.io/sessionlayer/charts/sessionlayer-controlplane`. Its version is
+the Control Plane version without the `v`, and its `appVersion` is the image
+tag. To install a release without a checkout, replace the chart path above with
+`oci://ghcr.io/sessionlayer/charts/sessionlayer-controlplane --version 1.0.0`.
+
 `ci/production-values.yaml` is a complete values file with every optional path
 switched on, kept as the file the chart is linted and schema-checked against.
 
