@@ -136,8 +136,8 @@ class AuditChainVerifierTest {
 	@Test
 	void aBackdatedButCorrectlyChainedRowIsRefused() {
 		List<AuditEvent> appended = new ArrayList<>(chain);
-		AuditEvent backdated = AuditEvent.create(chain.getFirst().occurredAt().minus(1, ChronoUnit.DAYS),
-				"backdated", null, "policy.update", "success", null, null, null, null, null, null, null, null);
+		AuditEvent backdated = AuditEvent.create(chain.getFirst().occurredAt().minus(1, ChronoUnit.DAYS), "backdated",
+				null, "policy.update", "success", null, null, null, null, null, null, null, null);
 		String prev = chain.getLast().recordHash();
 		AuditEvent linked = backdated.withChain(prev, AuditRecordHash.recordHash(prev, backdated));
 		appended.add(rebuilt(linked, linked.actor(), linked.occurredAt(), linked.prevHash(), linked.recordHash(),
@@ -181,8 +181,7 @@ class AuditChainVerifierTest {
 		AuditEvent v = chain.get(6);
 		repeated.set(6, rebuilt(v, v.actor(), v.occurredAt(), v.prevHash(), v.recordHash(), chain.get(5).seq()));
 
-		assertThat(AuditChainVerifier.verifyFromOldest(repeated, null).reason())
-				.isEqualTo(Reason.SEQ_NOT_INCREASING);
+		assertThat(AuditChainVerifier.verifyFromOldest(repeated, null).reason()).isEqualTo(Reason.SEQ_NOT_INCREASING);
 	}
 
 	@Test
@@ -275,8 +274,7 @@ class AuditChainVerifierTest {
 
 	private static ObjectNode boundaryOf(AuditEvent oldest) {
 		return JSON.createObjectNode().put("cutoff", "2025-01-01T00:00:00Z").put("retention_days", "365")
-				.put("dropped", "audit_event_202412")
-				.put("boundary_seq", oldest == null ? "" : oldest.seq().toString())
+				.put("dropped", "audit_event_202412").put("boundary_seq", oldest == null ? "" : oldest.seq().toString())
 				.put("boundary_prev_hash", oldest == null ? "" : oldest.prevHash())
 				.put("boundary_record_hash", oldest == null ? "" : oldest.recordHash());
 	}

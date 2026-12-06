@@ -16,7 +16,8 @@ import reactor.core.publisher.Mono;
  * <p>
  * Such rows make the shared test database's chain non-monotone, which the
  * verifier reports. A test that verifies the chain in the shared database
- * therefore takes a {@link #checkpoint} first and verifies only what follows it.
+ * therefore takes a {@link #checkpoint} first and verifies only what follows
+ * it.
  */
 public final class AuditChainTestSupport {
 
@@ -52,8 +53,9 @@ public final class AuditChainTestSupport {
 
 	/** The rows from the checkpoint on (all rows when it is null), in seq order. */
 	public static List<AuditEvent> chainSince(AuditEventRepository events, Checkpoint checkpoint) {
-		return (checkpoint == null ? events.findChainOrdered() : events.findChainFrom(checkpoint.seq(), Integer.MAX_VALUE))
-				.collectList().block();
+		return (checkpoint == null
+				? events.findChainOrdered()
+				: events.findChainFrom(checkpoint.seq(), Integer.MAX_VALUE)).collectList().block();
 	}
 
 	/**

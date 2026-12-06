@@ -96,8 +96,8 @@ class AuditChainFieldsIT extends AbstractConfigApiIT {
 	/**
 	 * Anchored on rows this test appended through the store, deliberately, rather
 	 * than on whatever happens to be newest: sibling suites append chained rows
-	 * with chosen, earlier occurred_at values (search windows), so the shared
-	 * chain as a whole is not one the store alone would have written.
+	 * with chosen, earlier occurred_at values (search windows), so the shared chain
+	 * as a whole is not one the store alone would have written.
 	 */
 	@Test
 	void anUnscopedReaderCanCaptureTheHeadAndWalkLinkage() {

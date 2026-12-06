@@ -92,8 +92,8 @@ public final class InMemoryAuditEventStore implements AuditEventStore {
 
 	@Override
 	public Mono<ChainPage> verifyChain(Long fromSeq, String checkpointHash, int maxRows) {
-		List<AuditEvent> rows = events.stream()
-				.filter(e -> fromSeq == null || e.seq() == null || e.seq() >= fromSeq).toList();
+		List<AuditEvent> rows = events.stream().filter(e -> fromSeq == null || e.seq() == null || e.seq() >= fromSeq)
+				.toList();
 		AuditChainVerifier.Walk walk = fromSeq == null
 				? AuditChainVerifier.fromOldest(null)
 				: checkpointHash == null

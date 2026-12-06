@@ -109,8 +109,9 @@ class AuditRetentionChainIT {
 		write(ahead, "kept-1");
 		write(behind, "kept-2");
 		write(ahead, "kept-3");
-		behind.recordAll(List.of(AuditEventStore.AuditRecord.of("kept-4", null, "retention.probe", "success", null,
-				null, Map.of()))).block();
+		behind.recordAll(List
+				.of(AuditEventStore.AuditRecord.of("kept-4", null, "retention.probe", "success", null, null, Map.of())))
+				.block();
 		write(farBehind, "kept-5");
 
 		Map<String, AuditEvent> byActor = events.findChainOrdered().collectList().block().stream()
@@ -130,14 +131,13 @@ class AuditRetentionChainIT {
 		assertThat(beforePrune.anchor()).isEqualTo(Anchor.GENESIS);
 
 		// Retention drops the older month and records itself in the chain.
-		List<String> pruned = owner().sql("SELECT unnest(runtime.audit_prune_before($1)) AS name")
-				.bind(0, boundary).map(row -> row.get("name", String.class)).all().collectList().block();
+		List<String> pruned = owner().sql("SELECT unnest(runtime.audit_prune_before($1)) AS name").bind(0, boundary)
+				.map(row -> row.get("name", String.class)).all().collectList().block();
 		assertThat(pruned).contains(partition(dropped)).doesNotContain(partition(retained));
 		AuditEvent prune = events.findNewestByAction(AuditChainVerifier.PRUNE_ACTION).block();
 		assertThat(prune.actor()).isEqualTo("db:sessionlayer");
 		assertThat(prune.detail().get("boundary_seq").asString()).isEqualTo(byActor.get("kept-1").seq().toString());
-		assertThat(prune.detail().get("boundary_record_hash").asString())
-				.isEqualTo(byActor.get("kept-1").recordHash());
+		assertThat(prune.detail().get("boundary_record_hash").asString()).isEqualTo(byActor.get("kept-1").recordHash());
 
 		// The retained chain verifies from its anchored first row, and the
 		// database's own audit.prune row recomputes to its hash.
@@ -166,9 +166,9 @@ class AuditRetentionChainIT {
 
 		// A correctly chained row appended with an earlier occurred_at, as a holder
 		// of the runtime credential could: the Control Plane never writes one.
-		AuditEvent backdated = AuditChainTestSupport.appendChained(db, tx, events,
-				AuditEvent.create(boundary.plus(Duration.ofMinutes(1)), "backdated", null, "policy.update", "success",
-						null, null, null, null, null, null, null, null))
+		AuditEvent backdated = AuditChainTestSupport
+				.appendChained(db, tx, events, AuditEvent.create(boundary.plus(Duration.ofMinutes(1)), "backdated",
+						null, "policy.update", "success", null, null, null, null, null, null, null, null))
 				.block();
 		Result afterBackdate = early.verifyChain().block();
 		assertThat(afterBackdate.reason()).isEqualTo(Reason.OCCURRED_AT_DECREASING);
@@ -186,8 +186,8 @@ class AuditRetentionChainIT {
 
 		// The owner drops the retained month outside the prune function: nothing
 		// records it, and the oldest row is no longer the recorded boundary.
-		owner().sql("ALTER TABLE runtime.audit_event DETACH PARTITION runtime." + partition(retained) + "; DROP TABLE runtime."
-				+ partition(retained) + ";").then().block();
+		owner().sql("ALTER TABLE runtime.audit_event DETACH PARTITION runtime." + partition(retained)
+				+ "; DROP TABLE runtime." + partition(retained) + ";").then().block();
 		Result afterSilentDrop = early.verifyChain().block();
 		assertThat(afterSilentDrop.reason()).isEqualTo(Reason.PRUNE_BOUNDARY_MISMATCH);
 		assertThat(afterSilentDrop.failedAt().id()).isEqualTo(prune.id());

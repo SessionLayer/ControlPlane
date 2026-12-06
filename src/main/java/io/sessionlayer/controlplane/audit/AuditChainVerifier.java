@@ -8,10 +8,11 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * Verifies the audit_event hash chain: record_hash = SHA-256(prev_hash ||
- * canonical(event)), recomputed from each row's content, in seq order. Every row
- * is walked and none is skipped: a row without a hash is a failure, and so is a
- * row whose occurred_at is earlier than the row before it, because the Control
- * Plane never writes one (it stamps every append no earlier than the head).
+ * canonical(event)), recomputed from each row's content, in seq order. Every
+ * row is walked and none is skipped: a row without a hash is a failure, and so
+ * is a row whose occurred_at is earlier than the row before it, because the
+ * Control Plane never writes one (it stamps every append no earlier than the
+ * head).
  *
  * <p>
  * Where a walk starts is checked too. From the oldest retained row
@@ -47,8 +48,7 @@ public final class AuditChainVerifier {
 		/** The row's prev_hash is not the previous row's record_hash. */
 		PREV_HASH_MISMATCH,
 		/** The row's occurred_at is earlier than the previous row's. */
-		OCCURRED_AT_DECREASING,
-		SEQ_NOT_INCREASING,
+		OCCURRED_AT_DECREASING, SEQ_NOT_INCREASING,
 		/** The row has no prev_hash or no record_hash. */
 		UNCHAINED_ROW,
 		/** The checkpoint row does not recompute to the recorded hash. */
@@ -87,8 +87,8 @@ public final class AuditChainVerifier {
 	 * and the row it stopped at; how many rows verified; the first row walked; and
 	 * the head, the last row that verified.
 	 */
-	public record Result(Anchor anchor, Reason reason, String failure, AuditEvent failedAt, long rows,
-			AuditEvent first, AuditEvent head) {
+	public record Result(Anchor anchor, Reason reason, String failure, AuditEvent failedAt, long rows, AuditEvent first,
+			AuditEvent head) {
 
 		public boolean valid() {
 			return reason == null;
@@ -229,8 +229,7 @@ public final class AuditChainVerifier {
 			if (expectedFirst != null) {
 				return expectedFirst.id().equals(event.id());
 			}
-			return (expectedSeq == null || expectedSeq.equals(event.seq()))
-					&& expectedPrevHash.equals(event.prevHash())
+			return (expectedSeq == null || expectedSeq.equals(event.seq())) && expectedPrevHash.equals(event.prevHash())
 					&& (expectedRecordHash == null || expectedRecordHash.equals(event.recordHash()));
 		}
 
@@ -252,9 +251,7 @@ public final class AuditChainVerifier {
 		private boolean fail(Reason why, String what, AuditEvent at) {
 			reason = why;
 			failedAt = at;
-			failure = at == null
-					? what
-					: what + " at " + at.id() + (at.seq() == null ? "" : " (seq " + at.seq() + ")");
+			failure = at == null ? what : what + " at " + at.id() + (at.seq() == null ? "" : " (seq " + at.seq() + ")");
 			return false;
 		}
 

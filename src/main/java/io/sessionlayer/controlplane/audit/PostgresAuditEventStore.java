@@ -47,9 +47,9 @@ public class PostgresAuditEventStore implements AuditEventStore {
 			+ "WHERE record_hash IS NOT NULL ORDER BY seq DESC LIMIT 1";
 
 	/**
-	 * A writer whose clock is further behind the chain head than this is counted
-	 * as skewed and logged: its appends are still stamped with the head's time,
-	 * which is then that far from its own.
+	 * A writer whose clock is further behind the chain head than this is counted as
+	 * skewed and logged: its appends are still stamped with the head's time, which
+	 * is then that far from its own.
 	 */
 	static final Duration CLOCK_SKEW_THRESHOLD = Duration.ofSeconds(1);
 
@@ -220,11 +220,9 @@ public class PostgresAuditEventStore implements AuditEventStore {
 		long last = lastSkewWarning.get();
 		long nanos = System.nanoTime();
 		if (nanos - last >= SKEW_WARNING_INTERVAL_NANOS && lastSkewWarning.compareAndSet(last, nanos)) {
-			LOG.warn(
-					"this replica's clock is {} behind the newest audit event (more than {}); its audit events are "
-							+ "stamped with that event's time instead. Check clock synchronisation (NTP) on every "
-							+ "Control Plane replica.",
-					behind, CLOCK_SKEW_THRESHOLD);
+			LOG.warn("this replica's clock is {} behind the newest audit event (more than {}); its audit events are "
+					+ "stamped with that event's time instead. Check clock synchronisation (NTP) on every "
+					+ "Control Plane replica.", behind, CLOCK_SKEW_THRESHOLD);
 		}
 	}
 

@@ -13,9 +13,9 @@ import java.time.Instant;
 import org.junit.jupiter.api.Test;
 
 /**
- * W-85: an appended audit row is stamped no earlier than the chain head, with no
- * exception for a clock far behind, so occurred_at never runs backwards along the
- * chain. Skew past a threshold is counted for the shipped alert.
+ * W-85: an appended audit row is stamped no earlier than the chain head, with
+ * no exception for a clock far behind, so occurred_at never runs backwards
+ * along the chain. Skew past a threshold is counted for the shipped alert.
  */
 class AuditAppendTimeTest {
 

@@ -124,11 +124,11 @@ class AuditPartitioningIT extends AbstractDataIT {
 	@Test
 	void aPruneInsideTheRetentionWindowIsRefused() {
 		ensure(-2);
-		Instant cutoff = YearMonth.now(ZoneOffset.UTC).minusMonths(1).atDay(1).atStartOfDay(ZoneOffset.UTC)
-				.toInstant();
+		Instant cutoff = YearMonth.now(ZoneOffset.UTC).minusMonths(1).atDay(1).atStartOfDay(ZoneOffset.UTC).toInstant();
 
-		StepVerifier.create(ownerClient().sql("SELECT runtime.audit_prune_before(:c)").bind("c", cutoff).fetch()
-				.rowsUpdated()).verifyErrorMatches(e -> e.getMessage().contains("audit retention window"));
+		StepVerifier.create(
+				ownerClient().sql("SELECT runtime.audit_prune_before(:c)").bind("c", cutoff).fetch().rowsUpdated())
+				.verifyErrorMatches(e -> e.getMessage().contains("audit retention window"));
 		assertThat(partitionCount(partitionOf(-2))).isEqualTo(1);
 	}
 
