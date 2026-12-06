@@ -13,6 +13,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.springframework.http.HttpCookie;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -47,6 +48,8 @@ public class AuthPagesController {
 	static final String VERIFY_PATH = "/v1/auth/verify";
 	static final String CONFIRM_PATH = "/v1/auth/verify/confirm";
 	static final String BINDING_COOKIE = "sl_device_verify";
+
+	private static final Pattern CSP_HOST = Pattern.compile("[A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.]+\\]");
 
 	/** As long as the sign-in it binds may stay open at the IdP. */
 	private static final Duration BINDING_TTL = Duration.ofMinutes(10);
@@ -89,7 +92,7 @@ public class AuthPagesController {
 		String browserIp = ClientAddresses.sourceIp(exchange);
 		return exchange.getFormData()
 				.flatMap(form -> rateLimiter
-						.tryAcquire("verify:" + (browserIp == null ? "" : browserIp), authProperties.getDevicePoll())
+						.tryAcquire("verify:" + RateLimiter.addressKey(browserIp), authProperties.getCodeEntry())
 						.flatMap(allowed -> {
 							if (!allowed) {
 								return Mono.just(AuthPages.message(HttpStatus.TOO_MANY_REQUESTS.value(), "Slow down",
@@ -286,29 +289,52 @@ public class AuthPagesController {
 		return "https".equals(uri.getScheme().toLowerCase(Locale.ROOT)) ? 443 : 80;
 	}
 
-	private static String originOf(String url) {
+	/**
+	 * The {@code scheme://host[:port]} of the IdP's authorization endpoint, rebuilt
+	 * from parsed parts so nothing from the discovery document beyond a host name
+	 * reaches the CSP header; {@code null} if it is not an http(s) URL with one.
+	 */
+	static String originOf(String url) {
 		try {
 			URI uri = URI.create(url);
-			if (uri.getScheme() == null || uri.getRawAuthority() == null) {
+			String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+			String host = uri.getHost();
+			if (!scheme.equals("https") && !scheme.equals("http") || host == null
+					|| !CSP_HOST.matcher(host).matches()) {
 				return null;
 			}
-			return uri.getScheme() + "://" + uri.getRawAuthority();
+			return scheme + "://" + host + (uri.getPort() == -1 ? "" : ":" + uri.getPort());
 		} catch (RuntimeException malformed) {
 			return null;
 		}
 	}
 
 	private ResponseCookie bindingCookie(String value, Duration maxAge) {
+		boolean https = isHttps(oidcProperties.verificationBaseUrl());
 		// Lax, not Strict: it has to ride along on the IdP's redirect back to the
-		// callback, which is a cross-site top-level navigation.
-		return ResponseCookie.from(BINDING_COOKIE, value).httpOnly(true)
-				.secure(oidcProperties.verificationBaseUrl().startsWith("https:")).sameSite("Lax").path("/v1/auth/")
-				.maxAge(maxAge).build();
+		// callback, which is a cross-site top-level navigation. Path=/ because the
+		// __Host- prefix requires it (and no Domain), which is what stops a sibling
+		// subdomain from planting a cookie of the same name.
+		return ResponseCookie.from(bindingCookieName(https), value).httpOnly(true).secure(https).sameSite("Lax")
+				.path("/").maxAge(maxAge).build();
 	}
 
-	private static String bindingOf(ServerHttpRequest request) {
-		HttpCookie cookie = request.getCookies().getFirst(BINDING_COOKIE);
+	private String bindingOf(ServerHttpRequest request) {
+		HttpCookie cookie = request.getCookies()
+				.getFirst(bindingCookieName(isHttps(oidcProperties.verificationBaseUrl())));
 		return cookie == null || cookie.getValue().isBlank() ? null : cookie.getValue();
+	}
+
+	/**
+	 * {@code __Host-} needs {@code Secure}, so a plain-http (development) page
+	 * keeps the bare name, and with it no protection against a planted cookie.
+	 */
+	static String bindingCookieName(boolean https) {
+		return https ? "__Host-" + BINDING_COOKIE : BINDING_COOKIE;
+	}
+
+	static boolean isHttps(String baseUrl) {
+		return baseUrl != null && baseUrl.regionMatches(true, 0, "https:", 0, 6);
 	}
 
 	/** The code half of a binding the callback has already matched to its hash. */

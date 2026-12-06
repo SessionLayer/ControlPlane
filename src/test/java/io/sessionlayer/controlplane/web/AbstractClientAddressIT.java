@@ -44,7 +44,8 @@ import org.springframework.web.util.UriComponentsBuilder;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
 		"sessionlayer.mtls.server.port=0", "management.health.worm.enabled=false",
 		"sessionlayer.auth.token-endpoint.max=3", "sessionlayer.auth.token-endpoint.window=P3650D",
-		"sessionlayer.auth.device-poll.max=1000", "sessionlayer.auth.device-poll.window=P3650D"})
+		"sessionlayer.auth.device-poll.max=1000", "sessionlayer.auth.device-poll.window=P3650D",
+		"sessionlayer.auth.code-entry.max=1000", "sessionlayer.auth.code-entry.window=P3650D"})
 abstract class AbstractClientAddressIT extends AbstractAuthIT {
 
 	static final String USER = "installer";
