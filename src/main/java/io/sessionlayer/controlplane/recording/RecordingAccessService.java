@@ -61,6 +61,7 @@ public class RecordingAccessService {
 				"""
 						SELECT r.id, r.session_id, r.encryption_key_ref, r.hash_chain_head, r.worm_mode, r.size_bytes, \
 						r.retention_until, r.legal_hold, r.status, r.format, r.pruned_at, r.created_at, \
+						r.container_format, r.kid, r.content_digest, r.object_version_id, \
 						s.identity AS s_identity, s.node_id AS s_node_id, s.started_at AS s_started_at, s.ended_at AS s_ended_at \
 						FROM runtime.recording_ref r JOIN runtime.ssh_session s ON s.id = r.session_id WHERE 1 = 1""");
 		Map<String, Object> binds = new LinkedHashMap<>();
@@ -213,7 +214,9 @@ public class RecordingAccessService {
 				instant(row.get("pruned_at", OffsetDateTime.class)),
 				instant(row.get("s_started_at", OffsetDateTime.class)),
 				instant(row.get("s_ended_at", OffsetDateTime.class)),
-				instant(row.get("created_at", OffsetDateTime.class)));
+				instant(row.get("created_at", OffsetDateTime.class)), row.get("container_format", String.class),
+				row.get("kid", String.class), row.get("content_digest", String.class),
+				row.get("object_version_id", String.class));
 	}
 
 	private static Instant instant(OffsetDateTime value) {

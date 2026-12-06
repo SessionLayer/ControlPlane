@@ -1,5 +1,7 @@
 package io.sessionlayer.controlplane.machine;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -18,6 +20,27 @@ public class MachineTokenProperties {
 
 	public String getIssuer() {
 		return issuer;
+	}
+
+	/**
+	 * Whether the issuer is an RFC 8414 issuer identifier: an {@code https} URL
+	 * with a host and no path, query or fragment. Only then can the Control Plane
+	 * publish authorization server metadata and accept a {@code private_key_jwt}
+	 * assertion, whose audience must be exactly this value (RFC 7523 as updated by
+	 * RFC 10070).
+	 */
+	public boolean hasHttpsIssuer() {
+		if (issuer == null) {
+			return false;
+		}
+		try {
+			URI uri = new URI(issuer);
+			return "https".equals(uri.getScheme()) && uri.getHost() != null && uri.getRawUserInfo() == null
+					&& (uri.getRawPath() == null || uri.getRawPath().isEmpty()) && uri.getRawQuery() == null
+					&& uri.getRawFragment() == null;
+		} catch (URISyntaxException malformed) {
+			return false;
+		}
 	}
 
 	public void setIssuer(String issuer) {

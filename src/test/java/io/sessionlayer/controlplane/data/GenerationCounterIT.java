@@ -84,7 +84,7 @@ class GenerationCounterIT extends AbstractDataIT {
 	@Test
 	void gatewayGenerationAlsoMonotonic() {
 		var saved = gatewayIdentities
-				.save(GatewayIdentity.create("gw-monotonic", "ref", null, 3, "mtls", "active", null, null)).block();
+				.save(GatewayIdentity.create("gw-monotonic", "ref", null, 3, "token", "active", null, null)).block();
 		var decreased = new GatewayIdentity(saved.id(), saved.name(), saved.mtlsIdentityRef(), saved.fingerprint(),
 				saved.prevFingerprint(), 2, saved.joinMethod(), saved.status(), saved.issuedAt(), saved.notAfter(),
 				saved.statusReason(), saved.statusChangedBy(), saved.statusChangedAt(), saved.version(),

@@ -14,11 +14,11 @@ import org.springframework.http.MediaType;
 class BreakglassPolicyCrudIT extends AbstractConfigApiIT {
 
 	private Map<String, Object> body(String name) {
-		return Map.of("name", name, "alertTarget", "pagerduty://oncall");
+		return Map.of("name", name);
 	}
 
 	@Test
-	void createDefaultsFailSafePersistsAndAudits() {
+	void createPersistsANamedPolicyAndAudits() {
 		String admin = "svc-bg-admin-" + UUID.randomUUID();
 		String token = tokenWith(admin, PlatformPermissions.BREAKGLASS_MANAGE);
 		String name = "bg-" + UUID.randomUUID();
@@ -26,27 +26,15 @@ class BreakglassPolicyCrudIT extends AbstractConfigApiIT {
 		client.post().uri("/v1/breakglass-policies").header("Authorization", "Bearer " + token)
 				.contentType(MediaType.APPLICATION_JSON).bodyValue(body(name)).exchange().expectStatus().isCreated()
 				.expectBody().jsonPath("$.id").isNotEmpty().jsonPath("$.name").isEqualTo(name).jsonPath("$.origin")
-				.isEqualTo("api").jsonPath("$.version").isEqualTo(0).jsonPath("$.recordingStrict").isEqualTo(true)
-				.jsonPath("$.reviewRequired").isEqualTo(true).jsonPath("$.authPath").isEqualTo("fido2");
+				.isEqualTo("api").jsonPath("$.version").isEqualTo(0)
+				// Break-glass behaviour is fixed; a policy carries no settings to weaken it.
+				.jsonPath("$.recordingStrict").doesNotExist().jsonPath("$.reviewRequired").doesNotExist()
+				.jsonPath("$.authPath").doesNotExist().jsonPath("$.alertTarget").doesNotExist();
 
 		client.get().uri("/v1/breakglass-policies").header("Authorization", "Bearer " + token).exchange().expectStatus()
 				.isOk().expectBody().jsonPath("$.items").isArray();
 		List<AuditEvent> audit = auditEvents.findByActor(admin).collectList().block();
 		assertThat(audit).anySatisfy(e -> assertThat(e.action()).isEqualTo("breakglass_policy.create"));
-	}
-
-	@Test
-	void explicitTogglesHonored() {
-		String admin = "svc-bg-explicit-" + UUID.randomUUID();
-		String token = tokenWith(admin, PlatformPermissions.BREAKGLASS_MANAGE);
-		String name = "bg-" + UUID.randomUUID();
-
-		client.post().uri("/v1/breakglass-policies").header("Authorization", "Bearer " + token)
-				.contentType(MediaType.APPLICATION_JSON)
-				.bodyValue(Map.of("name", name, "alertTarget", "slack://sec", "recordingStrict", false,
-						"reviewRequired", false, "authPath", "offline_code"))
-				.exchange().expectStatus().isCreated().expectBody().jsonPath("$.recordingStrict").isEqualTo(false)
-				.jsonPath("$.reviewRequired").isEqualTo(false).jsonPath("$.authPath").isEqualTo("offline_code");
 	}
 
 	@Test
@@ -74,7 +62,7 @@ class BreakglassPolicyCrudIT extends AbstractConfigApiIT {
 	}
 
 	@Test
-	void getUpdateDeleteRoundTripWithOptimisticConcurrency() {
+	void getDeleteRoundTripAndNoUpdateOperation() {
 		String admin = "svc-bg-rt-" + UUID.randomUUID();
 		String token = tokenWith(admin, PlatformPermissions.BREAKGLASS_MANAGE);
 		String name = "bg-" + UUID.randomUUID();
@@ -82,19 +70,12 @@ class BreakglassPolicyCrudIT extends AbstractConfigApiIT {
 		String id = create(token, body(name));
 
 		client.get().uri("/v1/breakglass-policies/" + id).header("Authorization", "Bearer " + token).exchange()
-				.expectStatus().isOk().expectBody().jsonPath("$.authPath").isEqualTo("fido2");
+				.expectStatus().isOk().expectBody().jsonPath("$.name").isEqualTo(name);
 
+		// Nothing about a policy is mutable any more, so the update operation is gone.
 		client.put().uri("/v1/breakglass-policies/" + id).header("Authorization", "Bearer " + token)
-				.contentType(MediaType.APPLICATION_JSON)
-				.bodyValue(Map.of("alertTarget", "slack://sec", "recordingStrict", false, "reviewRequired", true,
-						"authPath", "offline_code", "version", 0))
-				.exchange().expectStatus().isOk().expectBody().jsonPath("$.recordingStrict").isEqualTo(false)
-				.jsonPath("$.authPath").isEqualTo("offline_code").jsonPath("$.name").isEqualTo(name)
-				.jsonPath("$.version").isEqualTo(1);
-
-		client.put().uri("/v1/breakglass-policies/" + id).header("Authorization", "Bearer " + token)
-				.contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of("alertTarget", "x", "version", 0)).exchange()
-				.expectStatus().isEqualTo(409);
+				.contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of("version", 0)).exchange().expectStatus()
+				.isEqualTo(405);
 
 		client.delete().uri("/v1/breakglass-policies/" + id).header("Authorization", "Bearer " + token).exchange()
 				.expectStatus().isNoContent();
@@ -134,9 +115,8 @@ class BreakglassPolicyCrudIT extends AbstractConfigApiIT {
 
 		client.post().uri("/v1/breakglass-policies").header("Authorization", "Bearer " + token)
 				.header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
-				.bodyValue(Map.of("name", name, "alertTarget", "email://sec")).exchange().expectStatus().isEqualTo(422)
-				.expectBody().jsonPath("$.type")
-				.isEqualTo("https://sessionlayer.github.io/problems/idempotency-key-conflict");
+				.bodyValue(Map.of("name", name + "-other")).exchange().expectStatus().isEqualTo(422).expectBody()
+				.jsonPath("$.type").isEqualTo("https://sessionlayer.github.io/problems/idempotency-key-conflict");
 	}
 
 	@Test

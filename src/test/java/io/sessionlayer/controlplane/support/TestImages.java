@@ -28,6 +28,12 @@ public final class TestImages {
 	 */
 	public static final String LOCAL_KMS = "nsmithuk/local-kms@sha256:360d7377b6f3687c89a622236791e4fa3f7316366267b437829edbdfa8a5fc60";
 
+	/**
+	 * {@code prom/prometheus:v3.16.0}: scrapes the metrics endpoint with its native
+	 * OAuth 2.0 client, as the metrics reference tells operators to.
+	 */
+	public static final String PROMETHEUS = "prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06";
+
 	private TestImages() {
 	}
 }

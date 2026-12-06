@@ -29,5 +29,9 @@ public abstract class AbstractAuthIT {
 		registry.add("sessionlayer.coldstart.enabled", () -> "false");
 		registry.add("sessionlayer.mtls.server.enabled", () -> "false");
 		registry.add("sessionlayer.ca.local.allow-dev-kek", () -> "true");
+		// An RFC 8414 issuer identifier, so private_key_jwt and the metadata are on.
+		registry.add("sessionlayer.machine.issuer", () -> ISSUER);
 	}
+
+	protected static final String ISSUER = "https://cp.it.example";
 }

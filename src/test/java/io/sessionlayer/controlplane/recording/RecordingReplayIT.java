@@ -38,6 +38,32 @@ class RecordingReplayIT extends AbstractRecordingIT {
 				.expectStatus().isNotFound();
 	}
 
+	/**
+	 * W-27: a reader with recording:replay, not only audit:read, gets what it needs
+	 * to select the customer key and anchor a downloaded SLREC2 object.
+	 */
+	@Test
+	void getExposesTheAnchorsAReaderChecksAnObjectAgainst() {
+		UUID nodeId = seedNode(Map.of("env", "prod"));
+		UUID sessionId = seedSession("carol-" + unique(), nodeId);
+		String head = "sha256:" + "a".repeat(64);
+		String digest = "sha256:" + "b".repeat(64);
+		RecordingRef ref = recordings.save(RecordingRef
+				.begin(UUID.randomUUID(), sessionId, objectKey(sessionId), "kms://customer-1", "governance",
+						Instant.now().plusSeconds(86_400), SEED_KID)
+				.finalized(head, digest, "version-7", 4096L, "truncated")).block();
+
+		String token = tokenWith("svc-rec-anchor-" + unique(), PlatformPermissions.RECORDING_REPLAY);
+		client.get().uri("/v1/recordings/" + ref.id()).header("Authorization", "Bearer " + token).exchange()
+				.expectStatus().isOk().expectBody().jsonPath("$.containerFormat").isEqualTo("slrec2").jsonPath("$.kid")
+				.isEqualTo(SEED_KID).jsonPath("$.status").isEqualTo("truncated").jsonPath("$.sizeBytes").isEqualTo(4096)
+				.jsonPath("$.hashChainHead").isEqualTo(head).jsonPath("$.contentDigest").isEqualTo(digest)
+				.jsonPath("$.objectVersionId").isEqualTo("version-7").jsonPath("$.format").isEqualTo("asciicast-v2");
+		client.get().uri("/v1/recordings?sessionId=" + sessionId).header("Authorization", "Bearer " + token).exchange()
+				.expectStatus().isOk().expectBody().jsonPath("$.items[0].kid").isEqualTo(SEED_KID)
+				.jsonPath("$.items[0].contentDigest").isEqualTo(digest);
+	}
+
 	@Test
 	void listRequiresReplayPermission() {
 		String token = tokenWith("svc-rec-none-" + unique());
@@ -129,7 +155,7 @@ class RecordingReplayIT extends AbstractRecordingIT {
 		UUID nodeId = seedNode(Map.of("env", "prod"));
 		UUID sessionId = seedSession("grace-" + unique(), nodeId);
 		RecordingRef ref = RecordingRef.begin(UUID.randomUUID(), sessionId, objectKey(sessionId), "kms://customer-1",
-				"governance", Instant.now().plusSeconds(86_400)).pruned("governance", "someone", Instant.now());
+				"governance", Instant.now().plusSeconds(86_400), null).pruned("governance", "someone", Instant.now());
 		recordings.save(ref).block();
 
 		String token = tokenWith("svc-rec-pruned-" + unique(), PlatformPermissions.RECORDING_REPLAY);

@@ -99,7 +99,7 @@ class RuntimeRepositoryCrudIT extends AbstractDataIT {
 		assertThat(agent).isNotNull();
 		assertThat(agentIdentities.findByNodeIdAndStatus(node.id(), "active").block().id()).isEqualTo(agent.id());
 
-		var gw = gatewayIdentities.save(GatewayIdentity.create("gw-west-1", "spiffe://gw", "SHA256:bb", 0, "mtls",
+		var gw = gatewayIdentities.save(GatewayIdentity.create("gw-west-1", "spiffe://gw", "SHA256:bb", 0, "token",
 				"active", Instant.now(), null)).block();
 		assertThat(gatewayIdentities.findByName("gw-west-1").block().id()).isEqualTo(gw.id());
 	}
@@ -118,7 +118,7 @@ class RuntimeRepositoryCrudIT extends AbstractDataIT {
 	void sessionCarriesDecisionSnapshotAndRecordingIsOneToOne() {
 		var node = newNode("node-session");
 		var gw = gatewayIdentities.save(
-				GatewayIdentity.create("gw-session", "spiffe://gw2", null, 0, "mtls", "active", Instant.now(), null))
+				GatewayIdentity.create("gw-session", "spiffe://gw2", null, 0, "token", "active", Instant.now(), null))
 				.block();
 		UUID phantomRuleId = Uuids.v7();
 		var session = sessions.save(SshSession.create("alice@corp", node.id(), node.name(), "deploy", gw.id(),

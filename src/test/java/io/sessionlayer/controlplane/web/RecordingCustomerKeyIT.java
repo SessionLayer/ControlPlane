@@ -162,21 +162,12 @@ class RecordingCustomerKeyIT extends AbstractConfigApiIT {
 	}
 
 	/**
-	 * The seal algorithm itself, not the key. {@code rsa_oaep_sha256} is in the
-	 * contract enum and the DB CHECK because both are widened and never narrowed,
-	 * but the Gateway seals with ECIES on P-256 only, so storing a key under it
-	 * would fail-close every session at the first recording.
-	 *
-	 * <p>
-	 * The refusal rests on a single {@code else} branch, and
-	 * {@code CustomerPublicKeys.isValid(rsa2048, "rsa_oaep_sha256")} returns
-	 * {@code true} - so nothing beneath this assertion would object if that branch
-	 * were removed. A valid RSA key is used deliberately: a malformed one would
-	 * pass this test against a guard that had stopped checking the algorithm at
-	 * all.
+	 * {@code rsa_oaep_sha256} left the contract: the Gateway never sealed with it.
+	 * The value is now refused before the request reaches the service, with a valid
+	 * RSA key so that only the algorithm can be the reason.
 	 */
 	@Test
-	void anAlgorithmTheDataPlaneDoesNotImplementIsRefusedEvenWithAMatchingKey() throws Exception {
+	void theRemovedRsaSealAlgorithmIsRefused() throws Exception {
 		String bearer = tokenWith("svc-rk-alg-" + UUID.randomUUID(), PlatformPermissions.RECORDING_KEY_MANAGE);
 		KeyPairGenerator rsa = KeyPairGenerator.getInstance("RSA");
 		rsa.initialize(2048);
@@ -184,8 +175,31 @@ class RecordingCustomerKeyIT extends AbstractConfigApiIT {
 
 		client.put().uri("/v1/operator-settings/recording-customer-key").header("Authorization", "Bearer " + bearer)
 				.contentType(MediaType.APPLICATION_JSON).bodyValue(keyBody(key, "rsa_oaep_sha256")).exchange()
+				.expectStatus().isBadRequest();
+
+		assertThat(settings.findSingleton().block().recordingCustomerPublicKey()).isNull();
+	}
+
+	/**
+	 * SLREC2 4.4: the stored key's fingerprint must be the kid recordings carry, so
+	 * a valid but non-canonical encoding (here a compressed point) is refused
+	 * rather than re-encoded.
+	 */
+	@Test
+	void aNonCanonicalEncodingOfAP256KeyIsRefused() throws Exception {
+		String bearer = tokenWith("svc-rk-canon-" + UUID.randomUUID(), PlatformPermissions.RECORDING_KEY_MANAGE);
+		java.security.interfaces.ECPublicKey key = (java.security.interfaces.ECPublicKey) ec("secp256r1").getPublic();
+		byte[] canonical = key.getEncoded();
+		byte[] longFormLength = new byte[canonical.length + 1];
+		longFormLength[0] = 0x30;
+		longFormLength[1] = (byte) 0x81;
+		System.arraycopy(canonical, 1, longFormLength, 2, canonical.length - 1);
+
+		client.put().uri("/v1/operator-settings/recording-customer-key").header("Authorization", "Bearer " + bearer)
+				.contentType(MediaType.APPLICATION_JSON)
+				.bodyValue(keyBody(Base64.getEncoder().encodeToString(longFormLength), "ecies_p256")).exchange()
 				.expectStatus().isEqualTo(422).expectBody().jsonPath("$.detail")
-				.value(org.hamcrest.Matchers.containsString("not implemented by the data plane"));
+				.value(org.hamcrest.Matchers.containsString("canonical"));
 
 		assertThat(settings.findSingleton().block().recordingCustomerPublicKey()).isNull();
 	}

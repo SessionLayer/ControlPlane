@@ -60,9 +60,9 @@ public final class CaBackendCapabilities {
 	}
 
 	/**
-	 * Write-path gate only. The contract enum and the {@code ca_config} CHECK stay
-	 * wider on purpose, so a row an older deployment already holds is still
-	 * readable; this is what stops a new one being written.
+	 * Write-path gate. The contract enum and the {@code ca_config} CHECK admit only
+	 * algorithms some backend can sign with; this narrows them to what the named
+	 * backend can produce in this build.
 	 */
 	public static void validate(String backend, String algorithm) {
 		if (!isImplemented(backend)) {

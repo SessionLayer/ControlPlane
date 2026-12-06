@@ -48,7 +48,7 @@ public class ServiceAccountController implements ServiceAccountsApi {
 				.flatMap(req -> access.withPermission(PlatformPermissions.USER_MANAGE, subject -> {
 					Mono<ResponseEntity<ServiceAccountResource>> action = accounts
 							.create(subject.identity(), req.getName(), req.getDescription(),
-									authMethod(req.getAuthMethod()), req.getKeyReference(), req.getTokenTtlSeconds())
+									authMethod(req.getAuthMethod()), req.getKeyReference())
 							.map(account -> ResponseEntity.status(HttpStatus.CREATED).body(toResource(account)));
 					return idempotency.execute(idempotencyKey, subject.identity(), ApiConversions.method(exchange),
 							ApiConversions.path(exchange), req, ServiceAccountResource.class, action);
@@ -65,11 +65,12 @@ public class ServiceAccountController implements ServiceAccountsApi {
 	@Override
 	public Mono<ResponseEntity<ServiceAccountResource>> updateServiceAccount(UUID serviceAccountId,
 			Mono<UpdateServiceAccountRequest> updateServiceAccountRequest, ServerWebExchange exchange) {
-		return updateServiceAccountRequest.flatMap(req -> access.withPermission(PlatformPermissions.USER_MANAGE,
-				subject -> accounts
-						.update(serviceAccountId, subject.identity(), req.getVersion(), req.getDescription(),
-								authMethod(req.getAuthMethod()), req.getKeyReference(), req.getTokenTtlSeconds())
-						.map(account -> ResponseEntity.ok(toResource(account)))));
+		return updateServiceAccountRequest
+				.flatMap(
+						req -> access.withPermission(PlatformPermissions.USER_MANAGE,
+								subject -> accounts.update(serviceAccountId, subject.identity(), req.getVersion(),
+										req.getDescription(), authMethod(req.getAuthMethod()), req.getKeyReference())
+										.map(account -> ResponseEntity.ok(toResource(account)))));
 	}
 
 	@Override
@@ -84,7 +85,6 @@ public class ServiceAccountController implements ServiceAccountsApi {
 				account.version());
 		resource.setDescription(account.description());
 		resource.setKeyReference(account.keyReference());
-		resource.setTokenTtlSeconds(account.tokenTtlSeconds());
 		resource.setCreatedAt(ApiConversions.toOffset(account.createdAt()));
 		resource.setUpdatedAt(ApiConversions.toOffset(account.updatedAt()));
 		return resource;

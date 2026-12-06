@@ -120,7 +120,7 @@ public class RecordingRegistrationService {
 					UUID recordingId = Uuids.v7();
 					String objectKey = objectKey(session.id(), recordingId);
 					RecordingRef ref = RecordingRef.begin(recordingId, session.id(), objectKey, keyRef, wormMode,
-							retentionUntil);
+							retentionUntil, CustomerPublicKeys.kid(publicKey));
 					return nodeLabels(session.nodeId()).flatMap(labels -> recordings.save(ref)
 							.then(audit.record(sessionEvent(session, labels, session.identity(), token.principal(),
 									"recording.begin", "success")

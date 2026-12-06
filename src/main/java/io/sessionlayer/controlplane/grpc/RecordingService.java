@@ -132,7 +132,6 @@ public class RecordingService extends RecordingGrpc.RecordingImplBase {
 	private static KeySealAlgorithm toAlgorithm(String algorithm) {
 		return switch (algorithm) {
 			case "ecies_p256" -> KeySealAlgorithm.KEY_SEAL_ALGORITHM_ECIES_P256_HKDF_SHA256_AES256GCM;
-			case "rsa_oaep_sha256" -> KeySealAlgorithm.KEY_SEAL_ALGORITHM_RSA_OAEP_SHA256;
 			default -> KeySealAlgorithm.KEY_SEAL_ALGORITHM_UNSPECIFIED;
 		};
 	}

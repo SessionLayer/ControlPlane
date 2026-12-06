@@ -94,6 +94,9 @@ public abstract class AbstractRecordingIT extends AbstractConfigApiIT {
 		return saved.id();
 	}
 
+	/** The SLREC2 kid seeded recordings carry. */
+	protected static final String SEED_KID = "5eed".repeat(16);
+
 	protected RecordingRef seedRecording(UUID sessionId, String objectKey, String wormMode, Instant retentionUntil,
 			boolean legalHold) {
 		return seedRecording(sessionId, objectKey, wormMode, retentionUntil, legalHold, "finalized");
@@ -102,7 +105,7 @@ public abstract class AbstractRecordingIT extends AbstractConfigApiIT {
 	protected RecordingRef seedRecording(UUID sessionId, String objectKey, String wormMode, Instant retentionUntil,
 			boolean legalHold, String status) {
 		RecordingRef ref = RecordingRef
-				.begin(UUID.randomUUID(), sessionId, objectKey, "kms://customer-1", wormMode, retentionUntil)
+				.begin(UUID.randomUUID(), sessionId, objectKey, "kms://customer-1", wormMode, retentionUntil, SEED_KID)
 				.finalized(null, null, null, null, status);
 		if (legalHold) {
 			ref = ref.withLegalHold(true, "litigation");
@@ -158,15 +161,16 @@ public abstract class AbstractRecordingIT extends AbstractConfigApiIT {
 	}
 
 	protected String tokenScoped(String saName, JsonNode scope, String... permissions) {
-		ServiceAccount sa = serviceAccounts
-				.save(ServiceAccount.create(saName, "test", "client_secret", null, null, "api")).block();
-		var issued = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, null, null, "admin").block();
+		ServiceAccount sa = serviceAccounts.save(ServiceAccount.create(saName, "test", "client_secret", null, "api"))
+				.block();
+		var issued = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, null, false, "admin")
+				.block();
 		PlatformRole role = roles
 				.save(PlatformRole.create("role-" + UUID.randomUUID(), List.of(permissions), "test", "default"))
 				.block();
 		bindings.save(RoleBinding.create(role.id(), "user", saName, scope, "default")).block();
 		var token = machineIdentity.issueToken(new MachineIdentityService.TokenRequest("client_credentials", saName,
-				null, null, issued.clientSecret(), null), null, "203.0.113.30").block();
+				null, null, issued.clientSecret(), null), "203.0.113.30").block();
 		return token.accessToken();
 	}
 
