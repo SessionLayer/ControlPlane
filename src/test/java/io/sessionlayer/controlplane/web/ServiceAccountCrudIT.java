@@ -144,7 +144,7 @@ class ServiceAccountCrudIT extends AbstractConfigApiIT {
 
 		client.post().uri("/v1/service-accounts").header("Authorization", "Bearer " + token)
 				.header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
-				.bodyValue(saBody(name, "client_secret")).exchange().expectStatus().isEqualTo(422).expectBody()
+				.bodyValue(saBody(name, "private_key_jwt")).exchange().expectStatus().isEqualTo(422).expectBody()
 				.jsonPath("$.type").isEqualTo("https://sessionlayer.github.io/problems/idempotency-key-conflict");
 	}
 
