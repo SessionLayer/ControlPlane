@@ -5,6 +5,8 @@ import io.sessionlayer.controlplane.audit.AuditEventStore.AuditRecord;
 import io.sessionlayer.controlplane.auth.Secrets;
 import io.sessionlayer.controlplane.authz.AuditSourceIp;
 import io.sessionlayer.controlplane.data.runtime.OidcLoginRepository;
+import io.sessionlayer.controlplane.groups.GroupSnapshotService;
+import io.sessionlayer.controlplane.groups.GroupSnapshotSource;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -51,11 +53,12 @@ public class OidcRpService {
 	private final OidcClient client;
 	private final IdTokenValidator idTokenValidator;
 	private final AuditEventStore audit;
+	private final GroupSnapshotService groupSnapshots;
 	private final DatabaseClient db;
 
 	public OidcRpService(OidcMetadataService metadata, OidcProperties properties, StateDerivation derivation,
 			OidcLoginRepository logins, OidcClient client, IdTokenValidator idTokenValidator, AuditEventStore audit,
-			DatabaseClient db) {
+			GroupSnapshotService groupSnapshots, DatabaseClient db) {
 		this.metadata = metadata;
 		this.properties = properties;
 		this.derivation = derivation;
@@ -63,6 +66,7 @@ public class OidcRpService {
 		this.client = client;
 		this.idTokenValidator = idTokenValidator;
 		this.audit = audit;
+		this.groupSnapshots = groupSnapshots;
 		this.db = db;
 	}
 
@@ -163,6 +167,7 @@ public class OidcRpService {
 																"success")
 														.detail(Map.of("purpose", consumed.purpose()))
 														.sourceIp(auditableIp(browserSourceIp)).build())
+												.then(captureGroups(resolved, consumed.purpose()))
 												.thenReturn(result)))
 						.onErrorResume(
 								err -> finish(consumed, null, "failed")
@@ -192,6 +197,16 @@ public class OidcRpService {
 		return err instanceof IdTokenValidator.InvalidIdToken invalid
 				? invalid.reason()
 				: err.getClass().getSimpleName();
+	}
+
+	// The token was issued moments ago by the code exchange, so its assertion time
+	// is now. The capture never fails the sign-in.
+	private Mono<Boolean> captureGroups(ResolvedIdentity resolved, String purpose) {
+		GroupSnapshotSource source = "device".equals(purpose)
+				? GroupSnapshotSource.DEVICE_FLOW
+				: GroupSnapshotSource.WEB_LOGIN;
+		return groupSnapshots.capture(resolved.identity(), resolved.groups(), Instant.now(), source,
+				resolved.subject());
 	}
 
 	private Mono<Long> finish(Consumed consumed, String identity, String status) {

@@ -45,6 +45,39 @@ public final class Selectors {
 		return false;
 	}
 
+	/**
+	 * Identity selection for an ALLOW: a group selects only on a freshly asserted
+	 * membership, so stale or missing membership never grants.
+	 */
+	public static boolean allowSubjectMatches(JsonNode selector, String identity, GroupMembership membership) {
+		return identityMatches(selector, identity, membership.allowGroups());
+	}
+
+	/**
+	 * Identity selection for anything that restricts (a deny rule, a session-limit
+	 * policy): the last-known groups select, and when membership is unknown under
+	 * the deny stale policy a selector naming any group selects too.
+	 */
+	public static boolean restrictiveSubjectMatches(JsonNode selector, String identity, GroupMembership membership) {
+		if (identityMatches(selector, identity, membership.restrictiveGroups())) {
+			return true;
+		}
+		return membership.restrictUnknown() && namesAnyGroup(selector);
+	}
+
+	static boolean namesAnyGroup(JsonNode selector) {
+		JsonNode wantGroups = selector == null ? null : selector.get("groups");
+		if (wantGroups == null || !wantGroups.isArray()) {
+			return false;
+		}
+		for (JsonNode n : wantGroups.values()) {
+			if (text(n) != null) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	public static boolean labelMatches(JsonNode selector, Map<String, String> labels) {
 		if (selector == null) {
 			return true;

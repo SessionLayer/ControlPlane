@@ -10,6 +10,8 @@ import io.sessionlayer.controlplane.data.config.DpRule;
 import io.sessionlayer.controlplane.data.config.DpRuleRepository;
 import io.sessionlayer.controlplane.data.runtime.Node;
 import io.sessionlayer.controlplane.data.runtime.NodeRepository;
+import io.sessionlayer.controlplane.groups.GroupSnapshotService;
+import io.sessionlayer.controlplane.groups.GroupSnapshotSource;
 import io.sessionlayer.controlplane.grpc.v1.AuthorizationGrpc;
 import io.sessionlayer.controlplane.grpc.v1.AuthorizeRequest;
 import io.sessionlayer.controlplane.grpc.v1.AuthorizeResponse;
@@ -37,6 +39,8 @@ class OidcGroupToLoginAuthorizeIT extends AbstractMtlsIT {
 	private NodeRepository nodes;
 	@Autowired
 	private DpRuleRepository dpRules;
+	@Autowired
+	private GroupSnapshotService snapshots;
 
 	@Test
 	void oidcValidatedGroupsMapToTheRbacLoginServerSide() {
@@ -53,16 +57,21 @@ class OidcGroupToLoginAuthorizeIT extends AbstractMtlsIT {
 		seedGroupAllow(group, List.of(login));
 		EnrolledGateway gateway = enroll("gw-oidc-grp-" + unique());
 
-		AuthorizeResponse allow = authorize(gateway, resolved.identity(), resolved.groups(), node.name(), login);
+		// Before the CP has captured the groups, the group rule cannot match - and
+		// the Gateway asserting them changes nothing.
+		AuthorizeResponse deny = authorize(gateway, resolved.identity(), resolved.groups(), node.name(), login);
+		assertThat(deny.getDecision()).isEqualTo(Decision.DECISION_DENY);
+		assertThat(deny.getSessionToken()).isEmpty();
+
+		snapshots.capture(resolved.identity(), resolved.groups(), Instant.now(), GroupSnapshotSource.WEB_LOGIN,
+				resolved.subject()).block();
+
+		AuthorizeResponse allow = authorize(gateway, resolved.identity(), List.of(), node.name(), login);
 		assertThat(allow.getDecision()).isEqualTo(Decision.DECISION_ALLOW);
 		DecisionContext parsed = parse(allow);
 		assertThat(parsed.getAllowedLoginsList()).containsExactly(login);
 		assertThat(parsed.getPrincipal()).isEqualTo(login);
 		assertThat(parsed.getIdentityGroupsList()).containsExactly(group);
-
-		AuthorizeResponse deny = authorize(gateway, resolved.identity(), List.of(), node.name(), login);
-		assertThat(deny.getDecision()).isEqualTo(Decision.DECISION_DENY);
-		assertThat(deny.getSessionToken()).isEmpty();
 	}
 
 	private ResolvedIdentity resolveFromIdToken(String email, String group) {

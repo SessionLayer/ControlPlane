@@ -128,6 +128,21 @@ public final class StubIdp implements AutoCloseable {
 		}
 	}
 
+	/** A signed ID token as a client would present it as a REST bearer. */
+	public String idToken(String subject, String email, List<String> groups, String aud, Instant issuedAt,
+			Instant expiry) {
+		JWTClaimsSet.Builder b = new JWTClaimsSet.Builder().issuer(issuer).subject(subject).audience(aud)
+				.issueTime(Date.from(issuedAt)).expirationTime(Date.from(expiry)).claim("email", email);
+		if (groups != null) {
+			b.claim("groups", groups);
+		}
+		try {
+			return sign(b.build());
+		} catch (Exception signingFailed) {
+			throw new IllegalStateException("failed to sign ID token", signingFailed);
+		}
+	}
+
 	public String workloadToken(String audience, String claimName, String claimValue, Instant expiry) {
 		JWTClaimsSet claims = new JWTClaimsSet.Builder().issuer(issuer).subject("workload-sa").audience(audience)
 				.claim(claimName, claimValue).issueTime(Date.from(Instant.now().minusSeconds(5)))

@@ -9,8 +9,20 @@ public final class LockMatching {
 	private LockMatching() {
 	}
 
+	/**
+	 * @param groups
+	 *            the subject's last-known groups
+	 * @param groupsUnknown
+	 *            membership is unknown and must be treated as membership: a lock
+	 *            naming any group then matches (deny fails closed)
+	 */
 	public record LockSubject(String identity, String nodeId, Map<String, String> labels, Set<String> allowedLogins,
-			String requestedPrincipal, Set<String> groups) {
+			String requestedPrincipal, Set<String> groups, boolean groupsUnknown) {
+
+		public LockSubject(String identity, String nodeId, Map<String, String> labels, Set<String> allowedLogins,
+				String requestedPrincipal, Set<String> groups) {
+			this(identity, nodeId, labels, allowedLogins, requestedPrincipal, groups, false);
+		}
 	}
 
 	public static boolean matches(JsonNode target, LockSubject subject) {
@@ -39,13 +51,15 @@ public final class LockMatching {
 		}
 		if (target.has("group")) {
 			recognized = true;
-			if (subject.groups().contains(Selectors.text(target.get("group")))) {
+			String group = Selectors.text(target.get("group"));
+			if (subject.groups().contains(group) || (subject.groupsUnknown() && group != null)) {
 				return true;
 			}
 		}
 		if (target.has("groups")) {
 			recognized = true;
-			if (anyIn(target.get("groups"), subject.groups())) {
+			if (anyIn(target.get("groups"), subject.groups())
+					|| (subject.groupsUnknown() && anyText(target.get("groups")))) {
 				return true;
 			}
 		}
@@ -159,6 +173,18 @@ public final class LockMatching {
 		}
 		for (JsonNode element : array) {
 			if (values.contains(Selectors.text(element))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean anyText(JsonNode array) {
+		if (array == null || !array.isArray()) {
+			return false;
+		}
+		for (JsonNode element : array) {
+			if (Selectors.text(element) != null) {
 				return true;
 			}
 		}

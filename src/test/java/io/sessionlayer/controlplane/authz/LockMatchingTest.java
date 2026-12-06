@@ -30,6 +30,26 @@ class LockMatchingTest {
 	}
 
 	@Test
+	void unknownMembershipMatchesAnyGroupFacetButNothingElse() {
+		LockSubject unknown = new LockSubject("carol", "33333333-3333-3333-3333-333333333333", Map.of("env", "dev"),
+				Set.of("deploy"), "deploy", Set.of(), true);
+		assertThat(LockMatching.matches(array("groups", "contractors"), unknown)).isTrue();
+		assertThat(LockMatching.matches(JSON.objectNode().put("group", "contractors"), unknown)).isTrue();
+		assertThat(LockMatching.matches(array("identities", "bob"), unknown)).isFalse();
+		assertThat(LockMatching.matches(array("node_labels", "env=prod"), unknown)).isFalse();
+		// An empty groups facet names no group, so there is nothing to be a member of.
+		assertThat(LockMatching.matches(array("groups"), unknown)).isFalse();
+	}
+
+	@Test
+	void knownMembershipStillMatchesOnlyByIntersection() {
+		LockSubject known = new LockSubject("carol", "33333333-3333-3333-3333-333333333333", Map.of(), Set.of(),
+				"deploy", Set.of("staff"), false);
+		assertThat(LockMatching.matches(array("groups", "contractors"), known)).isFalse();
+		assertThat(LockMatching.matches(array("groups", "staff"), known)).isTrue();
+	}
+
+	@Test
 	void pluralNodeIdsMatchTheTargetNode() {
 		assertThat(LockMatching.matches(array("node_ids", "11111111-1111-1111-1111-111111111111"), ALICE)).isTrue();
 		assertThat(LockMatching.matches(array("node_ids", "22222222-2222-2222-2222-222222222222"), ALICE)).isFalse();

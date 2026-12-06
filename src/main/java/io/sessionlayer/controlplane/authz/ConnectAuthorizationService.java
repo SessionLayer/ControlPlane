@@ -77,6 +77,7 @@ public class ConnectAuthorizationService {
 	private final SessionLimitPolicyRepository sessionLimitPolicies;
 	private final OperatorSettingsRepository operatorSettings;
 	private final PolicyEngine engine;
+	private final GroupMembershipSource groupMembership;
 	private final DecisionContextSigner signer;
 	private final SessionSigningTokenService tokens;
 	private final RecordingTokenService recordingTokens;
@@ -99,12 +100,13 @@ public class ConnectAuthorizationService {
 			PolicyEpochRepository policyEpochs, GatewayIdentityRepository gatewayIdentities,
 			SshSessionRepository sshSessions, SessionLeaseRepository sessionLeases,
 			SessionLimitPolicyRepository sessionLimitPolicies, OperatorSettingsRepository operatorSettings,
-			PolicyEngine engine, DecisionContextSigner signer, SessionSigningTokenService tokens,
-			RecordingTokenService recordingTokens, JitLifecycleService jit, BreakglassTokenService breakglassTokens,
-			BreakglassActivationRepository breakglassActivations, BreakglassPolicyRepository breakglassPolicies,
-			BreakglassProperties breakglassProperties, AuditEventStore audit, AuthzProperties properties,
-			PresenceRepository presence, PresenceFreshness presenceFreshness, SloMetrics metrics,
-			ObjectMapper objectMapper, TransactionalOperator tx, DatabaseClient db) {
+			PolicyEngine engine, GroupMembershipSource groupMembership, DecisionContextSigner signer,
+			SessionSigningTokenService tokens, RecordingTokenService recordingTokens, JitLifecycleService jit,
+			BreakglassTokenService breakglassTokens, BreakglassActivationRepository breakglassActivations,
+			BreakglassPolicyRepository breakglassPolicies, BreakglassProperties breakglassProperties,
+			AuditEventStore audit, AuthzProperties properties, PresenceRepository presence,
+			PresenceFreshness presenceFreshness, SloMetrics metrics, ObjectMapper objectMapper,
+			TransactionalOperator tx, DatabaseClient db) {
 		this.nodes = nodes;
 		this.hostKeys = hostKeys;
 		this.caRotation = caRotation;
@@ -117,6 +119,7 @@ public class ConnectAuthorizationService {
 		this.sessionLimitPolicies = sessionLimitPolicies;
 		this.operatorSettings = operatorSettings;
 		this.engine = engine;
+		this.groupMembership = groupMembership;
 		this.signer = signer;
 		this.tokens = tokens;
 		this.recordingTokens = recordingTokens;
@@ -135,9 +138,15 @@ public class ConnectAuthorizationService {
 		this.db = db;
 	}
 
+	/**
+	 * Takes no group list: the identity's groups are resolved here from the CP's
+	 * own snapshot ({@link GroupMembershipSource}). Groups a Gateway sends are not
+	 * an input, so a Gateway can neither earn a group allow nor dodge a group deny,
+	 * lock or limit by what it claims.
+	 */
 	public Mono<ConnectDecision> authorize(UUID callerGatewayId, String presentedFingerprint, String identity,
-			List<String> groups, UUID nodeId, String nodeName, String requestedPrincipal, String sourceIp,
-			UUID sessionId, String breakglassToken, List<String> credentialPrincipals) {
+			UUID nodeId, String nodeName, String requestedPrincipal, String sourceIp, UUID sessionId,
+			String breakglassToken, List<String> credentialPrincipals) {
 		boolean hasName = !isBlank(nodeName);
 		if (callerGatewayId == null || sessionId == null || isBlank(identity) || isBlank(requestedPrincipal)
 				|| (!hasName && nodeId == null)) {
@@ -153,8 +162,8 @@ public class ConnectAuthorizationService {
 		return requireActiveGateway(callerGatewayId, presentedFingerprint)
 				.flatMap(
 						gw -> resolved
-								.flatMap(node -> decide(callerGatewayId, identity, groups, node, requestedPrincipal,
-										sourceIp, sessionId, breakglassToken, credentialPrincipals))
+								.flatMap(node -> decide(callerGatewayId, identity, node, requestedPrincipal, sourceIp,
+										sessionId, breakglassToken, credentialPrincipals))
 								.switchIfEmpty(auditDeny(callerGatewayId, identity, nodeId, sourceIp,
 										DataPlaneDecision.deny(DataPlaneDecision.Reason.NO_MATCHING_ALLOW, null, null),
 										"node_unknown", null, null).thenReturn(ConnectDecision.denied())))
@@ -179,9 +188,8 @@ public class ConnectAuthorizationService {
 		});
 	}
 
-	private Mono<ConnectDecision> decide(UUID callerGatewayId, String identity, List<String> groups, Node node,
-			String requestedPrincipal, String sourceIp, UUID sessionId, String breakglassToken,
-			List<String> credentialPrincipals) {
+	private Mono<ConnectDecision> decide(UUID callerGatewayId, String identity, Node node, String requestedPrincipal,
+			String sourceIp, UUID sessionId, String breakglassToken, List<String> credentialPrincipals) {
 		if (!"active".equals(node.status())) {
 			return auditDeny(callerGatewayId, identity, node.id(), sourceIp,
 					DataPlaneDecision.deny(DataPlaneDecision.Reason.NO_MATCHING_ALLOW, null, null),
@@ -202,21 +210,25 @@ public class ConnectAuthorizationService {
 		Mono<Long> epochMono = policyEpochs.findSingleton().map(e -> e.epoch()).defaultIfEmpty(0L);
 		Mono<String> gwNameMono = gatewayIdentities.findById(callerGatewayId).map(g -> g.name())
 				.defaultIfEmpty("unknown");
+		Mono<GroupMembership> membershipMono = groupMembership.membership(identity, Instant.now());
 
 		// Read grants first, THEN locks, so the lock set is observed at a snapshot no
 		// earlier than the grant set: a concurrently-added deny/lock is never missed
 		// while an allow from the same edit is honored - deny stays dominant.
 		return dpRules.findAll().collectList().flatMap(grants -> accessLocks.findAll().collectList()
-				.flatMap(locks -> Mono.zip(epochMono, gwNameMono).flatMap(meta -> {
+				.flatMap(locks -> Mono.zip(epochMono, gwNameMono, membershipMono).flatMap(meta -> {
 					long epoch = meta.getT1();
 					String gatewayName = meta.getT2();
 					Instant now = Instant.now();
-					AuthorizationRequest request = new AuthorizationRequest(identity, groups, node.id(),
+					AuthorizationRequest request = new AuthorizationRequest(identity, meta.getT3(), node.id(),
 							labelsOf(node.resolvedLabels()), sourceIp, requestedPrincipal);
 
 					if (!isBlank(breakglassToken)) {
-						return breakglass(callerGatewayId, node, gatewayName, request, sessionId, breakglassToken,
-								locks, epoch, now);
+						// Break-glass is IdP-independent (D15): unknown membership does not
+						// satisfy a group lock on this path; the last-known groups still do.
+						return breakglass(callerGatewayId, node, gatewayName,
+								request.withMembership(request.membership().lastKnownOnly()), sessionId,
+								breakglassToken, locks, epoch, now);
 					}
 
 					return jit.findUsableGrant(identity, node.id(), requestedPrincipal, now).map(java.util.Optional::of)
@@ -241,8 +253,14 @@ public class ConnectAuthorizationService {
 			String note = jitRule == null ? null : "jit";
 			String model = jitRule == null ? MODEL_STANDING : MODEL_JIT;
 			UUID correlation = jitRule == null ? null : grant.id();
+			boolean unknownMembershipDenied = unknownMembershipDenied(request, augmented, locks, union, now);
+			if (unknownMembershipDenied) {
+				metrics.recordGroupMembershipUnknownDenied(
+						union.reason() == DataPlaneDecision.Reason.LOCKED ? "lock" : "rule");
+			}
 			return auditDeny(callerGatewayId, request.identity(), node.id(), request.sourceIp(), union, note, model,
-					correlation).thenReturn(ConnectDecision.denied());
+					correlation, membershipDetail(request.membership(), unknownMembershipDenied))
+					.thenReturn(ConnectDecision.denied());
 		}
 		if (jitRule == null) {
 			return emitAllow(callerGatewayId, node, gatewayName, request, sessionId, union.sortedLogins(),
@@ -279,6 +297,33 @@ public class ConnectAuthorizationService {
 				.then(emitAllow(callerGatewayId, node, gatewayName, request, sessionId, union.sortedLogins(),
 						union.sortedCapabilities(), matchedRuleId, union.matchedRuleName(), MODEL_JIT, grant.id(), null,
 						union.grantTtlSeconds(), epoch, now));
+	}
+
+	/**
+	 * Whether this deny exists only because membership was unknown: the same
+	 * evaluation over the last-known groups alone would not reach the same deny
+	 * rule or lock. Pure and in-memory, like the JIT attribution above; it never
+	 * changes the decision, only what the decision log says about it.
+	 */
+	private boolean unknownMembershipDenied(AuthorizationRequest request, List<DpRule> grants,
+			Collection<AccessLock> locks, DataPlaneDecision denied, Instant now) {
+		if (!request.membership().restrictUnknown() || (denied.reason() != DataPlaneDecision.Reason.LOCKED
+				&& denied.reason() != DataPlaneDecision.Reason.EXPLICIT_DENY)) {
+			return false;
+		}
+		DataPlaneDecision lastKnown = engine.evaluate(request.withMembership(request.membership().lastKnownOnly()),
+				grants, locks, now);
+		return lastKnown.reason() != denied.reason()
+				|| !Objects.equals(lastKnown.matchedRuleId(), denied.matchedRuleId());
+	}
+
+	private static Map<String, String> membershipDetail(GroupMembership membership, boolean unknownMembershipDenied) {
+		Map<String, String> detail = new HashMap<>();
+		detail.put("group_membership", membership.label());
+		if (unknownMembershipDenied) {
+			detail.put("group_membership_unknown_deny", "true");
+		}
+		return detail;
 	}
 
 	private static List<DpRule> withJitRule(List<DpRule> grants, DpRule jitRule) {
@@ -349,7 +394,8 @@ public class ConnectAuthorizationService {
 					: DataPlaneDecision.Reason.PRINCIPAL_NOT_ALLOWED;
 			return auditDeny(callerGatewayId, request.identity(), node.id(), request.sourceIp(),
 					DataPlaneDecision.deny(reason, lock == null ? null : lock.id(), lock == null ? null : "lock"),
-					"breakglass", MODEL_BREAKGLASS, activation.id()).thenReturn(ConnectDecision.denied());
+					"breakglass", MODEL_BREAKGLASS, activation.id(), membershipDetail(request.membership(), false))
+					.thenReturn(ConnectDecision.denied());
 		}
 		int grantTtlSeconds = (int) Math.min(breakglassProperties.getGrantTtl().toSeconds(), Integer.MAX_VALUE);
 		return emitAllow(callerGatewayId, node, gatewayName, request, sessionId, List.of(principal),
@@ -368,7 +414,7 @@ public class ConnectAuthorizationService {
 			UUID breakglassActivationId, int grantTtlSeconds, long epoch, Instant now) {
 		Mono<SessionCeilings> ceilings = MODEL_BREAKGLASS.equals(accessModel)
 				? Mono.just(SessionCeilings.NONE)
-				: resolveSessionCeilings(request.identity(), request.groups());
+				: resolveSessionCeilings(request.identity(), request.membership());
 		return ceilings.flatMap(resolved -> emitAllowWithCeilings(callerGatewayId, node, gatewayName, request,
 				sessionId, logins, capabilities, matchedRuleId, matchedRuleName, accessModel, jitRequestId,
 				breakglassActivationId, grantTtlSeconds, epoch, now, resolved));
@@ -390,7 +436,10 @@ public class ConnectAuthorizationService {
 		// matches identity/group/label locks against trusted data; the access model is
 		// signed too, so the Gateway forces strict recording for break-glass and picks
 		// the per-model mid-session-expiry behaviour.
-		List<String> identityGroups = request.groups() == null ? List.of() : List.copyOf(request.groups());
+		// The signed groups are the CP's last-known ones, never the Gateway's. Unknown
+		// membership is covered on the lock feed, where a group lock names the live
+		// identities whose membership is unknown (see GroupLockExpansion).
+		List<String> identityGroups = request.membership().sortedRestrictiveGroups();
 		List<String> nodeLabels = sortedLabelStrings(node.resolvedLabels());
 		DecisionContext context = new DecisionContext(node.id(), node.name(), logins, capabilities, requestedPrincipal,
 				grantExpiry, epoch, properties.getDecisionTtl(), callerGatewayId, sessionId, sourceIp, now, identity,
@@ -413,6 +462,7 @@ public class ConnectAuthorizationService {
 						detail.put("principal", requestedPrincipal);
 						detail.put("access_model", accessModel);
 						detail.put("policy_epoch", Long.toString(epoch));
+						detail.put("group_membership", request.membership().label());
 						AuditRecord auditRecord = AuditRecord
 								.builder(callerGatewayId.toString(), identity, DECISION_ACTION, "success")
 								.session(sessionId).node(node.id()).detail(detail).sourceIp(auditableIp(sourceIp))
@@ -477,7 +527,7 @@ public class ConnectAuthorizationService {
 		if (MODEL_BREAKGLASS.equals(accessModel)) {
 			return mint;
 		}
-		return resolveConcurrencyLimit(request.identity(), request.groups()).flatMap(limit -> limit <= 0
+		return resolveConcurrencyLimit(request.identity(), request.membership()).flatMap(limit -> limit <= 0
 				? mint
 				: lockIdentity(request.identity()).then(sessionLeases.countLiveByIdentity(request.identity(), now))
 						.flatMap(active -> active >= limit
@@ -500,11 +550,13 @@ public class ConnectAuthorizationService {
 				.rowsUpdated().then();
 	}
 
-	private Mono<Integer> resolveConcurrencyLimit(String identity, List<String> groups) {
-		List<String> safeGroups = groups == null ? List.of() : groups;
+	// A session-limit policy restricts, so it selects like a deny: on the
+	// last-known groups, and on any group when membership is unknown under the
+	// deny policy.
+	private Mono<Integer> resolveConcurrencyLimit(String identity, GroupMembership membership) {
 		return sessionLimitPolicies.findAll()
 				.filter(policy -> policy.maxConcurrentSessions() != null
-						&& Selectors.identityMatches(policy.identitySelector(), identity, safeGroups))
+						&& Selectors.restrictiveSubjectMatches(policy.identitySelector(), identity, membership))
 				.map(policy -> policy.maxConcurrentSessions()).reduce(Math::min)
 				.switchIfEmpty(operatorSettings.findSingleton()
 						.flatMap(settings -> Mono.justOrEmpty(settings.defaultMaxConcurrentSessions())));
@@ -514,10 +566,9 @@ public class ConnectAuthorizationService {
 		static final SessionCeilings NONE = new SessionCeilings(null, null);
 	}
 
-	private Mono<SessionCeilings> resolveSessionCeilings(String identity, List<String> groups) {
-		List<String> safeGroups = groups == null ? List.of() : groups;
+	private Mono<SessionCeilings> resolveSessionCeilings(String identity, GroupMembership membership) {
 		return sessionLimitPolicies.findAll()
-				.filter(policy -> Selectors.identityMatches(policy.identitySelector(), identity, safeGroups))
+				.filter(policy -> Selectors.restrictiveSubjectMatches(policy.identitySelector(), identity, membership))
 				.collectList().flatMap(matching -> {
 					Integer duration = mostRestrictive(matching, SessionLimitPolicy::maxSessionSeconds);
 					Integer idle = mostRestrictive(matching, SessionLimitPolicy::idleTimeoutSeconds);
@@ -545,25 +596,37 @@ public class ConnectAuthorizationService {
 	private Mono<ConnectDecision> denyConcurrencyLimit(UUID callerGatewayId, AuthorizationRequest request, UUID nodeId,
 			String accessModel, long active, int limit) {
 		metrics.recordSessionLimitDenied(accessModel);
-		Map<String, String> detail = new HashMap<>();
-		detail.put("reason", "CONCURRENT_SESSION_LIMIT");
-		detail.put("note", "concurrent_session_limit");
-		detail.put("active_sessions", Long.toString(active));
-		detail.put("limit", Integer.toString(limit));
-		if (request.sourceIp() != null) {
-			detail.put("source_ip", request.sourceIp());
-		}
-		return bestEffortAudit(
-				AuditRecord.builder(actor(callerGatewayId), request.identity(), DECISION_ACTION, "denied").node(nodeId)
-						.detail(detail).sourceIp(auditableIp(request.sourceIp())).accessModel(accessModel).build())
-				.thenReturn(ConnectDecision.denied());
+		GroupMembership membership = request.membership();
+		// Would the last-known groups alone have imposed a limit this count breaks?
+		// If not, unknown membership is what denied the connect.
+		Mono<Boolean> unknownCaused = membership.restrictUnknown()
+				? resolveConcurrencyLimit(request.identity(), membership.lastKnownOnly())
+						.map(lastKnownLimit -> lastKnownLimit <= 0 || active < lastKnownLimit).defaultIfEmpty(true)
+				: Mono.just(false);
+		return unknownCaused.flatMap(unknownMembershipDenied -> {
+			if (unknownMembershipDenied) {
+				metrics.recordGroupMembershipUnknownDenied("session_limit");
+			}
+			Map<String, String> detail = membershipDetail(membership, unknownMembershipDenied);
+			detail.put("reason", "CONCURRENT_SESSION_LIMIT");
+			detail.put("note", "concurrent_session_limit");
+			detail.put("active_sessions", Long.toString(active));
+			detail.put("limit", Integer.toString(limit));
+			if (request.sourceIp() != null) {
+				detail.put("source_ip", request.sourceIp());
+			}
+			return bestEffortAudit(AuditRecord
+					.builder(actor(callerGatewayId), request.identity(), DECISION_ACTION, "denied").node(nodeId)
+					.detail(detail).sourceIp(auditableIp(request.sourceIp())).accessModel(accessModel).build());
+		}).thenReturn(ConnectDecision.denied());
 	}
 
 	private static AccessLock firstMatchingLock(AuthorizationRequest request, Set<String> allowedLogins,
 			Collection<AccessLock> locks, Instant now) {
 		LockMatching.LockSubject subject = new LockMatching.LockSubject(request.identity(),
 				request.nodeId() == null ? null : request.nodeId().toString(), request.nodeLabels(),
-				Set.copyOf(allowedLogins), request.requestedPrincipal(), Set.copyOf(request.groups()));
+				Set.copyOf(allowedLogins), request.requestedPrincipal(), request.membership().restrictiveGroups(),
+				request.membership().restrictUnknown());
 		return locks.stream().filter(lock -> lock.expiresAt() == null || lock.expiresAt().isAfter(now))
 				.filter(lock -> LockMatching.matches(lock.targetSelector(), subject))
 				.min(java.util.Comparator.comparing(AccessLock::id)).orElse(null);
@@ -698,7 +761,14 @@ public class ConnectAuthorizationService {
 
 	private Mono<Void> auditDeny(UUID callerGatewayId, String identity, UUID nodeId, String sourceIp,
 			DataPlaneDecision decision, String note, String accessModel, UUID correlationId) {
-		Map<String, String> detail = new HashMap<>();
+		return auditDeny(callerGatewayId, identity, nodeId, sourceIp, decision, note, accessModel, correlationId,
+				Map.of());
+	}
+
+	private Mono<Void> auditDeny(UUID callerGatewayId, String identity, UUID nodeId, String sourceIp,
+			DataPlaneDecision decision, String note, String accessModel, UUID correlationId,
+			Map<String, String> extraDetail) {
+		Map<String, String> detail = new HashMap<>(extraDetail);
 		detail.put("reason", decision.reason().name());
 		if (sourceIp != null) {
 			detail.put("source_ip", sourceIp);

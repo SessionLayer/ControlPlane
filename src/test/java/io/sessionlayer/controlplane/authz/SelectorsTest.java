@@ -2,8 +2,10 @@ package io.sessionlayer.controlplane.authz;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.JsonNodeFactory;
@@ -21,6 +23,30 @@ class SelectorsTest {
 		assertThat(Selectors.identityMatches(AuthzFixtures.groups("admins"), "bob", List.of("devs"))).isFalse();
 		assertThat(Selectors.identityMatches(AuthzFixtures.identityAll(), "anyone", List.of())).isTrue();
 		assertThat(Selectors.identityMatches(null, "alice", List.of())).isFalse();
+	}
+
+	@Test
+	void anAllowSelectsByGroupOnlyOnFreshMembership() {
+		GroupMembership fresh = GroupMembership.known(List.of("admins"));
+		GroupMembership stale = new GroupMembership(GroupMembership.Status.STALE, Set.of("admins"), Instant.EPOCH,
+				"web_login", true);
+		assertThat(Selectors.allowSubjectMatches(AuthzFixtures.groups("admins"), "bob", fresh)).isTrue();
+		assertThat(Selectors.allowSubjectMatches(AuthzFixtures.groups("admins"), "bob", stale)).isFalse();
+		assertThat(Selectors.allowSubjectMatches(AuthzFixtures.identity("bob"), "bob", stale)).isTrue();
+	}
+
+	@Test
+	void aRestrictiveSelectorTreatsUnknownMembershipAsMembership() {
+		GroupMembership missing = new GroupMembership(GroupMembership.Status.MISSING, Set.of(), null, null, true);
+		GroupMembership missingLastKnown = missing.lastKnownOnly();
+		GroupMembership staleMember = new GroupMembership(GroupMembership.Status.STALE, Set.of("admins"), Instant.EPOCH,
+				"web_login", false);
+		assertThat(Selectors.restrictiveSubjectMatches(AuthzFixtures.groups("admins"), "bob", missing)).isTrue();
+		assertThat(Selectors.restrictiveSubjectMatches(AuthzFixtures.groups("admins"), "bob", missingLastKnown))
+				.isFalse();
+		assertThat(Selectors.restrictiveSubjectMatches(AuthzFixtures.groups("admins"), "bob", staleMember)).isTrue();
+		assertThat(Selectors.restrictiveSubjectMatches(AuthzFixtures.identity("alice"), "bob", missing)).isFalse();
+		assertThat(Selectors.restrictiveSubjectMatches(AuthzFixtures.groups(), "bob", missing)).isFalse();
 	}
 
 	@Test

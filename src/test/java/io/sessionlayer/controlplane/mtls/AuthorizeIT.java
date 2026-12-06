@@ -31,6 +31,8 @@ import io.sessionlayer.controlplane.data.runtime.NodeHostKeyRepository;
 import io.sessionlayer.controlplane.data.runtime.NodeRepository;
 import io.sessionlayer.controlplane.data.runtime.SshSession;
 import io.sessionlayer.controlplane.data.runtime.SshSessionRepository;
+import io.sessionlayer.controlplane.groups.GroupSnapshotService;
+import io.sessionlayer.controlplane.groups.GroupSnapshotSource;
 import io.sessionlayer.controlplane.grpc.v1.AuthorizationGrpc;
 import io.sessionlayer.controlplane.grpc.v1.AuthorizeRequest;
 import io.sessionlayer.controlplane.grpc.v1.AuthorizeResponse;
@@ -76,6 +78,8 @@ class AuthorizeIT extends AbstractMtlsIT {
 	private AuditEventStore auditStore;
 	@Autowired
 	private AuditEventRepository auditEvents;
+	@Autowired
+	private GroupSnapshotService groupSnapshots;
 
 	@Test
 	void allowPopulatesEverySearchableAuditDimensionAndScopeFilters() {
@@ -380,9 +384,13 @@ class AuthorizeIT extends AbstractMtlsIT {
 		EnrolledGateway gateway = enroll("gw-ctx-" + unique());
 		UUID sessionId = UUID.randomUUID();
 
+		groupSnapshots.capture(identity, List.of("oncall", "admins"), Instant.now(), GroupSnapshotSource.WEB_LOGIN,
+				"sub-" + identity).block();
+
+		// The signed groups are the CP's snapshot; the Gateway's are ignored.
 		AuthorizeRequest request = AuthorizeRequest.newBuilder().setIdentity(identity).setNodeId(nodeId.toString())
-				.addIdentityGroups("admins").addIdentityGroups("oncall").setRequestedPrincipal("deploy")
-				.setSourceIp("10.0.0.5").setSessionId(sessionId.toString()).build();
+				.addIdentityGroups("forged").setRequestedPrincipal("deploy").setSourceIp("10.0.0.5")
+				.setSessionId(sessionId.toString()).build();
 		AuthorizeResponse response = authorize(gateway, request);
 
 		assertThat(response.getDecision()).isEqualTo(Decision.DECISION_ALLOW);
