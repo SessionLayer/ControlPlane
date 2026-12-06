@@ -227,6 +227,41 @@ class AuditRetentionChainIT {
 		assertThat(retentionDays()).isEqualTo(before);
 	}
 
+	/**
+	 * The recording knobs move one way only in the database too: retention grows,
+	 * and the default WORM mode moves from governance to compliance, never back,
+	 * except by the owner.
+	 */
+	@Test
+	void onlyTheDatabaseOwnerWeakensRecordingRetentionOrWormMode() {
+		owner().sql("INSERT INTO config.operator_settings (id) VALUES (gen_random_uuid()) ON CONFLICT (singleton) "
+				+ "DO NOTHING").then().block();
+		owner().sql("UPDATE config.operator_settings SET recording_retention_days = 365, "
+				+ "default_worm_mode = 'governance'").then().block();
+
+		StepVerifier.create(db.sql("UPDATE config.operator_settings SET recording_retention_days = 364").then())
+				.verifyErrorMatches(e -> NestedExceptionUtils.getMostSpecificCause(e).getMessage()
+						.contains("recording_retention_days only grows"));
+		db.sql("UPDATE config.operator_settings SET recording_retention_days = 400").then().block();
+		assertThat(setting("recording_retention_days", Integer.class)).isEqualTo(400);
+
+		db.sql("UPDATE config.operator_settings SET default_worm_mode = 'compliance'").then().block();
+		StepVerifier.create(db.sql("UPDATE config.operator_settings SET default_worm_mode = 'governance'").then())
+				.verifyErrorMatches(e -> NestedExceptionUtils.getMostSpecificCause(e).getMessage()
+						.contains("default_worm_mode only moves from governance to compliance"));
+		assertThat(setting("default_worm_mode", String.class)).isEqualTo("compliance");
+
+		owner().sql("UPDATE config.operator_settings SET recording_retention_days = 365, "
+				+ "default_worm_mode = 'governance'").then().block();
+		assertThat(setting("recording_retention_days", Integer.class)).isEqualTo(365);
+		assertThat(setting("default_worm_mode", String.class)).isEqualTo("governance");
+	}
+
+	private <T> T setting(String column, Class<T> type) {
+		return db.sql("SELECT " + column + " FROM config.operator_settings").map(row -> row.get(column, type)).one()
+				.block();
+	}
+
 	private Integer retentionDays() {
 		return db.sql("SELECT audit_retention_days FROM config.operator_settings")
 				.map(row -> row.get("audit_retention_days", Integer.class)).one().block();

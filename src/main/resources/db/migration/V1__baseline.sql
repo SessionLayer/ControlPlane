@@ -137,21 +137,37 @@ CREATE FUNCTION config.operator_settings_retention_ratchet() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'config'
     AS $$
+DECLARE
+    owner_role name;
 BEGIN
-    -- The prune function's floor is audit_retention_days, so only the table owner
-    -- may shorten it; the API refuses a decrease, and so does the database.
+    -- The evidence-retention knobs move one way only (the REST contract): audit
+    -- and recording retention only grow, and the default WORM mode only moves from
+    -- governance to compliance. The API refuses the other direction, and so does
+    -- the database, for anyone but the table owner: audit_retention_days is the
+    -- audit prune's floor, and the recording knobs decide what new recordings
+    -- keep and whether they can be deleted.
+    SELECT pg_get_userbyid(c.relowner) INTO owner_role FROM pg_class c
+        WHERE c.oid = 'config.operator_settings'::regclass;
+    IF current_user IS NOT DISTINCT FROM owner_role THEN
+        RETURN NEW;
+    END IF;
     IF NEW.audit_retention_days < OLD.audit_retention_days THEN
-        IF current_user IS DISTINCT FROM (SELECT pg_get_userbyid(c.relowner) FROM pg_class c
-                                          WHERE c.oid = 'config.operator_settings'::regclass) THEN
-            RAISE EXCEPTION 'audit_retention_days only grows; shortening it is a database-owner action'
-                USING ERRCODE = 'insufficient_privilege';
-        END IF;
+        RAISE EXCEPTION 'audit_retention_days only grows; shortening it is a database-owner action'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF NEW.recording_retention_days < OLD.recording_retention_days THEN
+        RAISE EXCEPTION 'recording_retention_days only grows; shortening it is a database-owner action'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF OLD.default_worm_mode = 'compliance' AND NEW.default_worm_mode IS DISTINCT FROM 'compliance' THEN
+        RAISE EXCEPTION 'default_worm_mode only moves from governance to compliance; the reverse is a database-owner action'
+            USING ERRCODE = 'insufficient_privilege';
     END IF;
     RETURN NEW;
 END;
 $$;
 
-COMMENT ON FUNCTION config.operator_settings_retention_ratchet() IS 'Refuses a decrease of audit_retention_days from anyone but the table owner.';
+COMMENT ON FUNCTION config.operator_settings_retention_ratchet() IS 'Refuses, from anyone but the table owner, a shorter audit or recording retention and a default WORM mode moved back from compliance.';
 
 CREATE FUNCTION runtime.audit_hash_field(value text) RETURNS bytea
     LANGUAGE sql IMMUTABLE

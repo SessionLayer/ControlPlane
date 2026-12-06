@@ -1,6 +1,9 @@
 package io.sessionlayer.controlplane.support;
 
+import io.r2dbc.spi.ConnectionFactories;
+import io.r2dbc.spi.ConnectionFactoryOptions;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -42,4 +45,18 @@ public abstract class AbstractAuthIT {
 	}
 
 	protected static final String ISSUER = "https://cp.it.example";
+
+	/**
+	 * The database owner, for what the runtime role may not do: restoring shared
+	 * settings a test ratcheted (a shorter retention, a WORM mode moved back).
+	 */
+	protected static DatabaseClient ownerDb() {
+		return DatabaseClient.create(ConnectionFactories.get(ConnectionFactoryOptions.builder()
+				.option(ConnectionFactoryOptions.DRIVER, "postgresql")
+				.option(ConnectionFactoryOptions.HOST, POSTGRES.getHost())
+				.option(ConnectionFactoryOptions.PORT, POSTGRES.getMappedPort(PostgreSQLContainer.POSTGRESQL_PORT))
+				.option(ConnectionFactoryOptions.DATABASE, POSTGRES.getDatabaseName())
+				.option(ConnectionFactoryOptions.USER, POSTGRES.getUsername())
+				.option(ConnectionFactoryOptions.PASSWORD, POSTGRES.getPassword()).build()));
+	}
 }

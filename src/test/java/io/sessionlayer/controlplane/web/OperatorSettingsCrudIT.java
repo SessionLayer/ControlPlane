@@ -2,8 +2,6 @@ package io.sessionlayer.controlplane.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.r2dbc.spi.ConnectionFactories;
-import io.r2dbc.spi.ConnectionFactoryOptions;
 import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.config.OperatorSettings;
 import io.sessionlayer.controlplane.data.config.OperatorSettingsRepository;
@@ -19,7 +17,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.r2dbc.core.DatabaseClient;
-import org.testcontainers.postgresql.PostgreSQLContainer;
 
 class OperatorSettingsCrudIT extends AbstractConfigApiIT {
 
@@ -41,16 +38,6 @@ class OperatorSettingsCrudIT extends AbstractConfigApiIT {
 				.bind("max", OperatorSettings.DEFAULT_MAX_SESSION_SECONDS)
 				.bind("idle", OperatorSettings.DEFAULT_IDLE_TIMEOUT_SECONDS)
 				.bind("concurrent", OperatorSettings.DEFAULT_MAX_CONCURRENT_SESSIONS).fetch().rowsUpdated().block();
-	}
-
-	private static DatabaseClient ownerDb() {
-		return DatabaseClient.create(ConnectionFactories.get(ConnectionFactoryOptions.builder()
-				.option(ConnectionFactoryOptions.DRIVER, "postgresql")
-				.option(ConnectionFactoryOptions.HOST, POSTGRES.getHost())
-				.option(ConnectionFactoryOptions.PORT, POSTGRES.getMappedPort(PostgreSQLContainer.POSTGRESQL_PORT))
-				.option(ConnectionFactoryOptions.DATABASE, POSTGRES.getDatabaseName())
-				.option(ConnectionFactoryOptions.USER, POSTGRES.getUsername())
-				.option(ConnectionFactoryOptions.PASSWORD, POSTGRES.getPassword()).build()));
 	}
 
 	private long version() {
