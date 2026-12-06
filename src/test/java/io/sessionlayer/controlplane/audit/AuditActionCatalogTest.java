@@ -37,7 +37,7 @@ class AuditActionCatalogTest {
 
 	/** Dotted literals that are not audit actions. */
 	private static final Set<String> NOT_ACTIONS = Set.of("audit.forward", "cp.authorize", "cp.cert_sign",
-			"service.name", "io.sessionlayer.controlplane");
+			"service.name", "io.sessionlayer.controlplane", "auth.token");
 	/** Configuration keys and meter names: this application's and Spring's. */
 	private static final List<String> NOT_ACTION_PREFIXES = List.of("sessionlayer.", "spring.");
 
