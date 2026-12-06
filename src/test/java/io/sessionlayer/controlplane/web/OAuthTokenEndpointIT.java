@@ -149,7 +149,8 @@ class OAuthTokenEndpointIT extends AbstractConfigApiIT {
 				.jsonPath("$.token_endpoint_auth_methods_supported")
 				.isEqualTo(List.of("private_key_jwt", "client_secret_basic", "client_secret_post"))
 				.jsonPath("$.token_endpoint_auth_signing_alg_values_supported")
-				.value(algs -> assertThat(String.valueOf(algs)).contains("ES256").doesNotContain("none").doesNotContain("HS"))
+				.value(algs -> assertThat(String.valueOf(algs)).contains("ES256").doesNotContain("none")
+						.doesNotContain("HS"))
 				// RFC 8414 §3.2: arrays with zero elements are omitted.
 				.jsonPath("$.response_types_supported").doesNotExist();
 	}

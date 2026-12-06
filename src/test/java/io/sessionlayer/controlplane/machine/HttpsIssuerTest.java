@@ -14,7 +14,6 @@ import io.sessionlayer.controlplane.data.config.ServiceAccountRepository;
 import io.sessionlayer.controlplane.data.runtime.ServiceAccountCredentialRepository;
 import io.sessionlayer.controlplane.machine.MachineIdentityService.TokenRequest;
 import io.sessionlayer.controlplane.machine.MachineIdentityService.TokenRequestDenied;
-import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -52,7 +51,7 @@ class HttpsIssuerTest {
 		RateLimiter rateLimiter = mock(RateLimiter.class);
 		when(rateLimiter.tryAcquire(anyString(), any(AuthProperties.RateLimit.class))).thenReturn(Mono.just(true));
 		AuditEventStore audit = mock(AuditEventStore.class);
-		when(audit.record(any(), any(), any(), any(), any(), any(), any())).thenReturn(Mono.empty());
+		when(audit.record(any(AuditEventStore.AuditRecord.class))).thenReturn(Mono.empty());
 		ServiceAccountRepository accounts = mock(ServiceAccountRepository.class);
 		MachineIdentityService service = new MachineIdentityService(accounts,
 				mock(ServiceAccountCredentialRepository.class), mock(MachineTokenSigner.class),
@@ -69,8 +68,7 @@ class HttpsIssuerTest {
 					assertThat(e.getMessage()).isEqualTo("private_key_jwt_needs_https_issuer");
 				});
 		org.mockito.Mockito.verifyNoInteractions(accounts);
-		org.mockito.Mockito.verify(audit).record(any(), any(), any(), any(), any(), any(),
-				org.mockito.ArgumentMatchers.<Map<String, String>>any());
+		org.mockito.Mockito.verify(audit).record(any(AuditEventStore.AuditRecord.class));
 	}
 
 	@Test

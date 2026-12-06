@@ -140,7 +140,7 @@ class MachineIdentityIT extends AbstractAuthIT {
 
 		assertThat(auditEvents.findByActor(claimed).collectList().block()).isEmpty();
 		assertThat(auditEvents.findByActor("unauthenticated").collectList().block()).anySatisfy(
-				event -> assertThat(event.detail().get("claimed_client_id").stringValue()).isEqualTo(claimed));
+				event -> assertThat(event.detail().path("claimed_client_id").asString("")).isEqualTo(claimed));
 	}
 
 	// FR-AUTH-12 / SCOPE §D: credentials expire by default.
@@ -154,8 +154,7 @@ class MachineIdentityIT extends AbstractAuthIT {
 		assertThat(secret.notAfter()).isBetween(before.plus(Duration.ofDays(90)),
 				Instant.now().plus(Duration.ofDays(90)));
 
-		var key = machineIdentity
-				.issueCredential(sa.id(), "private_key_jwt", null, "https://keys.example/jwks", null, false, "admin")
+		var key = machineIdentity.issueCredential(sa.id(), "private_key_jwt", null, jwks(), null, false, "admin")
 				.block().credential();
 		assertThat(key.notAfter()).isBetween(before.plus(Duration.ofDays(365)),
 				Instant.now().plus(Duration.ofDays(365)));
@@ -169,8 +168,7 @@ class MachineIdentityIT extends AbstractAuthIT {
 	void onlyAKeyCredentialCanBeNonExpiringAndOnlyExplicitly() {
 		ServiceAccount sa = seedAccount("svc-forever-" + UUID.randomUUID());
 
-		var forever = machineIdentity
-				.issueCredential(sa.id(), "private_key_jwt", null, "https://keys.example/jwks", null, true, "admin")
+		var forever = machineIdentity.issueCredential(sa.id(), "private_key_jwt", null, jwks(), null, true, "admin")
 				.block().credential();
 		assertThat(forever.notAfter()).isNull();
 		assertThat(auditEvents.findByActor("admin").collectList().block()).anySatisfy(event -> {
@@ -180,8 +178,7 @@ class MachineIdentityIT extends AbstractAuthIT {
 		});
 
 		expectValidation(machineIdentity.issueCredential(sa.id(), "client_secret", null, null, null, true, "admin"));
-		expectValidation(machineIdentity.issueCredential(sa.id(), "private_key_jwt", null, "https://keys.example/jwks",
-				60L, true, "admin"));
+		expectValidation(machineIdentity.issueCredential(sa.id(), "private_key_jwt", null, jwks(), 60L, true, "admin"));
 		expectValidation(
 				machineIdentity.issueCredential(sa.id(), "client_secret", null, null, 31_536_001L, false, "admin"));
 		expectValidation(machineIdentity.issueCredential(sa.id(), "client_secret", null, null, 0L, false, "admin"));
@@ -257,5 +254,9 @@ class MachineIdentityIT extends AbstractAuthIT {
 		return "-----BEGIN PUBLIC KEY-----\n"
 				+ Base64.getMimeEncoder(64, "\n".getBytes()).encodeToString(key.getPublic().getEncoded())
 				+ "\n-----END PUBLIC KEY-----\n";
+	}
+
+	private static String jwks() {
+		return "https://keys.example/" + UUID.randomUUID() + "/jwks";
 	}
 }
