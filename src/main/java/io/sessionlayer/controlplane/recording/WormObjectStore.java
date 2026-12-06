@@ -33,8 +33,11 @@ import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectVersionsRequest;
 import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
 import software.amazon.awssdk.services.s3.model.ObjectLockEnabled;
+import software.amazon.awssdk.services.s3.model.ObjectLockLegalHold;
+import software.amazon.awssdk.services.s3.model.ObjectLockLegalHoldStatus;
 import software.amazon.awssdk.services.s3.model.ObjectLockMode;
 import software.amazon.awssdk.services.s3.model.ObjectVersion;
+import software.amazon.awssdk.services.s3.model.PutObjectLegalHoldRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
@@ -138,6 +141,38 @@ public class WormObjectStore implements RecordingStore {
 	private void deleteVersion(String bucket, String key, String versionId) {
 		s3.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(key).versionId(versionId)
 				.bypassGovernanceRetention(true).build());
+	}
+
+	@Override
+	public Mono<Void> setLegalHold(String objectKey, String objectVersionId, boolean held) {
+		return Mono.<Void>fromRunnable(() -> setLegalHoldBlocking(objectKey, objectVersionId, held))
+				.subscribeOn(Schedulers.boundedElastic());
+	}
+
+	// An S3 legal hold is per object VERSION and independent of the retention mode:
+	// a held version refuses deletion even with s3:BypassGovernanceRetention, which
+	// is the credential this Control Plane's own erase path carries. The pinned
+	// (finalized) version is the one replay and export serve, so it is the one
+	// held. Before finalize there is no pinned version yet, so every stored version
+	// of the exact key is held instead; finalize then holds the version it pins.
+	private void setLegalHoldBlocking(String objectKey, String objectVersionId, boolean held) {
+		String bucket = properties.getBucket();
+		ObjectLockLegalHold status = ObjectLockLegalHold.builder()
+				.status(held ? ObjectLockLegalHoldStatus.ON : ObjectLockLegalHoldStatus.OFF).build();
+		if (objectVersionId != null && !objectVersionId.isBlank()) {
+			putLegalHold(bucket, objectKey, objectVersionId, status);
+			return;
+		}
+		ListObjectVersionsRequest request = ListObjectVersionsRequest.builder().bucket(bucket).prefix(objectKey)
+				.build();
+		// Delete markers carry no data and cannot be held; only real versions are.
+		s3.listObjectVersionsPaginator(request).versions().stream().filter(version -> version.key().equals(objectKey))
+				.forEach(version -> putLegalHold(bucket, objectKey, version.versionId(), status));
+	}
+
+	private void putLegalHold(String bucket, String key, String versionId, ObjectLockLegalHold status) {
+		s3.putObjectLegalHold(PutObjectLegalHoldRequest.builder().bucket(bucket).key(key).versionId(versionId)
+				.legalHold(status).build());
 	}
 
 	@Override
