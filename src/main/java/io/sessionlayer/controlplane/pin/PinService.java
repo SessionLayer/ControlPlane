@@ -4,6 +4,7 @@ import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.audit.AuditEventStore.AuditRecord;
 import io.sessionlayer.controlplane.authz.AuthzProperties;
 import io.sessionlayer.controlplane.authz.IdentityMatching;
+import io.sessionlayer.controlplane.data.runtime.BreakglassCredentialRepository;
 import io.sessionlayer.controlplane.data.runtime.Pin;
 import io.sessionlayer.controlplane.data.runtime.PinRepository;
 import java.time.Duration;
@@ -11,6 +12,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
@@ -42,17 +44,27 @@ public class PinService {
 			WHERE identity = :identity AND revoked_at IS NULL AND expires_at > :now
 			RETURNING id, fingerprint""";
 
+	/** Why a pin was refused for a key registered as a break-glass credential. */
+	public static final String BREAKGLASS_KEY_REFUSED = "the key is registered as a break-glass credential and"
+			+ " cannot be pinned";
+
+	/** The {@code pin.create} refusal reason for a break-glass key. */
+	static final String REASON_BREAKGLASS_KEY = "fingerprint_is_breakglass_credential";
+
 	private final DatabaseClient db;
 	private final TransactionalOperator tx;
+	private final BreakglassCredentialRepository breakglassCredentials;
 
 	public PinService(PinRepository pins, AuthzProperties authzProperties, AuditEventStore audit,
-			IdentityMatching identities, DatabaseClient db, TransactionalOperator tx) {
+			IdentityMatching identities, DatabaseClient db, TransactionalOperator tx,
+			BreakglassCredentialRepository breakglassCredentials) {
 		this.pins = pins;
 		this.authzProperties = authzProperties;
 		this.audit = audit;
 		this.identities = identities;
 		this.db = db;
 		this.tx = tx;
+		this.breakglassCredentials = breakglassCredentials;
 	}
 
 	public Mono<Pin> create(String fingerprint, String rawIdentity, String sourceCidr, List<String> principals,
@@ -67,15 +79,32 @@ public class PinService {
 		}
 		long cappedSeconds = Math.min(Math.max(1, ttlSeconds), authzProperties.getMaxGrantTtl().getSeconds());
 		Instant expiresAt = Instant.now().plus(Duration.ofSeconds(cappedSeconds));
-		return pins.findByFingerprintAndIdentity(fingerprint, identity)
-				.map(existing -> existing.reissued(sourceCidr, principals, expiresAt))
-				.defaultIfEmpty(Pin.create(fingerprint, identity, sourceCidr, principals, expiresAt))
-				.flatMap(
-						pins::save)
-				.flatMap(saved -> audit.record(actor, identity, "pin.create", "success", null, null,
-						Map.of("pin_id", saved.id().toString(), "fingerprint", fingerprint, "ttl_seconds",
-								String.valueOf(cappedSeconds)))
-						.thenReturn(saved));
+		// A break-glass key needs user verification to authenticate; pinned, it would
+		// authenticate with none. The refusal is audited in the same transaction and
+		// answered after it commits.
+		Mono<Optional<Pin>> body = PinKeyLock.acquire(db, fingerprint)
+				.then(breakglassCredentials.existsByKeyFingerprint(fingerprint)).flatMap(breakglassKey -> {
+					if (breakglassKey) {
+						return audit
+								.record(actor, identity, "pin.create", "denied", null, null, Map.of("origin",
+										Pin.KIND_ADMIN, "reason", REASON_BREAKGLASS_KEY, "fingerprint", fingerprint))
+								.thenReturn(Optional.<Pin>empty());
+					}
+					// Only an unrevoked pin is reissued; after a revoke the key gets a new row and
+					// the revoked one stays as it was.
+					return pins.findUnrevokedByFingerprintAndIdentity(fingerprint, identity)
+							// An admin pin replaces whatever was there, an automatic pin included, and
+							// from then on automatic pinning leaves it alone.
+							.map(existing -> existing.reissued(sourceCidr, principals, expiresAt, Pin.KIND_ADMIN))
+							.defaultIfEmpty(Pin.create(fingerprint, identity, sourceCidr, principals, expiresAt))
+							.flatMap(pins::save)
+							.flatMap(saved -> audit.record(actor, identity, "pin.create", "success", null, null,
+									Map.of("origin", Pin.KIND_ADMIN, "pin_id", saved.id().toString(), "fingerprint",
+											fingerprint, "ttl_seconds", String.valueOf(cappedSeconds)))
+									.thenReturn(Optional.of(saved)));
+				});
+		return tx.transactional(body).flatMap(created -> created.map(Mono::just)
+				.orElseGet(() -> Mono.error(new IllegalArgumentException(BREAKGLASS_KEY_REFUSED))));
 	}
 
 	public record Resolved(String identity, List<String> principals) {

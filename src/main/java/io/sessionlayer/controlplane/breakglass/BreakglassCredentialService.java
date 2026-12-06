@@ -7,14 +7,19 @@ import io.sessionlayer.controlplane.data.runtime.BreakglassCredential;
 import io.sessionlayer.controlplane.data.runtime.BreakglassCredentialRepository;
 import io.sessionlayer.controlplane.data.runtime.BreakglassOfflineCode;
 import io.sessionlayer.controlplane.data.runtime.BreakglassOfflineCodeRepository;
+import io.sessionlayer.controlplane.data.runtime.PinRepository;
+import io.sessionlayer.controlplane.pin.PinKeyLock;
 import io.sessionlayer.controlplane.pin.PinService;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.JsonNode;
@@ -27,15 +32,25 @@ public class BreakglassCredentialService {
 	private final BreakglassProperties properties;
 	private final AuditEventStore audit;
 	private final IdentityMatching identities;
+	private final PinRepository pins;
+	private final TransactionalOperator tx;
+	private final DatabaseClient db;
+
+	/** Why a registration was refused for a key that has a live pin. */
+	public static final String KEY_PINNED = "the key has a live pin: revoke its pins before registering it for"
+			+ " break-glass";
 
 	public BreakglassCredentialService(BreakglassCredentialRepository credentials,
 			BreakglassOfflineCodeRepository codes, BreakglassProperties properties, AuditEventStore audit,
-			IdentityMatching identities) {
+			IdentityMatching identities, PinRepository pins, TransactionalOperator tx, DatabaseClient db) {
 		this.credentials = credentials;
 		this.codes = codes;
 		this.properties = properties;
 		this.audit = audit;
 		this.identities = identities;
+		this.pins = pins;
+		this.tx = tx;
+		this.db = db;
 	}
 
 	public static final class InvalidBreakglassException extends RuntimeException {
@@ -68,11 +83,24 @@ public class BreakglassCredentialService {
 		}
 		BreakglassCredential credential = BreakglassCredential.register(parsed.fingerprint(), skBlob,
 				parsed.application(), identity, List.copyOf(allowedPrincipals), nodeSelector, expiresAt, actor);
-		return credentials.save(credential)
-				.flatMap(saved -> audit
-						.record(actor, identity, "breakglass.credential.register", "success", null, null,
-								Map.of("credential_id", saved.id().toString(), "fingerprint", saved.keyFingerprint()))
-						.thenReturn(saved));
+		// A key with a live pin already authenticates without user verification, so it
+		// cannot also be the key that requires it. Pins are refused for break-glass
+		// keys the other way round, under the same key lock.
+		Mono<Optional<BreakglassCredential>> body = PinKeyLock.acquire(db, parsed.fingerprint())
+				.then(pins.existsActiveByFingerprint(parsed.fingerprint())).flatMap(pinned -> {
+					if (pinned) {
+						return audit
+								.record(actor, identity, "breakglass.credential.register", "denied", null, null,
+										Map.of("reason", "fingerprint_pinned", "fingerprint", parsed.fingerprint()))
+								.thenReturn(Optional.<BreakglassCredential>empty());
+					}
+					return credentials.save(credential).flatMap(saved -> audit
+							.record(actor, identity, "breakglass.credential.register", "success", null, null, Map
+									.of("credential_id", saved.id().toString(), "fingerprint", saved.keyFingerprint()))
+							.thenReturn(Optional.of(saved)));
+				});
+		return tx.transactional(body).flatMap(registered -> registered.map(Mono::just)
+				.orElseGet(() -> Mono.error(new InvalidBreakglassException(KEY_PINNED))));
 	}
 
 	public Mono<Boolean> revoke(UUID credentialId, String actor) {

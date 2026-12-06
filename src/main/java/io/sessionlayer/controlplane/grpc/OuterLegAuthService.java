@@ -27,6 +27,7 @@ import io.sessionlayer.controlplane.mtls.MtlsPeer;
 import io.sessionlayer.controlplane.mtls.MtlsProperties;
 import io.sessionlayer.controlplane.oidc.OidcProperties;
 import io.sessionlayer.controlplane.otp.OtpService;
+import io.sessionlayer.controlplane.pin.AutoPinService;
 import io.sessionlayer.controlplane.pin.PinService;
 import io.sessionlayer.controlplane.usercert.UserCertResolver;
 import java.util.List;
@@ -42,17 +43,19 @@ public class OuterLegAuthService extends OuterLegAuthGrpc.OuterLegAuthImplBase {
 	private final OtpService otpService;
 	private final DeviceFlowService deviceFlowService;
 	private final BreakglassResolutionService breakglassResolution;
+	private final AutoPinService autoPins;
 	private final OidcProperties oidcProperties;
 	private final MtlsProperties properties;
 
 	public OuterLegAuthService(UserCertResolver userCertResolver, PinService pinService, OtpService otpService,
 			DeviceFlowService deviceFlowService, BreakglassResolutionService breakglassResolution,
-			OidcProperties oidcProperties, MtlsProperties properties) {
+			AutoPinService autoPins, OidcProperties oidcProperties, MtlsProperties properties) {
 		this.userCertResolver = userCertResolver;
 		this.pinService = pinService;
 		this.otpService = otpService;
 		this.deviceFlowService = deviceFlowService;
 		this.breakglassResolution = breakglassResolution;
+		this.autoPins = autoPins;
 		this.oidcProperties = oidcProperties;
 		this.properties = properties;
 	}
@@ -77,11 +80,17 @@ public class OuterLegAuthService extends OuterLegAuthGrpc.OuterLegAuthImplBase {
 		ReactiveBridge.forward(result, observer, properties.getRpcTimeout(), "ResolvePin");
 	}
 
+	// A successful OTP login carries a pin token (FR-AUTH-10), bound to the
+	// AUTHENTICATED caller, the resolved identity and the request's source address.
 	@Override
 	public void resolveOtp(ResolveOtpRequest request, StreamObserver<ResolveOtpResponse> observer) {
-		Mono<ResolveOtpResponse> result = otpService
-				.validate(request.getOtp(), blankToNull(request.getSourceIp())).map(r -> ResolveOtpResponse.newBuilder()
-						.setIdentity(resolved(r.identity(), r.principals(), List.of())).build())
+		UUID caller = callerGatewayId();
+		String sourceIp = blankToNull(request.getSourceIp());
+		Mono<ResolveOtpResponse> result = otpService.validate(request.getOtp(), sourceIp)
+				.flatMap(r -> withPinToken(
+						ResolveOtpResponse.newBuilder().setIdentity(resolved(r.identity(), r.principals(), List.of())),
+						autoPins.mint(caller, r.identity(), sourceIp), ResolveOtpResponse.Builder::setPinToken)
+						.map(ResolveOtpResponse.Builder::build))
 				.defaultIfEmpty(ResolveOtpResponse.newBuilder().setIdentity(unresolved()).build());
 		ReactiveBridge.forward(result, observer, properties.getRpcTimeout(), "ResolveOtp");
 	}
@@ -103,15 +112,34 @@ public class OuterLegAuthService extends OuterLegAuthGrpc.OuterLegAuthImplBase {
 		ReactiveBridge.forward(result, observer, properties.getRpcTimeout(), "BeginDeviceFlow");
 	}
 
+	// The first APPROVED poll of a flow carries its one pin token, bound to the
+	// source address the flow was begun with rather than to anything in this
+	// request. Later polls of the same flow carry none.
 	@Override
 	public void pollDeviceFlow(PollDeviceFlowRequest request, StreamObserver<PollDeviceFlowResponse> observer) {
-		Mono<PollDeviceFlowResponse> result = deviceFlowService.poll(request.getDeviceCode())
-				.map(OuterLegAuthService::toPollResponse).defaultIfEmpty(PollDeviceFlowResponse.newBuilder()
-						.setStatus(DeviceFlowStatus.DEVICE_FLOW_STATUS_EXPIRED).setIdentity(unresolved()).build());
+		UUID caller = callerGatewayId();
+		Mono<PollDeviceFlowResponse> result = deviceFlowService.poll(request.getDeviceCode()).flatMap(status -> {
+			PollDeviceFlowResponse.Builder response = toPollResponse(status);
+			if (!response.getIdentity().getResolved()) {
+				return Mono.just(response.build());
+			}
+			Mono<String> token = deviceFlowService.claimPinToken(status.deviceFlowId()).filter(Boolean::booleanValue)
+					.flatMap(claimed -> autoPins.mint(caller, status.identity(), status.sshSourceIp()))
+					.onErrorResume(error -> Mono.empty());
+			return withPinToken(response, token, PollDeviceFlowResponse.Builder::setPinToken)
+					.map(PollDeviceFlowResponse.Builder::build);
+		}).defaultIfEmpty(PollDeviceFlowResponse.newBuilder().setStatus(DeviceFlowStatus.DEVICE_FLOW_STATUS_EXPIRED)
+				.setIdentity(unresolved()).build());
 		ReactiveBridge.forward(result, observer, properties.getRpcTimeout(), "PollDeviceFlow");
 	}
 
-	private static PollDeviceFlowResponse toPollResponse(DeviceFlowService.Status status) {
+	// No token is no automatic pin, never a failed login.
+	private static <B> Mono<B> withPinToken(B response, Mono<String> token,
+			java.util.function.BiFunction<B, String, B> setToken) {
+		return token.map(raw -> setToken.apply(response, raw)).defaultIfEmpty(response);
+	}
+
+	private static PollDeviceFlowResponse.Builder toPollResponse(DeviceFlowService.Status status) {
 		DeviceFlowStatus wire = switch (status.status()) {
 			case "pending" -> DeviceFlowStatus.DEVICE_FLOW_STATUS_PENDING;
 			case "authorized", "approved" -> DeviceFlowStatus.DEVICE_FLOW_STATUS_APPROVED;
@@ -125,7 +153,7 @@ public class OuterLegAuthService extends OuterLegAuthGrpc.OuterLegAuthImplBase {
 		// row, so they are empty here; group-based selectors for device-flow logins
 		// would require persisting the OIDC groups captured at the verification page.
 		ResolvedIdentity identity = approved ? resolved(status.identity(), List.of(), List.of()) : unresolved();
-		return PollDeviceFlowResponse.newBuilder().setStatus(wire).setIdentity(identity).build();
+		return PollDeviceFlowResponse.newBuilder().setStatus(wire).setIdentity(identity);
 	}
 
 	@Override

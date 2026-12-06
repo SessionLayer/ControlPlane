@@ -9,9 +9,12 @@ import io.sessionlayer.controlplane.data.config.RoleBinding;
 import io.sessionlayer.controlplane.data.config.RoleBindingRepository;
 import io.sessionlayer.controlplane.data.config.ServiceAccount;
 import io.sessionlayer.controlplane.data.config.ServiceAccountRepository;
+import io.sessionlayer.controlplane.data.runtime.Pin;
+import io.sessionlayer.controlplane.data.runtime.PinRepository;
 import io.sessionlayer.controlplane.machine.MachineIdentityService;
 import io.sessionlayer.controlplane.platform.PlatformPermissions;
 import io.sessionlayer.controlplane.support.AbstractAuthIT;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -28,6 +31,8 @@ class PinAndRuleDiagnosabilityIT extends AbstractAuthIT {
 	WebTestClient client;
 	@Autowired
 	MachineIdentityService machineIdentity;
+	@Autowired
+	PinRepository pinRepository;
 	@Autowired
 	ServiceAccountRepository serviceAccounts;
 	@Autowired
@@ -51,6 +56,43 @@ class PinAndRuleDiagnosabilityIT extends AbstractAuthIT {
 		assertThat(everyone).contains(alice, bob);
 
 		assertThat(pinIdentities(token, "/v1/pins?identity=" + alice)).containsExactly(alice);
+	}
+
+	// Every pin read says where the pin came from, so an operator can tell the pins
+	// a login created from the ones an admin did.
+	@Test
+	void everyPinReadCarriesItsOrigin() {
+		String token = tokenWith("svc-pin-origin-" + unique(), PlatformPermissions.USER_MANAGE);
+		String identity = "origin-" + unique();
+		createPin(token, identity);
+		pinRepository.save(Pin.create("SHA256:" + UUID.randomUUID(), identity, "10.0.0.1/32", List.of("deploy"),
+				Instant.now().plusSeconds(600), Pin.KIND_AUTO)).block();
+
+		assertThat(pinField(token, "/v1/pins?identity=" + identity, "origin")).containsExactlyInAnyOrder("admin",
+				"auto");
+	}
+
+	// A revoke is final: re-pinning the key is a new pin, and the revoked one stays
+	// revoked. The pin list and revoke-by-id see one live row beside the history.
+	@Test
+	void anAdminRePinAfterARevokeIsANewPinAndTheRevokedOneStays() {
+		String token = tokenWith("svc-repin-" + unique(), PlatformPermissions.USER_MANAGE);
+		String identity = "repin-" + unique();
+		String fingerprint = "SHA256:" + UUID.randomUUID();
+		String first = createPin(token, identity, fingerprint);
+		client.delete().uri("/v1/pins/" + first).header("Authorization", "Bearer " + token).exchange().expectStatus()
+				.isNoContent();
+		Instant revokedAt = pinRepository.findById(UUID.fromString(first)).block().revokedAt();
+
+		String second = createPin(token, identity, fingerprint);
+
+		assertThat(second).isNotEqualTo(first);
+		assertThat(pinRepository.findById(UUID.fromString(first)).block().revokedAt()).isEqualTo(revokedAt);
+		assertThat(pinField(token, "/v1/pins?identity=" + identity, "id")).containsExactly(second);
+		client.delete().uri("/v1/pins/" + second).header("Authorization", "Bearer " + token).exchange().expectStatus()
+				.isNoContent();
+		assertThat(pinField(token, "/v1/pins?identity=" + identity, "id")).isEmpty();
+		assertThat(pinRepository.findById(UUID.fromString(first)).block().revokedAt()).isEqualTo(revokedAt);
 	}
 
 	@Test
@@ -117,18 +159,29 @@ class PinAndRuleDiagnosabilityIT extends AbstractAuthIT {
 	}
 
 	private void createPin(String token, String identity) {
-		client.post().uri("/v1/pins").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
-				.bodyValue(Map.of("fingerprint", "SHA256:" + UUID.randomUUID(), "identity", identity, "principals",
-						List.of("deploy"), "ttlSeconds", 3600))
-				.exchange().expectStatus().isCreated();
+		createPin(token, identity, "SHA256:" + UUID.randomUUID());
 	}
 
 	@SuppressWarnings("unchecked")
+	private String createPin(String token, String identity, String fingerprint) {
+		Map<String, Object> created = client.post().uri("/v1/pins").header("Authorization", "Bearer " + token)
+				.contentType(MediaType.APPLICATION_JSON)
+				.bodyValue(Map.of("fingerprint", fingerprint, "identity", identity, "principals", List.of("deploy"),
+						"ttlSeconds", 3600))
+				.exchange().expectStatus().isCreated().expectBody(Map.class).returnResult().getResponseBody();
+		return (String) created.get("id");
+	}
+
 	private List<String> pinIdentities(String token, String uri) {
+		return pinField(token, uri, "identity");
+	}
+
+	@SuppressWarnings("unchecked")
+	private List<String> pinField(String token, String uri, String field) {
 		Map<?, ?> body = client.get().uri(uri).header("Authorization", "Bearer " + token).exchange().expectStatus()
 				.isOk().expectBody(Map.class).returnResult().getResponseBody();
 		List<Map<String, Object>> pins = (List<Map<String, Object>>) body.get("pins");
-		return pins.stream().map(pin -> (String) pin.get("identity")).toList();
+		return pins.stream().map(pin -> (String) pin.get(field)).toList();
 	}
 
 	private String tokenWith(String saName, String... permissions) {

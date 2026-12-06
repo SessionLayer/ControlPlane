@@ -8,9 +8,22 @@ import reactor.core.publisher.Mono;
 
 public interface PinRepository extends ReactiveCrudRepository<Pin, UUID> {
 
-	Mono<Pin> findByFingerprintAndIdentity(String fingerprint, String identity);
+	/**
+	 * The unrevoked pin for {fingerprint, identity}, expired or not: at most one,
+	 * by {@code pin_live_fingerprint_identity}. Revoked rows are history and are
+	 * never returned for reuse.
+	 */
+	@Query("SELECT * FROM runtime.pin WHERE fingerprint = :fingerprint AND identity = :identity"
+			+ " AND revoked_at IS NULL")
+	Mono<Pin> findUnrevokedByFingerprintAndIdentity(String fingerprint, String identity);
 
 	Flux<Pin> findByIdentity(String identity);
+
+	Flux<Pin> findByFingerprint(String fingerprint);
+
+	@Query("SELECT EXISTS (SELECT 1 FROM runtime.pin WHERE fingerprint = :fingerprint AND revoked_at IS NULL"
+			+ " AND expires_at > now())")
+	Mono<Boolean> existsActiveByFingerprint(String fingerprint);
 
 	@Query("""
 			SELECT * FROM runtime.pin
