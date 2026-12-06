@@ -90,7 +90,10 @@ public class MtlsProperties {
 		private String bindAddress = "0.0.0.0";
 		private List<String> hostnames = new ArrayList<>(List.of("localhost", "controlplane"));
 
-		private int maxInboundMessageSize = 64 * 1024;
+		// recording.proto (SIZE) promises at least 4 MiB: a FinalizeRecordingRequest
+		// may carry up to 1 MiB of file-transfer audit plus 512 KiB of tunnel audit.
+		// A smaller cap refuses the finalize, and its audit rows with it.
+		private int maxInboundMessageSize = 4 * 1024 * 1024;
 		private int maxInboundMetadataSize = 16 * 1024;
 		private int maxConcurrentCallsPerConnection = 128;
 
