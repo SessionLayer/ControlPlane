@@ -150,7 +150,7 @@ the restricted `cp_runtime` role.
 
 | Key | Default | Notes |
 |---|---|---|
-| `probes.readiness.periodSeconds` | `5` | `/actuator/health/readiness`, which reflects Boot's `ReadinessState`. |
+| `probes.readiness.periodSeconds` | `5` | `/actuator/health/readiness`, which reflects Boot's `ReadinessState`, the database (`r2dbc`) and the mTLS gRPC listener (`grpcMtls`). A replica that loses the database leaves the Service. |
 | `probes.liveness.periodSeconds` | `15` | `/actuator/health/liveness`, which reflects `LivenessState` only and never a downstream dependency. A slow Postgres surfaces as a failed request, not a restart storm. |
 | `probes.startup.periodSeconds` | `5` | |
 | `probes.startup.failureThreshold` | `60` | Five minutes. See Migrations above. |
