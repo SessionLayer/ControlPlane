@@ -96,8 +96,10 @@ containerSecurityContext:
 probes:
   # /actuator/health/readiness reflects Spring Boot's own ReadinessState, which
   # does not flip to ACCEPTING_TRAFFIC until Flyway and both bounded
-  # ApplicationRunners have finished. This probe is what gates traffic on the
-  # migration; there is deliberately no migration initContainer or Job.
+  # ApplicationRunners have finished, plus the database and the mTLS gRPC
+  # listener. This probe is what gates traffic on the migration; there is
+  # deliberately no migration initContainer or Job. Liveness reflects
+  # LivenessState only, never a shared dependency.
   readiness:
     enabled: true
     periodSeconds: 5
