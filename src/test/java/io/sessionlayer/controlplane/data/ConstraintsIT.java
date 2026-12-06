@@ -147,6 +147,15 @@ class ConstraintsIT extends AbstractDataIT {
 				"service_account_credential_credential_type_check");
 	}
 
+	@Test
+	void aPrivateKeyJwtCredentialStoresAPublicKeyNotAReference() {
+		var sa = serviceAccounts.save(ServiceAccount.create("svc-jwks", null, "private_key_jwt", null, "api")).block();
+		expectCheck(
+				credentials.save(ServiceAccountCredential.create(sa.id(), sa.name(), "private_key_jwt",
+						"jwks:https://keys.example/jwks", null, Instant.now(), null)),
+				"service_account_credential_public_key_check");
+	}
+
 	@ParameterizedTest
 	@ValueSource(strings = {"oidc", "mtls"})
 	void gatewaysEnrollOnlyWithATokenJoinMethod(String joinMethod) {

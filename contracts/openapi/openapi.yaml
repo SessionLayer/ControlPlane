@@ -871,9 +871,9 @@ paths:
       summary: Issue a machine-consumer credential (admin).
       description: |
         Issues a rotatable, revocable credential for a service account: a
-        `private_key_jwt` public key or JWKS reference (preferred), or a
-        generated `client_secret` returned once (discouraged). Stored hashed or
-        by reference.
+        `private_key_jwt` public key (preferred), or a generated
+        `client_secret` returned once (discouraged). A public key is stored as
+        given, a secret only as its hash.
 
         Every credential expires unless the request explicitly says otherwise.
         A `client_secret` lives 90 days by default and at most 365 days, and can
@@ -4810,10 +4810,11 @@ components:
             - client_secret
         publicKeyPem:
           type: string
-          description: For private_key_jwt - the client's public key (PEM). Public material only.
-        jwksUri:
-          type: string
-          description: For private_key_jwt - a JWKS URI reference (alternative to publicKeyPem).
+          description: >-
+            Required for `private_key_jwt`: the client's RSA or EC public key
+            as a PEM `PUBLIC KEY` (SubjectPublicKeyInfo). Missing, or anything
+            that is not such a key (a private key included), is a `400`. Rotate
+            a key by issuing a credential for the new one and revoking the old.
         ttlSeconds:
           type: integer
           format: int64
@@ -6620,7 +6621,10 @@ components:
           $ref: '#/components/schemas/ServiceAccountAuthMethod'
         keyReference:
           type: string
-          description: A public key / JWKS reference only - NEVER a secret.
+          description: >-
+            An operator's note naming the client's key, such as a key ID. Never
+            a secret. The Control Plane does not authenticate with it: a client
+            authenticates with one of the service account's credentials.
         origin:
           $ref: '#/components/schemas/Origin'
         version:
@@ -6648,7 +6652,11 @@ components:
           $ref: '#/components/schemas/ServiceAccountAuthMethod'
         keyReference:
           type: string
-          description: A public key / JWKS reference only - private material is rejected (422).
+          description: >-
+            An operator's note naming the client's key, such as a key ID.
+            Private key material is a `422`. The Control Plane does not
+            authenticate with it: a client authenticates with one of the
+            service account's credentials.
       additionalProperties: false
     UpdateServiceAccountRequest:
       type: object

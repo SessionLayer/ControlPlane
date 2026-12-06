@@ -1183,6 +1183,7 @@ CREATE TABLE runtime.service_account_credential (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT sac_validity_ordered CHECK (((not_after IS NULL) OR (not_after > issued_at))),
     CONSTRAINT service_account_credential_credential_type_check CHECK ((credential_type = ANY (ARRAY['private_key_jwt'::text, 'client_secret'::text]))),
+    CONSTRAINT service_account_credential_public_key_check CHECK (((credential_type <> 'private_key_jwt'::text) OR (secret_hash ~ '^[A-Za-z0-9+/]+={0,2}$'::text))),
     CONSTRAINT service_account_credential_secret_hash_check CHECK (((secret_hash !~~ '%PRIVATE KEY%'::text) AND (secret_hash !~~ '%BEGIN %'::text))),
     CONSTRAINT service_account_credential_status_check CHECK ((status = ANY (ARRAY['active'::text, 'revoked'::text])))
 );

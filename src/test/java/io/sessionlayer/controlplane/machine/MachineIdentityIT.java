@@ -96,8 +96,7 @@ class MachineIdentityIT extends AbstractAuthIT {
 		ServiceAccount sa = seedAccount("svc-mix-" + UUID.randomUUID());
 		KeyPair clientKey = rsa();
 		issueKey(sa, clientKey);
-		var secret = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, null, false, "admin")
-				.block();
+		var secret = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, false, "admin").block();
 
 		expectDenied(
 				new TokenRequest("client_credentials", sa.name(), ASSERTION_TYPE,
@@ -116,8 +115,7 @@ class MachineIdentityIT extends AbstractAuthIT {
 	@Test
 	void clientSecretIssuesATokenAndRevocationIsImmediate() {
 		ServiceAccount sa = seedAccount("svc-secret-" + UUID.randomUUID());
-		var issued = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, null, false, "admin")
-				.block();
+		var issued = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, false, "admin").block();
 		assertThat(issued.clientSecret()).isNotBlank();
 
 		var token = machineIdentity
@@ -145,30 +143,30 @@ class MachineIdentityIT extends AbstractAuthIT {
 
 	// FR-AUTH-12 / SCOPE §D: credentials expire by default.
 	@Test
-	void credentialsExpireByDefault() {
+	void credentialsExpireByDefault() throws Exception {
 		ServiceAccount sa = seedAccount("svc-ttl-" + UUID.randomUUID());
 		Instant before = Instant.now();
 
-		var secret = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, null, false, "admin").block()
+		var secret = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, false, "admin").block()
 				.credential();
 		assertThat(secret.notAfter()).isBetween(before.plus(Duration.ofDays(90)),
 				Instant.now().plus(Duration.ofDays(90)));
 
-		var key = machineIdentity.issueCredential(sa.id(), "private_key_jwt", null, jwks(), null, false, "admin")
-				.block().credential();
+		var key = machineIdentity.issueCredential(sa.id(), "private_key_jwt", pem(rsa()), null, false, "admin").block()
+				.credential();
 		assertThat(key.notAfter()).isBetween(before.plus(Duration.ofDays(365)),
 				Instant.now().plus(Duration.ofDays(365)));
 
-		var shortLived = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, 3600L, false, "admin")
-				.block().credential();
+		var shortLived = machineIdentity.issueCredential(sa.id(), "client_secret", null, 3600L, false, "admin").block()
+				.credential();
 		assertThat(shortLived.notAfter()).isBefore(Instant.now().plus(Duration.ofHours(2)));
 	}
 
 	@Test
-	void onlyAKeyCredentialCanBeNonExpiringAndOnlyExplicitly() {
+	void onlyAKeyCredentialCanBeNonExpiringAndOnlyExplicitly() throws Exception {
 		ServiceAccount sa = seedAccount("svc-forever-" + UUID.randomUUID());
 
-		var forever = machineIdentity.issueCredential(sa.id(), "private_key_jwt", null, jwks(), null, true, "admin")
+		var forever = machineIdentity.issueCredential(sa.id(), "private_key_jwt", pem(rsa()), null, true, "admin")
 				.block().credential();
 		assertThat(forever.notAfter()).isNull();
 		assertThat(auditEvents.findByActor("admin").collectList().block()).anySatisfy(event -> {
@@ -177,11 +175,10 @@ class MachineIdentityIT extends AbstractAuthIT {
 			assertThat(event.detail().get("non_expiring").stringValue()).isEqualTo("true");
 		});
 
-		expectValidation(machineIdentity.issueCredential(sa.id(), "client_secret", null, null, null, true, "admin"));
-		expectValidation(machineIdentity.issueCredential(sa.id(), "private_key_jwt", null, jwks(), 60L, true, "admin"));
-		expectValidation(
-				machineIdentity.issueCredential(sa.id(), "client_secret", null, null, 31_536_001L, false, "admin"));
-		expectValidation(machineIdentity.issueCredential(sa.id(), "client_secret", null, null, 0L, false, "admin"));
+		expectValidation(machineIdentity.issueCredential(sa.id(), "client_secret", null, null, true, "admin"));
+		expectValidation(machineIdentity.issueCredential(sa.id(), "private_key_jwt", pem(rsa()), 60L, true, "admin"));
+		expectValidation(machineIdentity.issueCredential(sa.id(), "client_secret", null, 31_536_001L, false, "admin"));
+		expectValidation(machineIdentity.issueCredential(sa.id(), "client_secret", null, 0L, false, "admin"));
 	}
 
 	@Test
@@ -191,10 +188,10 @@ class MachineIdentityIT extends AbstractAuthIT {
 		long before = machineIdentity.countExpiringSoon(now).block();
 
 		ServiceAccountCredential soon = machineIdentity
-				.issueCredential(sa.id(), "client_secret", null, null, Duration.ofDays(3).toSeconds(), false, "admin")
-				.block().credential();
+				.issueCredential(sa.id(), "client_secret", null, Duration.ofDays(3).toSeconds(), false, "admin").block()
+				.credential();
 		ServiceAccountCredential later = machineIdentity
-				.issueCredential(sa.id(), "client_secret", null, null, Duration.ofDays(30).toSeconds(), false, "admin")
+				.issueCredential(sa.id(), "client_secret", null, Duration.ofDays(30).toSeconds(), false, "admin")
 				.block().credential();
 
 		assertThat(MachineIdentityService.expiringSoon(soon, Instant.now())).isTrue();
@@ -219,7 +216,7 @@ class MachineIdentityIT extends AbstractAuthIT {
 	}
 
 	private void issueKey(ServiceAccount sa, KeyPair clientKey) {
-		machineIdentity.issueCredential(sa.id(), "private_key_jwt", pem(clientKey), null, null, false, "admin").block();
+		machineIdentity.issueCredential(sa.id(), "private_key_jwt", pem(clientKey), null, false, "admin").block();
 	}
 
 	private static TokenRequest assertionRequest(String clientId, String assertion) {
@@ -254,9 +251,5 @@ class MachineIdentityIT extends AbstractAuthIT {
 		return "-----BEGIN PUBLIC KEY-----\n"
 				+ Base64.getMimeEncoder(64, "\n".getBytes()).encodeToString(key.getPublic().getEncoded())
 				+ "\n-----END PUBLIC KEY-----\n";
-	}
-
-	private static String jwks() {
-		return "https://keys.example/" + UUID.randomUUID() + "/jwks";
 	}
 }

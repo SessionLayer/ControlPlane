@@ -128,7 +128,7 @@ class OAuthTokenEndpointIT extends AbstractConfigApiIT {
 	void privateKeyJwtWithTheIssuerAsSoleAudienceIsAccepted() throws Exception {
 		ServiceAccount sa = account("svc-ep-key-");
 		KeyPair key = p256();
-		machineIdentity.issueCredential(sa.id(), "private_key_jwt", pem(key), null, null, false, "admin").block();
+		machineIdentity.issueCredential(sa.id(), "private_key_jwt", pem(key), null, false, "admin").block();
 
 		post(form("grant_type", "client_credentials", "client_assertion_type", ASSERTION_TYPE, "client_assertion",
 				assertion(key, sa.name(), List.of(ISSUER))), null).expectStatus().isOk();
@@ -160,9 +160,8 @@ class OAuthTokenEndpointIT extends AbstractConfigApiIT {
 	@Test
 	void credentialsAreListedWithTheirExpiryAndNeverTheirSecret() {
 		ServiceAccount sa = account("svc-ep-list-");
-		var soon = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, 86_400L, false, "admin")
-				.block();
-		machineIdentity.issueCredential(sa.id(), "client_secret", null, null, null, false, "admin").block();
+		var soon = machineIdentity.issueCredential(sa.id(), "client_secret", null, 86_400L, false, "admin").block();
+		machineIdentity.issueCredential(sa.id(), "client_secret", null, null, false, "admin").block();
 		String admin = tokenWith("svc-ep-admin-" + UUID.randomUUID(), PlatformPermissions.USER_MANAGE);
 
 		client.get().uri("/v1/service-accounts/" + sa.id() + "/credentials").header("Authorization", "Bearer " + admin)
@@ -181,14 +180,13 @@ class OAuthTokenEndpointIT extends AbstractConfigApiIT {
 	}
 
 	@Test
-	void credentialTtlRulesAreValidationErrors() {
+	void credentialTtlRulesAreValidationErrors() throws Exception {
 		ServiceAccount sa = account("svc-ep-ttl-");
 		String admin = tokenWith("svc-ep-ttladmin-" + UUID.randomUUID(), PlatformPermissions.USER_MANAGE);
 		for (Map<String, Object> body : List.<Map<String, Object>>of(
 				Map.of("credentialType", "client_secret", "nonExpiring", true),
-				Map.of("credentialType", "client_secret", "ttlSeconds", 31_536_001L),
-				Map.of("credentialType", "private_key_jwt", "jwksUri", "https://k.example/jwks", "ttlSeconds", 60,
-						"nonExpiring", true))) {
+				Map.of("credentialType", "client_secret", "ttlSeconds", 31_536_001L), Map.of("credentialType",
+						"private_key_jwt", "publicKeyPem", pem(p256()), "ttlSeconds", 60, "nonExpiring", true))) {
 			client.post().uri("/v1/service-accounts/" + sa.id() + "/credentials")
 					.header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON).bodyValue(body)
 					.exchange().expectStatus().isEqualTo(422);
@@ -197,6 +195,36 @@ class OAuthTokenEndpointIT extends AbstractConfigApiIT {
 				.contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of("credentialType", "client_secret")).exchange()
 				.expectStatus().isCreated().expectBody().jsonPath("$.notAfter").isNotEmpty().jsonPath("$.expiringSoon")
 				.isEqualTo(false).jsonPath("$.clientSecret").isNotEmpty();
+	}
+
+	/**
+	 * A private_key_jwt credential is a public key. A request that names only a
+	 * JWKS URI is refused and stores nothing (the Control Plane never fetched a
+	 * JWKS, so such a credential could never authenticate); a key issued through
+	 * the API authenticates at the token endpoint.
+	 */
+	@Test
+	void aPrivateKeyJwtCredentialIsAPublicKeyIssuedThroughTheApi() throws Exception {
+		ServiceAccount sa = account("svc-ep-pem-");
+		String admin = tokenWith("svc-ep-pemadmin-" + UUID.randomUUID(), PlatformPermissions.USER_MANAGE);
+		String credentials = "/v1/service-accounts/" + sa.id() + "/credentials";
+
+		client.post().uri(credentials).header("Authorization", "Bearer " + admin)
+				.contentType(MediaType.APPLICATION_JSON)
+				.bodyValue(Map.of("credentialType", "private_key_jwt", "jwksUri", "https://keys.example/jwks"))
+				.exchange().expectStatus().isBadRequest();
+		client.get().uri(credentials).header("Authorization", "Bearer " + admin).exchange().expectStatus().isOk()
+				.expectBody().jsonPath("$.credentials").isEmpty();
+
+		KeyPair key = p256();
+		client.post().uri(credentials).header("Authorization", "Bearer " + admin)
+				.contentType(MediaType.APPLICATION_JSON)
+				.bodyValue(Map.of("credentialType", "private_key_jwt", "publicKeyPem", pem(key))).exchange()
+				.expectStatus().isCreated().expectBody().jsonPath("$.fingerprint").isNotEmpty();
+
+		post(form("grant_type", "client_credentials", "client_assertion_type", ASSERTION_TYPE, "client_assertion",
+				assertion(key, sa.name(), List.of(ISSUER))), null).expectStatus().isOk().expectBody()
+				.jsonPath("$.access_token").isNotEmpty();
 	}
 
 	private static void expectInvalidClient(WebTestClient.ResponseSpec response) {
@@ -240,8 +268,7 @@ class OAuthTokenEndpointIT extends AbstractConfigApiIT {
 
 	private Client secretClient() {
 		ServiceAccount sa = account("svc-ep-");
-		var issued = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, null, false, "admin")
-				.block();
+		var issued = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, false, "admin").block();
 		return new Client(sa.name(), issued.clientSecret());
 	}
 

@@ -62,8 +62,8 @@ class PrometheusOAuthScrapeIT extends AbstractAuthIT {
 		String name = "prometheus-scraper-" + UUID.randomUUID();
 		ServiceAccount sa = serviceAccounts.save(ServiceAccount.create(name, "scraper", "client_secret", null, "api"))
 				.block();
-		String secret = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, null, false, "admin")
-				.block().clientSecret();
+		String secret = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, false, "admin").block()
+				.clientSecret();
 		PlatformRole role = roles.save(PlatformRole.create("metrics-" + UUID.randomUUID(),
 				List.of(PlatformPermissions.METRICS_READ), "scrape", "default")).block();
 		bindings.save(RoleBinding.create(role.id(), "user", name, null, "default")).block();

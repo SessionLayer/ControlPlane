@@ -88,8 +88,7 @@ public class AuthController implements AuthApi {
 		return request.flatMap(req -> withPermission(PlatformPermissions.USER_MANAGE,
 				subject -> machineIdentity
 						.issueCredential(serviceAccountId, req.getCredentialType().getValue(), req.getPublicKeyPem(),
-								req.getJwksUri(), req.getTtlSeconds(), Boolean.TRUE.equals(req.getNonExpiring()),
-								subject.identity())
+								req.getTtlSeconds(), Boolean.TRUE.equals(req.getNonExpiring()), subject.identity())
 						.map(issued -> ResponseEntity.status(HttpStatus.CREATED).body(toCredentialResource(issued)))
 						.onErrorResume(IllegalArgumentException.class, badRequest())));
 	}

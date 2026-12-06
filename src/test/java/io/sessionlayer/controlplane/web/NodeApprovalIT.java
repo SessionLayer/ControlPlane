@@ -69,8 +69,7 @@ class NodeApprovalIT extends AbstractAuthIT {
 	private String tokenWith(String saName, String... permissions) {
 		ServiceAccount sa = serviceAccounts.save(ServiceAccount.create(saName, "test", "client_secret", null, "api"))
 				.block();
-		var issued = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, null, false, "admin")
-				.block();
+		var issued = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, false, "admin").block();
 		if (permissions.length > 0) {
 			PlatformRole role = roles.save(
 					PlatformRole.create("appr-role-" + UUID.randomUUID(), List.of(permissions), "test", "default"))
