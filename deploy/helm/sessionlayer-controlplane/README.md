@@ -123,7 +123,7 @@ the restricted `cp_runtime` role.
 
 | Key | Default | Notes |
 |---|---|---|
-| `recording.worm.endpoint` | `""` | Required. The application ships a development default pointing at a local MinIO with a well-known credential, so an unset endpoint is a real hazard rather than an inconvenience. |
+| `recording.worm.endpoint` | `""` | Required. The application has no endpoint default outside development and refuses to start without one; for AWS S3 use `https://s3.<region>.amazonaws.com` with `recording.worm.pathStyleAccess=false`. |
 | `recording.worm.region` | `us-east-1` | |
 | `recording.worm.bucket` | `sessionlayer-recordings` | |
 | `recording.worm.pathStyleAccess` | `false` | |

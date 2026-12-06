@@ -5,12 +5,17 @@ import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
+/**
+ * The WORM recording store. The endpoint and the credential have no defaults:
+ * {@link WormStoreGuard} refuses to start without an endpoint outside
+ * development, and supplies the development store only under the dev flag.
+ */
 @Validated
 @ConfigurationProperties(prefix = "sessionlayer.recording.worm")
 public class WormProperties {
 
 	@NotBlank
-	private String endpoint = "http://localhost:9000";
+	private String endpoint;
 
 	@NotBlank
 	private String region = "us-east-1";
@@ -18,9 +23,9 @@ public class WormProperties {
 	@NotBlank
 	private String bucket = "sessionlayer-recordings";
 
-	private String accessKey = "sessionlayer";
+	private String accessKey;
 
-	private String secretKey = "sessionlayer-dev-secret";
+	private String secretKey;
 
 	private boolean pathStyleAccess = true;
 
