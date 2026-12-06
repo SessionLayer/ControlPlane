@@ -15,6 +15,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.reactive.TransactionSynchronization;
+import org.springframework.transaction.reactive.TransactionSynchronizationManager;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.ObjectMapper;
@@ -96,14 +98,44 @@ public class PostgresAuditEventStore implements AuditEventStore {
 				.rowsUpdated()
 				.then(db.sql(LATEST_HASH).map((row, meta) -> row.get("record_hash", String.class)).first()
 						.defaultIfEmpty(AuditRecordHash.GENESIS))
-				.flatMap(prevHash -> events
-						.save(event.withChain(prevHash, AuditRecordHash.recordHash(prevHash, event))));
-		return tx.transactional(chainedInsert)
-				.flatMap(saved -> forwarder.forward(saved).timeout(FORWARD_TIMEOUT).onErrorResume(error -> {
-					LOG.warn("audit off-box forward failed for {} (event is committed): {}", saved.id(),
-							error.toString());
-					return Mono.empty();
-				}).thenReturn(saved)).then();
+				.flatMap(
+						prevHash -> events.save(event.withChain(prevHash, AuditRecordHash.recordHash(prevHash, event))))
+				.flatMap(saved -> forwardAfterCommit(saved).thenReturn(saved));
+		return tx.transactional(chainedInsert).then();
+	}
+
+	// The insert runs REQUIRED: inside a caller's transaction (a lock create, a JIT
+	// revoke) its own transactional() only joins, and nothing is committed when it
+	// returns. Forwarding then would ship a chain hash the caller can still roll
+	// back - a record in the SIEM that the database never holds, and a fork in the
+	// chain the SIEM verifies. So the forward is registered on whichever
+	// transaction is current and runs only once that transaction - the outermost -
+	// has committed; a rollback forwards nothing. Synchronizations run one after
+	// another in registration order, so one transaction's events are forwarded in
+	// the order they were chained.
+	private Mono<Void> forwardAfterCommit(AuditEvent saved) {
+		return TransactionSynchronizationManager.forCurrentTransaction()
+				.doOnNext(synchronization -> synchronization.registerSynchronization(new ForwardAfterCommit(saved)))
+				.then();
+	}
+
+	private final class ForwardAfterCommit implements TransactionSynchronization {
+
+		private final AuditEvent event;
+
+		ForwardAfterCommit(AuditEvent event) {
+			this.event = event;
+		}
+
+		// Never errors: an afterCommit failure would surface to the caller as a
+		// failure of an action that has in fact committed.
+		@Override
+		public Mono<Void> afterCommit() {
+			return Mono.defer(() -> forwarder.forward(event)).timeout(FORWARD_TIMEOUT).onErrorResume(error -> {
+				LOG.warn("audit off-box forward failed for {} (event is committed): {}", event.id(), error.toString());
+				return Mono.empty();
+			});
+		}
 	}
 
 	@Override
