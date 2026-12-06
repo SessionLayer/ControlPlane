@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.sessionlayer.controlplane.authz.GroupMembership;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.oidc.GroupsClaim;
 import java.time.Duration;
 import java.time.Instant;
@@ -73,7 +74,7 @@ class GroupSnapshotServiceTest {
 		GroupSnapshotProperties properties = new GroupSnapshotProperties();
 		properties.setSnapshotTtl(Duration.ofMinutes(30));
 		GroupSnapshotService service = new GroupSnapshotService(null, null, null, null, null, null, properties,
-				new SimpleMeterRegistry());
+				new SimpleMeterRegistry(), IdentityMatching.EMAIL);
 		assertThat(service.classify(snapshot(NOW.minus(Duration.ofMinutes(31)), "sre"), false, NOW).status())
 				.isEqualTo(GroupMembership.Status.STALE);
 		assertThat(service.classify(snapshot(NOW.minus(Duration.ofMinutes(29)), "sre"), false, NOW).status())
@@ -146,7 +147,8 @@ class GroupSnapshotServiceTest {
 	private static GroupSnapshotService service(GroupSnapshotProperties.StalePolicy policy) {
 		GroupSnapshotProperties properties = new GroupSnapshotProperties();
 		properties.setStalePolicy(policy);
-		return new GroupSnapshotService(null, null, null, null, null, null, properties, new SimpleMeterRegistry());
+		return new GroupSnapshotService(null, null, null, null, null, null, properties, new SimpleMeterRegistry(),
+				IdentityMatching.EMAIL);
 	}
 
 	private static GroupSnapshotService.Snapshot snapshot(Instant assertedAt, String... groups) {

@@ -44,7 +44,8 @@ Groups a Gateway sends are ignored. A record is fresh for
 `GET /v1/group-snapshots` (`rbac:read`) lists the records: each identity's
 groups, when the IdP asserted them, where they were captured, whether they are
 fresh, and when they go stale. `?state=stale` lists the identities whose group
-allows no longer match until they sign in again.
+allows no longer match until they sign in again. `?identity=` finds an email
+identity however it is capitalised, like the session and lease filters.
 
 New settings: `sessionlayer.groups.snapshot-ttl`, `sessionlayer.groups.stale-policy`,
 `sessionlayer.groups.max-lock-expansion`. New audit action

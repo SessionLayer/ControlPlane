@@ -18,6 +18,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -205,6 +206,22 @@ class GroupSnapshotListIT extends AbstractConfigApiIT {
 		assertThat(cursor).hasSize(512);
 		JsonNode second = page(reader, "?limit=1&cursor=" + cursor);
 		assertThat(second.get("items").get(0).get("identity").asString()).isEqualTo(next);
+	}
+
+	@Test
+	void theIdentityFilterFindsTheStoredSpellingOfWhatWasTyped() {
+		// Email identities are stored folded (this context's identity claim is
+		// email), so an operator typing the address as the person writes it must
+		// still find the entry, as the session and lease filters do.
+		String id = suffix();
+		String stored = "gs-case-" + id + "@corp.example";
+		capture(stored, List.of("sre"), Instant.now().minusSeconds(60), GroupSnapshotSource.DEVICE_FLOW);
+
+		String reader = reader();
+		assertThat(identities(reader, "?identity=GS-Case-" + id.toUpperCase(Locale.ROOT) + "@Corp.Example"))
+				.containsExactly(stored);
+		assertThat(identities(reader, "?identity=" + stored)).containsExactly(stored);
+		assertThat(identities(reader, "?identity=gs-case-" + id + "@corp.example.org")).isEmpty();
 	}
 
 	@Test
