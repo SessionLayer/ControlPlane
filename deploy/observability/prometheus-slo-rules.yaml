@@ -74,3 +74,18 @@ groups:
           summary: "CP received no Authorize decisions for 15m"
           description: "Either genuinely idle or the Gateway→CP gRPC path is broken (mTLS/version-negotiation). Correlate with gateway session-attempt spans."
           runbook_url: "https://github.com/SessionLayer/Documentation/blob/main/docs/operations/troubleshooting.md#connection-dropped-before-any-ssh-banner"
+
+  - name: sessionlayer-cp-security
+    rules:
+      # Break-glass use and agent credential clones are security events a human
+      # must look at now, even when the break-glass use is legitimate. The counter
+      # is raised before any alert sink runs, so a failed audit or webhook sink
+      # still pages; the audit trail holds the details. Every kind is exported at
+      # zero from startup, so the first alert after a restart is not missed.
+      - alert: SecurityAlertRaised
+        expr: sum by (kind) (increase(sessionlayer_security_alerts_total[5m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "CP security alert: {{ $labels.kind }}"
+          description: "{{ $value | humanize }} {{ $labels.kind }} alert(s) in the last 5m. breakglass_authenticated: a break-glass credential authenticated; review the breakglass.authenticated and breakglass.activation audit rows. agent_clone_detected: an agent presented a superseded credential generation; its identity is locked until an operator re-provisions it."
+          runbook_url: "https://github.com/SessionLayer/Documentation/blob/main/docs/operations/monitoring.md"
