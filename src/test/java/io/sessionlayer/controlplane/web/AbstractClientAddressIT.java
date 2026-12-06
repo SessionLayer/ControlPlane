@@ -38,14 +38,16 @@ import org.springframework.web.util.UriComponentsBuilder;
  * trusted proxy is what the two subclasses vary.
  *
  * <p>
- * The limits are tiny and their window is ten years, so a count is never reset
- * by a window boundary in the middle of a test.
+ * The limits are tiny and their window is an hour. Not longer: the auth
+ * maintenance prune (run at every context's startup, fire-and-forget, and
+ * hourly) deletes any counter whose window started over an hour ago, so a
+ * longer window's counter could vanish between two requests of a test.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
 		"sessionlayer.mtls.server.port=0", "management.health.worm.enabled=false",
-		"sessionlayer.auth.token-endpoint.max=3", "sessionlayer.auth.token-endpoint.window=P3650D",
-		"sessionlayer.auth.device-poll.max=1000", "sessionlayer.auth.device-poll.window=P3650D",
-		"sessionlayer.auth.code-entry.max=1000", "sessionlayer.auth.code-entry.window=P3650D"})
+		"sessionlayer.auth.token-endpoint.max=3", "sessionlayer.auth.token-endpoint.window=PT1H",
+		"sessionlayer.auth.device-poll.max=1000", "sessionlayer.auth.device-poll.window=PT1H",
+		"sessionlayer.auth.code-entry.max=1000", "sessionlayer.auth.code-entry.window=PT1H"})
 abstract class AbstractClientAddressIT extends AbstractAuthIT {
 
 	static final String USER = "installer";
