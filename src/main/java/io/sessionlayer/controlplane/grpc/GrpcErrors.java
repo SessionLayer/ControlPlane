@@ -1,13 +1,16 @@
 package io.sessionlayer.controlplane.grpc;
 
+import io.grpc.Metadata;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
+import io.grpc.protobuf.ProtoUtils;
 import io.sessionlayer.controlplane.agent.AgentJoinException;
 import io.sessionlayer.controlplane.ca.CaSignerService;
 import io.sessionlayer.controlplane.ca.backend.CaSigningFailedException;
 import io.sessionlayer.controlplane.ca.mtls.InternalMtlsCaService;
 import io.sessionlayer.controlplane.device.DeviceFlowService;
 import io.sessionlayer.controlplane.gateway.GatewayRequestException;
+import io.sessionlayer.controlplane.grpc.v1.AgentIdentityRefusal;
 import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,6 +26,9 @@ import org.slf4j.LoggerFactory;
 final class GrpcErrors {
 
 	private static final Logger LOG = LoggerFactory.getLogger(GrpcErrors.class);
+
+	static final Metadata.Key<AgentIdentityRefusal> AGENT_IDENTITY_REFUSAL_KEY = ProtoUtils
+			.keyForProto(AgentIdentityRefusal.getDefaultInstance());
 
 	private GrpcErrors() {
 	}
@@ -44,7 +50,7 @@ final class GrpcErrors {
 				case FAILED_PRECONDITION -> Status.FAILED_PRECONDITION;
 				case INVALID_ARGUMENT -> Status.INVALID_ARGUMENT;
 			};
-			return status.withDescription(request.getMessage()).asRuntimeException();
+			return status.withDescription(request.getMessage()).asRuntimeException(refusalTrailers(request));
 		}
 		if (error instanceof DeviceFlowService.RateLimited) {
 			return Status.RESOURCE_EXHAUSTED.withDescription("rate limited").asRuntimeException();
@@ -69,5 +75,17 @@ final class GrpcErrors {
 		}
 		LOG.warn("gRPC {} failed", operation, error);
 		return Status.INTERNAL.withDescription("internal error").asRuntimeException();
+	}
+
+	// The AgentIdentityRefusal trailer goes only on a refusal that names its
+	// reason; every other status keeps empty trailers, so its absence still means
+	// "not a clone detection" to the Agent.
+	private static Metadata refusalTrailers(AgentJoinException error) {
+		Metadata trailers = new Metadata();
+		if (error.refusal() != null) {
+			trailers.put(AGENT_IDENTITY_REFUSAL_KEY,
+					AgentIdentityRefusal.newBuilder().setReason(error.refusal()).build());
+		}
+		return trailers;
 	}
 }

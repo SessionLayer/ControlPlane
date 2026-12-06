@@ -21,6 +21,7 @@ import io.sessionlayer.controlplane.data.runtime.AgentRenewalReceipt;
 import io.sessionlayer.controlplane.data.runtime.AgentRenewalReceiptRepository;
 import io.sessionlayer.controlplane.data.runtime.Node;
 import io.sessionlayer.controlplane.grpc.LockFeedHub;
+import io.sessionlayer.controlplane.grpc.v1.AgentIdentityRefusalReason;
 import io.sessionlayer.controlplane.mtls.MtlsTestSupport;
 import java.math.BigInteger;
 import java.security.KeyPair;
@@ -30,6 +31,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
@@ -69,7 +71,8 @@ class AgentRenewalServiceTest {
 	void lockedIdentityIsRefusedWithoutIssuing() {
 		when(agentIdentities.findById(AGENT)).thenReturn(Mono.just(identity("fp0", 0, "locked")));
 
-		StepVerifier.create(service.renew(AGENT, "fp0", new byte[]{1}, 0)).verifyError(AgentJoinException.class);
+		StepVerifier.create(service.renew(AGENT, "fp0", new byte[]{1}, 0))
+				.verifyErrorSatisfies(e -> assertThat(((AgentJoinException) e).refusal()).isNull());
 
 		verify(agentIdentities, never()).save(any());
 		verify(audit).record(any(), any(), eq("agent.renew"), eq("denied"), any(), any(), any());
@@ -96,9 +99,11 @@ class AgentRenewalServiceTest {
 				org.mockito.ArgumentMatchers.anyLong())).thenReturn(Mono.empty());
 		byte[] csr = MtlsTestSupport.csr(MtlsTestSupport.generateEcKeyPair(), "node-x");
 
-		StepVerifier.create(service.renew(AGENT, "fp0", csr, 5))
-				.verifyErrorSatisfies(e -> assertThat(((AgentJoinException) e).reason())
-						.isEqualTo(AgentJoinException.Reason.FAILED_PRECONDITION));
+		StepVerifier.create(service.renew(AGENT, "fp0", csr, 5)).verifyErrorSatisfies(e -> {
+			assertThat(((AgentJoinException) e).reason()).isEqualTo(AgentJoinException.Reason.FAILED_PRECONDITION);
+			assertThat(((AgentJoinException) e).refusal())
+					.isEqualTo(AgentIdentityRefusalReason.AGENT_IDENTITY_REFUSAL_REASON_GENERATION_MISMATCH);
+		});
 
 		ArgumentCaptor<AgentIdentity> lockedIdentity = ArgumentCaptor.forClass(AgentIdentity.class);
 		verify(agentIdentities).save(lockedIdentity.capture());
@@ -120,6 +125,41 @@ class AgentRenewalServiceTest {
 		verify(alerts).cloneDetected(AGENT, NODE, 0L, 5L);
 		verify(audit).record(any(), any(), eq("agent.renew.generation_mismatch"), eq("failure"), any(), any(), any());
 		verify(mtlsCa, never()).activeBackend();
+	}
+
+	// Two holders of one credential presenting the right generation at the same
+	// moment: the loser of the optimistic-lock race is the clone, and the Agent
+	// must see the same reason as on the direct compare.
+	@Test
+	void aLostGenerationRaceIsRefusedAsAGenerationMismatch() {
+		when(agentIdentities.findById(AGENT)).thenReturn(Mono.just(identity("fp0", 0, "active")));
+		when(nodes.findById(NODE)).thenReturn(Mono.just(node("node-x")));
+		when(mtlsCa.activeBackend()).thenReturn(Mono.just(testCaBackend()));
+		when(agentIdentities.save(any()))
+				.thenReturn(Mono.error(new OptimisticLockingFailureException("a concurrent renewal won")))
+				.thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+		when(accessLocks.save(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+		when(alerts.cloneDetected(any(), any(), org.mockito.ArgumentMatchers.anyLong(),
+				org.mockito.ArgumentMatchers.anyLong())).thenReturn(Mono.empty());
+		byte[] csr = MtlsTestSupport.csr(MtlsTestSupport.generateEcKeyPair(), "node-x");
+
+		StepVerifier.create(service.renew(AGENT, "fp0", csr, 0)).verifyErrorSatisfies(e -> {
+			assertThat(((AgentJoinException) e).reason()).isEqualTo(AgentJoinException.Reason.FAILED_PRECONDITION);
+			assertThat(((AgentJoinException) e).refusal())
+					.isEqualTo(AgentIdentityRefusalReason.AGENT_IDENTITY_REFUSAL_REASON_GENERATION_MISMATCH);
+		});
+		verify(lockFeedHub).publishAdded(any(AccessLock.class));
+	}
+
+	@Test
+	void anInvalidCsrCarriesNoRefusalReason() {
+		when(agentIdentities.findById(AGENT)).thenReturn(Mono.just(identity("fp0", 0, "active")));
+		when(nodes.findById(NODE)).thenReturn(Mono.just(node("node-x")));
+
+		StepVerifier.create(service.renew(AGENT, "fp0", new byte[]{1}, 0)).verifyErrorSatisfies(e -> {
+			assertThat(((AgentJoinException) e).reason()).isEqualTo(AgentJoinException.Reason.INVALID_ARGUMENT);
+			assertThat(((AgentJoinException) e).refusal()).isNull();
+		});
 	}
 
 	// A lost or late RenewAgentIdentity response makes the Agent retry with the

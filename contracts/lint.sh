@@ -6,35 +6,23 @@ cd "$here"
 
 REDOCLY_VERSION="${REDOCLY_VERSION:-1.34.5}"
 
-red() { printf '\033[31m%s\033[0m\n' "$*"; }
 grn() { printf '\033[32m%s\033[0m\n' "$*"; }
 
 echo "==> [1/3] buf lint"
 ( cd proto && buf lint )
 grn "    buf lint: OK"
 
-echo "==> [2/3] buf breaking (against main baseline)"
-repo_root="$(git -C "$here" rev-parse --show-toplevel)"
-base_ref=""
-for r in origin/main main; do
-  if git -C "$here" rev-parse --verify --quiet "${r}^{commit}" >/dev/null 2>&1; then
-    base_ref="$r"
-    break
-  fi
-done
-if [ -z "$base_ref" ]; then
-  if [ -n "${CI:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ]; then
-    red "    buf breaking: FAILED - no 'main' ref available in CI (checkout likely missing fetch-depth: 0)"
-    exit 1
-  fi
-  grn "    buf breaking: no 'main' ref available locally (shallow checkout) - skipped"
-elif ! git -C "$here" cat-file -e "${base_ref}:contracts/proto/buf.yaml" 2>/dev/null; then
-  grn "    buf breaking: 'main' has no contracts/proto baseline yet (first introduction) - skipped"
-else
-  base_sha="$(git -C "$here" rev-parse "${base_ref}")"
-  ( cd proto && buf breaking --against "${repo_root}/.git#ref=${base_sha},subdir=contracts/proto" )
-  grn "    buf breaking: OK (baseline ${base_ref} @ ${base_sha:0:12})"
-fi
+# The baseline `buf breaking` measures against: the last published release of
+# this repository, not `main`. Against `main`, a push to `main` compared main
+# with itself, and nothing measured a change against what was released. Move it
+# when a new final release is cut. It is fetched from GitHub, so consumers that
+# run this script on their vendored copy check against the same release.
+BREAKING_BASELINE="v0.3.1"
+CONTRACTS_GIT="https://github.com/SessionLayer/Contracts.git"
+
+echo "==> [2/3] buf breaking (against ${BREAKING_BASELINE})"
+( cd proto && buf breaking --against "${CONTRACTS_GIT}#tag=${BREAKING_BASELINE},subdir=contracts/proto" )
+grn "    buf breaking: OK (baseline ${BREAKING_BASELINE})"
 
 echo "==> [3/3] redocly lint (OpenAPI 3.1)"
 npx --yes "@redocly/cli@${REDOCLY_VERSION}" lint openapi/openapi.yaml

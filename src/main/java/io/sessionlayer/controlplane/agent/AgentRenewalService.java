@@ -15,6 +15,7 @@ import io.sessionlayer.controlplane.data.runtime.AgentRenewalReceiptRepository;
 import io.sessionlayer.controlplane.data.runtime.Node;
 import io.sessionlayer.controlplane.data.runtime.NodeRepository;
 import io.sessionlayer.controlplane.grpc.LockFeedHub;
+import io.sessionlayer.controlplane.grpc.v1.AgentIdentityRefusalReason;
 import io.sessionlayer.controlplane.mtls.AgentIdentityUri;
 import io.sessionlayer.controlplane.mtls.CertificateFingerprints;
 import java.security.MessageDigest;
@@ -232,8 +233,12 @@ public class AgentRenewalService {
 		return new AgentJoinException(AgentJoinException.Reason.UNAUTHENTICATED, "agent identity unknown");
 	}
 
+	// The one refusal that carries GENERATION_MISMATCH: both the direct compare
+	// and the lost optimistic-lock race end here, and the Agent exits on it with
+	// its clone status instead of retrying.
 	private static AgentJoinException generationMismatch() {
 		return new AgentJoinException(AgentJoinException.Reason.FAILED_PRECONDITION,
-				"generation mismatch (renewal refused)");
+				"generation mismatch (renewal refused)",
+				AgentIdentityRefusalReason.AGENT_IDENTITY_REFUSAL_REASON_GENERATION_MISMATCH);
 	}
 }

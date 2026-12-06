@@ -557,6 +557,41 @@ paths:
           $ref: '#/components/responses/Problem'
         default:
           $ref: '#/components/responses/Problem'
+    delete:
+      operationId: revokePinsForIdentity
+      summary: Revoke every pin of one identity (admin / offboarding).
+      description: |
+        Revokes every live pin of `identity` in one call: offboarding is an
+        admin revoke-by-identity, and a pin authenticates on its own, so a
+        person's access is not withdrawn until all of their pins are. The
+        identity is matched in the form the Control Plane names principals in
+        (an email address is compared ignoring case and Unicode composition).
+        Idempotent: an identity with no live pin revokes nothing and still
+        answers 200. A Lock is the immediate stop; this removes the standing
+        shortcut. Platform-RBAC gated (`user:manage`) + audited (`pin.revoke`).
+      tags:
+        - auth
+      parameters:
+        - name: identity
+          in: query
+          required: true
+          description: The identity whose live pins are revoked.
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: The identity's live pins were revoked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PinRevocation'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
   /v1/pins/{pinId}:
     delete:
       operationId: revokePin
@@ -4523,6 +4558,22 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PinResource'
+      additionalProperties: false
+    PinRevocation:
+      type: object
+      title: Pin Revocation
+      required:
+        - identity
+        - revokedCount
+      properties:
+        identity:
+          type: string
+          description: The identity as the Control Plane names it.
+        revokedCount:
+          type: integer
+          format: int64
+          minimum: 0
+          description: How many live pins this call revoked.
       additionalProperties: false
     IssueServiceAccountCredentialRequest:
       type: object

@@ -13,7 +13,7 @@ Two files, two obligations:
 
 | File | Pins | Consumed by |
 |---|---|---|
-| `negotiation-vectors.md` | version **negotiation** (advertised range + `resolve_common_version`) | each repo's version logic |
+| `negotiation-vectors.json` | version **negotiation**: the advertised range, resolution, and the Agent's check of `HELLO_ACK` | each repo's version logic |
 | `frames.json` | byte-exact **frame encodings** + decoder rejection behaviour | each repo's wire codec |
 
 Both are **vendored** into the Gateway and Agent repos (like the protos) and run
@@ -66,9 +66,11 @@ proto both repos generate from and pinned upstream by the golden-integrity check
 above.
 
 For every entry in `decode_negatives`: **decode** `hex` → the codec rejects it
-with the error named by `expect` (mapping to `agent/wire.rs::FrameError`:
-`Short` / `LengthMismatch` / `TooLarge` / `UnknownType` / `BadVersion`). The
-oversized case is rejected **at the length header, without buffering the body**.
+with the error named by `expect`. The names are this file's own vocabulary,
+not any repo's type: `Short` / `LengthMismatch` / `TooLarge` / `UnknownType` /
+`BadVersion`. Each repo maps its own decoder error onto them. The oversized
+case is pinned against a negotiated `max_frame_bytes` of 65536 and is rejected
+**at the length header, without buffering the body**.
 
 ### Role-appropriate obligations (parties vs partial parties)
 
@@ -101,15 +103,33 @@ oracle in every repo's CI regardless of role.
 A reference consumer test (portable Rust, drop into each repo's `tests/`) lives
 in [`consumer-test.rs.txt`](./consumer-test.rs.txt).
 
+## `negotiation-vectors.json`
+
+Hand-written: a truth table of `agent-gateway-v1.md` §3, not an encoding.
+Versions are `"MAJOR.MINOR"`; an unset range or version is `"0.0"`. Each repo
+runs the entries through its **own** negotiation code, not through a copy of
+the rule in the test:
+
+- **`advertised`**: the endpoint asserts that the wire range it puts in
+  `HELLO` / `HELLO_ACK` equals `expect`. A2 is the vector that fails when a
+  Gateway advertises its gRPC range on the wire.
+- **`resolve`**: run `a` and `b` in both orders and assert the selected
+  version or `"reject"`. The Gateway runs them through the function that
+  answers a `HELLO`; the Agent through the function it checks `HELLO_ACK`
+  with. A range that spans majors or is inverted rejects.
+- **`agent_checks`** (Agent only): given the Agent's range, the range in
+  `HELLO_ACK.component` and `HELLO_ACK.selected`, the Agent accepts or
+  refuses the `HELLO_ACK`. A refusal is a protocol error: `ERROR` and close.
+
 ## How the cross-repo wire tests run (the two tiers)
 
 The wire is proven at two tiers, split so the cheap deterministic checks live in
 every repo's own CI and the expensive real-binary run stays out of it:
 
 **Tier 1 - per-repo conformance (this directory).** `frames.json` +
-`negotiation-vectors.md` are vendored into the Gateway and Agent repos (via each
+`negotiation-vectors.json` are vendored into the Gateway and Agent repos (via each
 `scripts/vendor-contracts.sh`, alongside the protos) and run in each repo's `gate`
-job as `tests/wire_conformance.rs` (from `consumer-test.rs.txt`). No peer binary,
+job (`frames.json` as `tests/wire_conformance.rs`, from `consumer-test.rs.txt`). No peer binary,
 no network, no Docker - a repo catches its **own** wire/codec drift before it
 ever reaches a cross-repo run. Same golden bytes on both sides is the
 mechanically-enforced contract.
