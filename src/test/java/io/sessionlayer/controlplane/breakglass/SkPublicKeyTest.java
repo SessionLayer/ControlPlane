@@ -88,6 +88,26 @@ class SkPublicKeyTest {
 		assertThatThrownBy(() -> SkPublicKey.parse(null)).isInstanceOf(IllegalArgumentException.class);
 	}
 
+	@Test
+	void theApplicationMustBeUtf8AndStartWithSsh() {
+		assertThat(SkPublicKey.parse(ed25519Blob(new byte[32], "ssh:breakglass")).application())
+				.isEqualTo("ssh:breakglass");
+		assertThat(SkPublicKey.parse(ecdsaBlob("ssh:", (byte) 0x11)).application()).isEqualTo("ssh:");
+		for (String application : new String[]{"", "ssh", "SSH:", "web:ssh:", "https://example.com"}) {
+			assertThatThrownBy(() -> SkPublicKey.parse(ed25519Blob(new byte[32], application))).as(application)
+					.isInstanceOf(IllegalArgumentException.class);
+			assertThatThrownBy(() -> SkPublicKey.parse(ecdsaBlob(application, (byte) 0x11))).as(application)
+					.isInstanceOf(IllegalArgumentException.class);
+		}
+		// "ssh:" then bytes that are not UTF-8: a lenient decoder would turn them
+		// into U+FFFD and accept the key.
+		byte[] notUtf8 = {'s', 's', 'h', ':', (byte) 0xC3, 0x28};
+		byte[] blob = new SshWriter().writeString(SkPublicKey.SK_ED25519).writeString(new byte[32])
+				.writeString(notUtf8).toByteArray();
+		assertThatThrownBy(() -> SkPublicKey.parse(blob)).isInstanceOf(IllegalArgumentException.class)
+				.hasMessageContaining("UTF-8");
+	}
+
 	private static byte[] ecdsaBlob(String application, byte fill) {
 		return new SshWriter().writeString(SkPublicKey.SK_ECDSA).writeString("nistp256").writeString(point(fill))
 				.writeString(application).toByteArray();

@@ -1,6 +1,9 @@
 package io.sessionlayer.controlplane.breakglass;
 
 import io.sessionlayer.controlplane.ca.wire.SshReader;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Base64;
 
@@ -8,7 +11,9 @@ import java.util.Base64;
  * An OpenSSH FIDO2 security-key public key as a break-glass credential holds
  * it: {@code sk-ecdsa-sha2-nistp256@openssh.com} or
  * {@code sk-ssh-ed25519@openssh.com}, in the wire format of OpenSSH
- * PROTOCOL.u2f. Only the structure is checked here. The Gateway verifies the
+ * PROTOCOL.u2f, whose FIDO application is UTF-8 and starts with {@code ssh:}
+ * (OpenSSH refuses any other at key generation). Only the structure is checked
+ * here. The Gateway verifies the
  * possession signature against the key, and its user-presence and
  * user-verification flags, before it asks the Control Plane to resolve it.
  */
@@ -20,6 +25,7 @@ public final class SkPublicKey {
 	private static final String CURVE = "nistp256";
 	private static final int P256_COORD_BYTES = 32;
 	private static final int ED25519_KEY_BYTES = 32;
+	private static final String APPLICATION_PREFIX = "ssh:";
 
 	private SkPublicKey() {
 	}
@@ -51,11 +57,24 @@ public final class SkPublicKey {
 			}
 			default -> throw new IllegalArgumentException("not a security-key public key type");
 		}
-		String application = reader.readStringUtf8();
+		String application = application(reader.readString());
 		if (reader.hasRemaining()) {
 			throw new IllegalArgumentException("trailing bytes after the security-key application");
 		}
 		return new Parsed(keyType, fingerprint(blob), application);
+	}
+
+	private static String application(byte[] bytes) {
+		String application;
+		try {
+			application = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+		} catch (CharacterCodingException notUtf8) {
+			throw new IllegalArgumentException("the security-key application is not UTF-8");
+		}
+		if (!application.startsWith(APPLICATION_PREFIX)) {
+			throw new IllegalArgumentException("the security-key application must start with " + APPLICATION_PREFIX);
+		}
+		return application;
 	}
 
 	public static String fingerprint(byte[] blob) {
