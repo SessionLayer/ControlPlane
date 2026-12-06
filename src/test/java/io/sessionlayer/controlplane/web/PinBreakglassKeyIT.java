@@ -89,7 +89,8 @@ class PinBreakglassKeyIT extends AbstractAuthIT {
 		breakglass.revoke(credential, "admin").block();
 
 		String fingerprint = openSshFingerprint(key);
-		assertThatThrownBy(() -> pinService.create(fingerprint, identity, null, List.of("deploy"), 600, "admin").block())
+		assertThatThrownBy(
+				() -> pinService.create(fingerprint, identity, null, List.of("deploy"), 600, "admin").block())
 				.isInstanceOf(IllegalArgumentException.class).hasMessage(PinService.BREAKGLASS_KEY_REFUSED);
 		assertThat(pins.findByFingerprint(fingerprint).collectList().block()).isEmpty();
 	}
@@ -110,8 +111,8 @@ class PinBreakglassKeyIT extends AbstractAuthIT {
 				.bodyValue(Map.of("publicKey", Base64.getEncoder().encodeToString(key), "identity", identity,
 						"allowedPrincipals", List.of("root")))
 				.exchange().expectStatus().isBadRequest().expectHeader()
-				.contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON).expectBody()
-				.jsonPath("$.detail").isEqualTo(BreakglassCredentialService.KEY_PINNED);
+				.contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON).expectBody().jsonPath("$.detail")
+				.isEqualTo(BreakglassCredentialService.KEY_PINNED);
 
 		assertThat(breakglassCredentials.existsByKeyFingerprint(fingerprint).block()).isFalse();
 		assertThat(latest("breakglass.credential.register", identity)).isEqualTo("denied|fingerprint_pinned|null");
@@ -135,8 +136,7 @@ class PinBreakglassKeyIT extends AbstractAuthIT {
 				.sql("SELECT outcome || '|' || coalesce(detail->>'reason', 'null') || '|' "
 						+ "|| coalesce(detail->>'origin', 'null') FROM runtime.audit_event "
 						+ "WHERE action = :action AND subject = :identity ORDER BY seq DESC LIMIT 1")
-				.bind("action", action).bind("identity", identity).map(row -> row.get(0, String.class)).one()
-				.block();
+				.bind("action", action).bind("identity", identity).map(row -> row.get(0, String.class)).one().block();
 	}
 
 	// A distinct key per test: break-glass fingerprints are unique.

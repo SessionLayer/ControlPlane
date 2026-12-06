@@ -39,7 +39,14 @@ public record Pin(@Id UUID id, String fingerprint, String identity, String sourc
 				null);
 	}
 
+	/**
+	 * New terms for an unrevoked pin, same row. A revoked pin is never reissued:
+	 * revocation is final, and a later pin of the key is a new row.
+	 */
 	public Pin reissued(String sourceCidr, List<String> principals, Instant expiresAt, String kind) {
+		if (revokedAt != null) {
+			throw new IllegalStateException("a revoked pin is never reissued: " + id);
+		}
 		return new Pin(id, fingerprint, identity, sourceCidr, principals, expiresAt, null, kind, version, createdAt,
 				updatedAt);
 	}

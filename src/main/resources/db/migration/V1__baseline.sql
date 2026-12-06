@@ -1465,9 +1465,6 @@ ALTER TABLE ONLY runtime.otp
     ADD CONSTRAINT otp_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY runtime.pin
-    ADD CONSTRAINT pin_fingerprint_identity_key UNIQUE (fingerprint, identity);
-
-ALTER TABLE ONLY runtime.pin
     ADD CONSTRAINT pin_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY runtime.pin_token
@@ -1605,6 +1602,10 @@ CREATE INDEX idx_oidc_login_expires ON runtime.oidc_login USING btree (expires_a
 CREATE INDEX idx_otp_expires ON runtime.otp USING btree (expires_at) WHERE (used = false);
 
 CREATE INDEX idx_pin_identity ON runtime.pin USING btree (identity);
+
+CREATE UNIQUE INDEX pin_live_fingerprint_identity ON runtime.pin USING btree (fingerprint, identity) WHERE (revoked_at IS NULL);
+
+COMMENT ON INDEX runtime.pin_live_fingerprint_identity IS 'One unrevoked pin per {fingerprint, identity}. A revoked pin is history: never revived, so a later pin of the same key is a new row beside it.';
 
 CREATE INDEX idx_presence_owning_gateway ON runtime.presence USING btree (owning_gateway);
 

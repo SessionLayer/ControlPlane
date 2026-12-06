@@ -150,7 +150,8 @@ public class AuthController implements AuthApi {
 	}
 
 	private static PinResource toPinResource(io.sessionlayer.controlplane.data.runtime.Pin pin) {
-		// The pin's kind is its served origin: admin, or auto for a pin made after a login.
+		// The pin's kind is its served origin: admin, or auto for a pin made after a
+		// login.
 		PinResource resource = new PinResource().id(pin.id()).fingerprint(pin.fingerprint()).identity(pin.identity())
 				.principals(pin.principals()).expiresAt(toOffset(pin.expiresAt()))
 				.origin(PinResource.OriginEnum.fromValue(pin.kind()));

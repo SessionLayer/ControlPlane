@@ -89,16 +89,15 @@ public class BreakglassCredentialService {
 		Mono<Optional<BreakglassCredential>> body = PinKeyLock.acquire(db, parsed.fingerprint())
 				.then(pins.existsActiveByFingerprint(parsed.fingerprint())).flatMap(pinned -> {
 					if (pinned) {
-						return audit.record(actor, identity, "breakglass.credential.register", "denied", null, null,
-								Map.of("reason", "fingerprint_pinned", "fingerprint", parsed.fingerprint()))
+						return audit
+								.record(actor, identity, "breakglass.credential.register", "denied", null, null,
+										Map.of("reason", "fingerprint_pinned", "fingerprint", parsed.fingerprint()))
 								.thenReturn(Optional.<BreakglassCredential>empty());
 					}
-					return credentials.save(credential)
-							.flatMap(saved -> audit
-									.record(actor, identity, "breakglass.credential.register", "success", null, null,
-											Map.of("credential_id", saved.id().toString(), "fingerprint",
-													saved.keyFingerprint()))
-									.thenReturn(Optional.of(saved)));
+					return credentials.save(credential).flatMap(saved -> audit
+							.record(actor, identity, "breakglass.credential.register", "success", null, null, Map
+									.of("credential_id", saved.id().toString(), "fingerprint", saved.keyFingerprint()))
+							.thenReturn(Optional.of(saved)));
 				});
 		return tx.transactional(body).flatMap(registered -> registered.map(Mono::just)
 				.orElseGet(() -> Mono.error(new InvalidBreakglassException(KEY_PINNED))));

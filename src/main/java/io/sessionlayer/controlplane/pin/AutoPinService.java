@@ -5,8 +5,8 @@ import io.sessionlayer.controlplane.authz.AuditSourceIp;
 import io.sessionlayer.controlplane.authz.AuthzProperties;
 import io.sessionlayer.controlplane.authz.ConnectDecision;
 import io.sessionlayer.controlplane.authz.IdentityMatching;
-import io.sessionlayer.controlplane.data.runtime.BreakglassCredentialRepository;
 import io.sessionlayer.controlplane.data.Uuids;
+import io.sessionlayer.controlplane.data.runtime.BreakglassCredentialRepository;
 import io.sessionlayer.controlplane.data.runtime.Pin;
 import io.sessionlayer.controlplane.data.runtime.PinRepository;
 import io.sessionlayer.controlplane.gateway.SingleUseTokens;
@@ -255,14 +255,16 @@ public class AutoPinService {
 						return refuse(actor, identity, PinService.REASON_BREAKGLASS_KEY, fingerprint);
 					}
 					List<Pin> existing = found.getT2();
-					boolean pinnedElsewhere = existing.stream().anyMatch(
-							other -> other.active(now) && !identity.equals(canonical(other.identity())));
+					boolean pinnedElsewhere = existing.stream()
+							.anyMatch(other -> other.active(now) && !identity.equals(canonical(other.identity())));
 					if (pinnedElsewhere) {
 						return refuse(actor, identity, "fingerprint_pinned_to_other_identity", fingerprint);
 					}
-					Optional<Pin> own = existing.stream()
-							.filter(candidate -> identity.equals(canonical(candidate.identity())))
-							.findFirst();
+					// Revoked rows are history, never reissued: after any revoke the key gets a new
+					// row. An unrevoked auto pin is reissued even once expired; nobody revoked it,
+					// and the one-live-row index would refuse a second.
+					Optional<Pin> own = existing.stream().filter(candidate -> candidate.revokedAt() == null
+							&& identity.equals(canonical(candidate.identity()))).findFirst();
 					if (own.isPresent() && !own.get().auto()) {
 						return refuse(actor, identity, "admin_pin_exists", fingerprint);
 					}

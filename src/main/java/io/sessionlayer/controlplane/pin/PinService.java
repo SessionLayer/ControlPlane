@@ -85,12 +85,14 @@ public class PinService {
 		Mono<Optional<Pin>> body = PinKeyLock.acquire(db, fingerprint)
 				.then(breakglassCredentials.existsByKeyFingerprint(fingerprint)).flatMap(breakglassKey -> {
 					if (breakglassKey) {
-						return audit.record(actor, identity, "pin.create", "denied", null, null,
-								Map.of("origin", Pin.KIND_ADMIN, "reason", REASON_BREAKGLASS_KEY, "fingerprint",
-										fingerprint))
+						return audit
+								.record(actor, identity, "pin.create", "denied", null, null, Map.of("origin",
+										Pin.KIND_ADMIN, "reason", REASON_BREAKGLASS_KEY, "fingerprint", fingerprint))
 								.thenReturn(Optional.<Pin>empty());
 					}
-					return pins.findByFingerprintAndIdentity(fingerprint, identity)
+					// Only an unrevoked pin is reissued; after a revoke the key gets a new row and
+					// the revoked one stays as it was.
+					return pins.findUnrevokedByFingerprintAndIdentity(fingerprint, identity)
 							// An admin pin replaces whatever was there, an automatic pin included, and
 							// from then on automatic pinning leaves it alone.
 							.map(existing -> existing.reissued(sourceCidr, principals, expiresAt, Pin.KIND_ADMIN))

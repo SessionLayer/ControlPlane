@@ -160,7 +160,8 @@ class AutoPinIT extends AbstractMtlsIT {
 		PollDeviceFlowResponse first = poll(begun);
 		PollDeviceFlowResponse second = poll(begun);
 
-		assertThat(first.getStatus()).isEqualTo(second.getStatus()).isEqualTo(DeviceFlowStatus.DEVICE_FLOW_STATUS_APPROVED);
+		assertThat(first.getStatus()).isEqualTo(second.getStatus())
+				.isEqualTo(DeviceFlowStatus.DEVICE_FLOW_STATUS_APPROVED);
 		assertThat(second.getIdentity().getResolved()).isTrue();
 		assertThat(first.getPinToken()).isNotBlank();
 		assertThat(second.getPinToken()).isEmpty();
@@ -306,9 +307,62 @@ class AutoPinIT extends AbstractMtlsIT {
 
 		Pin reissued = onlyPin(fingerprint);
 		assertThat(reissued.id()).isEqualTo(original.id());
+		assertThat(reissued.revokedAt()).isNull();
 		assertThat(reissued.sourceCidr()).isEqualTo("10.90.8.9/32");
 		assertThat(reissued.kind()).isEqualTo(Pin.KIND_AUTO);
 		assertThat(reissued.expiresAt()).isAfterOrEqualTo(original.expiresAt());
+		assertThat(latestPinCreateDetail(first.identity(), "reissued")).isEqualTo("true");
+	}
+
+	// A revoke is final. After a bulk revoke (revokeForIdentity, which back-channel
+	// logout and DELETE /v1/pins?identity= use), the next login pins the key as a
+	// new row and the revoked one stays exactly as it was.
+	@Test
+	void aBulkRevokedAutoPinIsNeverRevivedByALaterLogin() {
+		Login first = login("bulk-revoked-" + unique(), "10.90.20.7");
+		String fingerprint = fingerprint();
+		authorize(gateway(), first, fingerprint, first.token());
+		UUID revokedId = onlyPin(fingerprint).id();
+		assertThat(pinService.revokeForIdentity(first.identity(), "test-admin", "offboarding").block()).isEqualTo(1L);
+		Instant revokedAt = pinRepository.findById(revokedId).block().revokedAt();
+
+		Login second = loginAs(first.identity(), first.node(), "10.90.20.7");
+		assertThat(authorize(gateway(), second, fingerprint, second.token()).getDecision())
+				.isEqualTo(Decision.DECISION_ALLOW);
+
+		assertANewPinBesideTheRevokedOne(fingerprint, revokedId, revokedAt, first.identity(), "10.90.20.7");
+	}
+
+	// The same after one pin is revoked by id (what DELETE /v1/pins/{id} calls).
+	@Test
+	void aPinRevokedByIdIsNeverRevivedByALaterLogin() {
+		Login first = login("id-revoked-" + unique(), "10.90.21.7");
+		String fingerprint = fingerprint();
+		authorize(gateway(), first, fingerprint, first.token());
+		UUID revokedId = onlyPin(fingerprint).id();
+		pinService.revoke(revokedId, "test-admin", "admin_revocation").block();
+		Instant revokedAt = pinRepository.findById(revokedId).block().revokedAt();
+
+		Login second = loginAs(first.identity(), first.node(), "10.90.21.7");
+		assertThat(authorize(gateway(), second, fingerprint, second.token()).getDecision())
+				.isEqualTo(Decision.DECISION_ALLOW);
+
+		assertANewPinBesideTheRevokedOne(fingerprint, revokedId, revokedAt, first.identity(), "10.90.21.7");
+	}
+
+	private void assertANewPinBesideTheRevokedOne(String fingerprint, UUID revokedId, Instant revokedAt,
+			String identity, String sourceIp) {
+		List<Pin> rows = pinsFor(fingerprint);
+		assertThat(rows).hasSize(2);
+		Pin old = rows.stream().filter(row -> row.id().equals(revokedId)).findFirst().orElseThrow();
+		Pin fresh = rows.stream().filter(row -> !row.id().equals(revokedId)).findFirst().orElseThrow();
+		assertThat(old.revokedAt()).isEqualTo(revokedAt);
+		assertThat(fresh.revokedAt()).isNull();
+		assertThat(fresh.kind()).isEqualTo(Pin.KIND_AUTO);
+		assertThat(latestPinCreateDetail(identity, "reissued")).isEqualTo("false");
+		assertThat(pinRepository.findActiveByFingerprintForSource(fingerprint, sourceIp).collectList().block())
+				.extracting(Pin::id).containsExactly(fresh.id());
+		assertThat(resolvePin(fingerprint, sourceIp).getIdentity().getIdentity()).isEqualTo(identity);
 	}
 
 	// Guard 1: an admin pin is never replaced, reissued or re-termed by a login.
@@ -579,6 +633,13 @@ class AutoPinIT extends AbstractMtlsIT {
 				.sql("SELECT outcome || '|' || (detail->>'origin') || '|' || actor FROM runtime.audit_event "
 						+ "WHERE action = 'pin.create' AND subject = :identity ORDER BY seq DESC LIMIT 1")
 				.bind("identity", identity).map(r -> r.get(0, String.class)).one().block();
+	}
+
+	private String latestPinCreateDetail(String identity, String key) {
+		return db
+				.sql("SELECT detail->>:key FROM runtime.audit_event "
+						+ "WHERE action = 'pin.create' AND subject = :identity ORDER BY seq DESC LIMIT 1")
+				.bind("key", key).bind("identity", identity).map(r -> r.get(0, String.class)).one().block();
 	}
 
 	private String latestPinCreateReason(String identity) {

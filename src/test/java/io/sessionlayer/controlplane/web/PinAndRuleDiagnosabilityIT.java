@@ -72,6 +72,29 @@ class PinAndRuleDiagnosabilityIT extends AbstractAuthIT {
 				"auto");
 	}
 
+	// A revoke is final: re-pinning the key is a new pin, and the revoked one stays
+	// revoked. The pin list and revoke-by-id see one live row beside the history.
+	@Test
+	void anAdminRePinAfterARevokeIsANewPinAndTheRevokedOneStays() {
+		String token = tokenWith("svc-repin-" + unique(), PlatformPermissions.USER_MANAGE);
+		String identity = "repin-" + unique();
+		String fingerprint = "SHA256:" + UUID.randomUUID();
+		String first = createPin(token, identity, fingerprint);
+		client.delete().uri("/v1/pins/" + first).header("Authorization", "Bearer " + token).exchange().expectStatus()
+				.isNoContent();
+		Instant revokedAt = pinRepository.findById(UUID.fromString(first)).block().revokedAt();
+
+		String second = createPin(token, identity, fingerprint);
+
+		assertThat(second).isNotEqualTo(first);
+		assertThat(pinRepository.findById(UUID.fromString(first)).block().revokedAt()).isEqualTo(revokedAt);
+		assertThat(pinField(token, "/v1/pins?identity=" + identity, "id")).containsExactly(second);
+		client.delete().uri("/v1/pins/" + second).header("Authorization", "Bearer " + token).exchange().expectStatus()
+				.isNoContent();
+		assertThat(pinField(token, "/v1/pins?identity=" + identity, "id")).isEmpty();
+		assertThat(pinRepository.findById(UUID.fromString(first)).block().revokedAt()).isEqualTo(revokedAt);
+	}
+
 	@Test
 	void aDenyRuleNeedsNoTtlAndAnAllowWithoutOneIsRefusedByName() {
 		String token = tokenWith("svc-rules-" + unique(), PlatformPermissions.RBAC_WRITE,
@@ -136,10 +159,17 @@ class PinAndRuleDiagnosabilityIT extends AbstractAuthIT {
 	}
 
 	private void createPin(String token, String identity) {
-		client.post().uri("/v1/pins").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
-				.bodyValue(Map.of("fingerprint", "SHA256:" + UUID.randomUUID(), "identity", identity, "principals",
-						List.of("deploy"), "ttlSeconds", 3600))
-				.exchange().expectStatus().isCreated();
+		createPin(token, identity, "SHA256:" + UUID.randomUUID());
+	}
+
+	@SuppressWarnings("unchecked")
+	private String createPin(String token, String identity, String fingerprint) {
+		Map<String, Object> created = client.post().uri("/v1/pins").header("Authorization", "Bearer " + token)
+				.contentType(MediaType.APPLICATION_JSON)
+				.bodyValue(Map.of("fingerprint", fingerprint, "identity", identity, "principals", List.of("deploy"),
+						"ttlSeconds", 3600))
+				.exchange().expectStatus().isCreated().expectBody(Map.class).returnResult().getResponseBody();
+		return (String) created.get("id");
 	}
 
 	private List<String> pinIdentities(String token, String uri) {

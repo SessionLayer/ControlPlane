@@ -194,9 +194,8 @@ public class DeviceFlowService {
 					return deviceFlows.save(flow.withStatus("expired"))
 							.thenReturn(new Status(flow.id(), "expired", null, null, null));
 				}
-				return Mono
-						.just(new Status(flow.id(), flow.status(), flow.identity(), flow.sourceContextMatch(),
-								flow.sourceIp()));
+				return Mono.just(new Status(flow.id(), flow.status(), flow.identity(), flow.sourceContextMatch(),
+						flow.sourceIp()));
 			});
 		});
 	}
