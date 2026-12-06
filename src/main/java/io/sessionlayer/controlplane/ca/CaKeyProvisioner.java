@@ -2,12 +2,23 @@ package io.sessionlayer.controlplane.ca;
 
 import io.sessionlayer.controlplane.data.config.CaConfig;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterial;
+import java.util.Optional;
 
 public interface CaKeyProvisioner {
 
 	String backend();
 
 	Provisioned provision(Request request);
+
+	/**
+	 * The container in the key service that holds the referenced key and could
+	 * hold, or be switched to, others - for a Vault mount, every issuer on it. Two
+	 * CA kinds must never share one. Empty for a backend whose reference names
+	 * exactly one key.
+	 */
+	default Optional<String> keyContainer(String keyReference) {
+		return Optional.empty();
+	}
 
 	record Request(String caKind, String caName, String rotationState, String keyReference, String algorithm) {
 	}

@@ -37,14 +37,21 @@ public interface VaultSshEngine {
 	record SignedCertificate(String certificateLine) {
 	}
 
+	/**
+	 * One issuer of a mount with several (OpenBao): its immutable id and its key.
+	 */
+	record Issuer(String id, String publicKeyLine) {
+	}
+
 	/** {@code GET /v1/<mount>/config/ca}: the mount's (default issuer's) CA key. */
 	String caPublicKeyLine(String mount);
 
 	/**
-	 * {@code GET /v1/<mount>/issuer/<ref>}: one issuer's CA key, on servers with
-	 * multiple SSH issuers per mount (OpenBao).
+	 * {@code GET /v1/<mount>/issuer/<ref>}: one issuer's id and CA key, on servers
+	 * with multiple SSH issuers per mount (OpenBao). {@code ref} may be a name or
+	 * an id; the returned id is the one that cannot be re-pointed.
 	 */
-	String issuerPublicKeyLine(String mount, String issuerRef);
+	Issuer readIssuer(String mount, String issuerRef);
 
 	/** {@code GET /v1/<mount>/roles/<role>}. */
 	VaultSshRole readRole(String mount, String role);

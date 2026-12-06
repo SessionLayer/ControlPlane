@@ -102,10 +102,43 @@ public final class VaultDevServer {
 
 	/** Mounts an SSH engine with a freshly generated CA of the given shape. */
 	public String mountSshCa(String prefix, String keyType, int keyBits) {
-		String mount = prefix + "-" + UUID.randomUUID().toString().substring(0, 8);
-		post("sys/mounts/" + mount, "{\"type\":\"ssh\"}");
+		String mount = mountSsh(prefix);
 		generateCa(mount, keyType, keyBits);
 		return mount;
+	}
+
+	/** Mounts an SSH engine with no CA yet. */
+	public String mountSsh(String prefix) {
+		String mount = prefix + "-" + UUID.randomUUID().toString().substring(0, 8);
+		post("sys/mounts/" + mount, "{\"type\":\"ssh\"}");
+		return mount;
+	}
+
+	/** OpenBao: generates another issuer on the mount and returns its id. */
+	public String generateIssuer(String mount, String name) {
+		return post(mount + "/issuers/import/" + name,
+				"{\"generate_signing_key\":true,\"key_type\":\"ec\",\"key_bits\":256}").path("data").path("issuer_id")
+				.asString();
+	}
+
+	/**
+	 * OpenBao: moves the mount's default issuer - what a floating role signs with.
+	 */
+	public void setDefaultIssuer(String mount, String issuerId) {
+		post(mount + "/config/issuers", "{\"default\":\"" + issuerId + "\"}");
+	}
+
+	public String issuerPublicKeyLine(String mount, String issuerRef) {
+		return get(mount + "/issuer/" + issuerRef).path("data").path("public_key").asString().trim();
+	}
+
+	/**
+	 * The id of the mount's default issuer, or null on a server with one key per
+	 * mount.
+	 */
+	public String defaultIssuerId(String mount) {
+		JsonNode id = get(mount + "/config/ca").path("data").path("issuer_id");
+		return id.isString() ? id.asString() : null;
 	}
 
 	public void generateCa(String mount, String keyType, int keyBits) {
@@ -168,9 +201,15 @@ public final class VaultDevServer {
 	 * userpass name, and the key id - the identity the Control Plane resolves - is
 	 * derived by Vault from the authenticated token, never chosen by the user.
 	 */
-	public ObjectNode userRole() {
+	public ObjectNode userRole(String mount) {
 		String accessor = get("sys/auth").path("userpass/").path("accessor").asString();
 		ObjectNode role = json.createObjectNode();
+		String issuer = defaultIssuerId(mount);
+		if (issuer != null) {
+			// OpenBao: pinned to the issuer's id, so moving the mount's default issuer
+			// (or an issuer name) cannot move the role onto another key.
+			role.put("issuer_ref", issuer);
+		}
 		role.put("key_type", "ca");
 		role.put("allow_user_certificates", true);
 		role.put("allowed_users_template", true);
@@ -181,6 +220,31 @@ public final class VaultDevServer {
 		role.putObject("default_extensions").put("permit-pty", "");
 		role.put("ttl", "10m");
 		return role;
+	}
+
+	/**
+	 * A token from a fresh AppRole login allowed to sign on one role. Every such
+	 * token - whoever logs in with whichever secret id - has the display name
+	 * {@code approle}.
+	 */
+	public String appRoleToken(String mount, String role) {
+		String name = "signer-" + UUID.randomUUID().toString().substring(0, 8);
+		writePolicy(name, "path \"" + mount + "/sign/" + role + "\" { capabilities = [\"update\"] }");
+		post("auth/approle/role/" + name, "{\"token_policies\":[\"" + name + "\"]}");
+		String appRoleId = get("auth/approle/role/" + name + "/role-id").path("data").path("role_id").asString();
+		String appSecretId = post("auth/approle/role/" + name + "/secret-id", "{}").path("data").path("secret_id")
+				.asString();
+		return send("POST", "auth/approle/login",
+				"{\"role_id\":\"" + appRoleId + "\",\"secret_id\":\"" + appSecretId + "\"}", null).path("auth")
+				.path("client_token").asString();
+	}
+
+	/** A plain token (display name {@code token}) allowed to sign on one role. */
+	public String plainToken(String mount, String role) {
+		String name = "plain-" + UUID.randomUUID().toString().substring(0, 8);
+		writePolicy(name, "path \"" + mount + "/sign/" + role + "\" { capabilities = [\"update\"] }");
+		return post("auth/token/create", "{\"policies\":[\"" + name + "\"],\"ttl\":\"10m\"}").path("auth")
+				.path("client_token").asString();
 	}
 
 	/** A userpass user whose policy allows signing on one role, logged in. */

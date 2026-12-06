@@ -2,6 +2,8 @@ package io.sessionlayer.controlplane.usercert;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.ca.CaRotationService;
+import io.sessionlayer.controlplane.ca.CaRotationService.TrustedCa;
+import io.sessionlayer.controlplane.ca.backend.vault.VaultUserCertIdentity;
 import io.sessionlayer.controlplane.ca.cert.UserCertificateVerifier;
 import io.sessionlayer.controlplane.ca.cert.UserCertificateVerifier.Verdict;
 import java.time.Duration;
@@ -18,10 +20,12 @@ public class UserCertResolver {
 
 	private final CaRotationService caRotation;
 	private final AuditEventStore audit;
+	private final VaultUserCertIdentity vaultIdentity;
 
-	public UserCertResolver(CaRotationService caRotation, AuditEventStore audit) {
+	public UserCertResolver(CaRotationService caRotation, AuditEventStore audit, VaultUserCertIdentity vaultIdentity) {
 		this.caRotation = caRotation;
 		this.audit = audit;
+		this.vaultIdentity = vaultIdentity;
 	}
 
 	public record Resolved(String identity, List<String> principals) {
@@ -31,15 +35,29 @@ public class UserCertResolver {
 		if (certificateBlob == null || certificateBlob.length == 0) {
 			return audit("system", "denied", "empty_certificate", sourceIp).then(Mono.empty());
 		}
-		return caRotation.trustedCaKeys("user").flatMap(trusted -> {
-			Verdict verdict = UserCertificateVerifier.verify(certificateBlob, trusted, sourceIp, Instant.now(),
-					CLOCK_SKEW);
+		return caRotation.trustedCas("user").flatMap(trusted -> {
+			Verdict verdict = UserCertificateVerifier.verify(certificateBlob,
+					trusted.stream().map(TrustedCa::authorizedKey).toList(), sourceIp, Instant.now(), CLOCK_SKEW);
 			if (!verdict.resolved()) {
 				return audit("system", "denied", verdict.reason(), sourceIp).then(Mono.empty());
 			}
-			return audit(verdict.identity(), "success", "ok", sourceIp)
-					.thenReturn(new Resolved(verdict.identity(), verdict.principals()));
+			String identity = verdict.identity();
+			if (issuedByVault(trusted, verdict.trustedCa())) {
+				// Users sign these themselves in Vault, which derives the key id from the
+				// signing token: an operator pattern decides which key ids name whom.
+				VaultUserCertIdentity.Mapping mapping = vaultIdentity.map(identity);
+				if (!mapping.mapped()) {
+					return audit("system", "denied", mapping.refusal(), sourceIp).then(Mono.empty());
+				}
+				identity = mapping.identity();
+			}
+			String resolved = identity;
+			return audit(resolved, "success", "ok", sourceIp).thenReturn(new Resolved(resolved, verdict.principals()));
 		}).onErrorResume(err -> audit("system", "error", "evaluation_error", sourceIp).then(Mono.empty()));
+	}
+
+	private static boolean issuedByVault(List<TrustedCa> trusted, String matchedLine) {
+		return trusted.stream().anyMatch(ca -> ca.authorizedKey().equals(matchedLine) && "vault".equals(ca.backend()));
 	}
 
 	private Mono<Void> audit(String actor, String outcome, String reason, String sourceIp) {

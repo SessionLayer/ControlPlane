@@ -81,13 +81,15 @@ public class GatewayHostCertificateService {
 		}).onErrorResume(CaSignerService.NoSignerAvailable.class,
 				unavailable -> audit.record(identity.name(), identity.name(), "gateway.host_cert.sign", "denied", null,
 						null, Map.of("reason", "ca_unavailable")).then(Mono.error(unavailable)))
-				// A key service that was reached and then refused is neither an absent CA
-				// nor a client fault, so it needs its own audited branch. The reason is a
-				// fixed constant: a key service's response text must not reach the audit
-				// trail.
+				// A key service that refused is neither an absent CA nor a client fault, so
+				// it needs its own audited branch; one that could not be reached is audited
+				// as unavailable. The reason is a fixed constant: a key service's response
+				// text must not reach the audit trail.
 				.onErrorResume(CaSigningFailedException.class,
-						failed -> audit.record(identity.name(), identity.name(), "gateway.host_cert.sign", "denied",
-								null, null, Map.of("reason", "ca_signing_failed")).then(Mono.error(failed)));
+						failed -> audit
+								.record(identity.name(), identity.name(), "gateway.host_cert.sign", "denied", null,
+										null, Map.of("reason", SessionCertificateService.reasonFor(failed)))
+								.then(Mono.error(failed)));
 	}
 
 	private static IssuedHostCertificate mint(SshCertSigner signer, String gatewayName, ECPublicKey hostKey,

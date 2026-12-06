@@ -14,6 +14,7 @@ import io.sessionlayer.controlplane.data.config.CaConfig;
 import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterial;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterialRepository;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
@@ -139,6 +140,72 @@ class CaRotationServiceProvisionerTest {
 		assertThat(service.beginRotation(KIND, "session-again", "fake-backend", "fake:handle", "ecdsa-p256").block())
 				.isNotNull();
 		verify(caKeyMaterials).save(any(CaKeyMaterial.class));
+	}
+
+	/**
+	 * A different key, in a container that can be switched to another key: an
+	 * OpenBao mount, whose default issuer moves between the issuers on it. The key
+	 * bytes differ today; the container is what must not be shared - in either
+	 * direction, so whichever kind arrives second is refused.
+	 */
+	@Test
+	void aKeyInAContainerAnotherKindAlreadyUsesIsRefusedInEitherDirection() {
+		for (String[] kinds : new String[][]{{"user", "session"}, {"session", "user"}}) {
+			CaConfigRepository caConfigs = mock(CaConfigRepository.class);
+			CaKeyMaterialRepository caKeyMaterials = mock(CaKeyMaterialRepository.class);
+			CaConfig existing = new CaConfig(Uuids.v7(), kinds[1] + "-ca", kinds[1], "fake-mounts",
+					"shared/roles/" + kinds[1], "ecdsa-p256", "active", "default", 0L, null, null);
+			when(caConfigs.findAll()).thenReturn(Flux.just(existing));
+			when(caKeyMaterials.findByCaConfigId(existing.id()))
+					.thenReturn(Mono.just(material(existing, "another-key".getBytes(StandardCharsets.UTF_8))));
+			CaRotationService service = serviceWith(List.of(mountProvisioner()), caConfigs, caKeyMaterials);
+
+			CaRotationService.KeyBacksAnotherKind error = catchThrowableOfType(
+					CaRotationService.KeyBacksAnotherKind.class, () -> service.beginRotation(kinds[0], kinds[0] + "-2",
+							"fake-mounts", "shared/roles/" + kinds[0], "ecdsa-p256").block());
+
+			assertThat(error).as(kinds[0] + " after " + kinds[1]).isNotNull();
+			assertThat(error.getMessage()).contains("mount 'shared'").contains("'" + kinds[1] + "' CA's key");
+			verify(caConfigs, never()).save(any());
+		}
+	}
+
+	@Test
+	void aDifferentContainerWithADifferentKeyIsAccepted() {
+		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
+		CaKeyMaterialRepository caKeyMaterials = mock(CaKeyMaterialRepository.class);
+		CaConfig session = new CaConfig(Uuids.v7(), "session-ca", "session", "fake-mounts", "session-mount/roles/s",
+				"ecdsa-p256", "active", "default", 0L, null, null);
+		when(caConfigs.findAll()).thenReturn(Flux.just(session));
+		when(caKeyMaterials.findByCaConfigId(session.id()))
+				.thenReturn(Mono.just(material(session, "another-key".getBytes(StandardCharsets.UTF_8))));
+		when(caConfigs.save(any(CaConfig.class))).thenAnswer(call -> Mono.just(call.<CaConfig>getArgument(0)));
+		when(caKeyMaterials.save(any(CaKeyMaterial.class)))
+				.thenAnswer(call -> Mono.just(call.<CaKeyMaterial>getArgument(0)));
+		CaRotationService service = serviceWith(List.of(mountProvisioner()), caConfigs, caKeyMaterials);
+
+		assertThat(service.beginRotation("user", "user-2", "fake-mounts", "users-mount/roles/u", "ecdsa-p256").block())
+				.isNotNull();
+	}
+
+	private static CaKeyProvisioner mountProvisioner() {
+		CaKeyProvisioner keys = fakeProvisioner("fake-mounts");
+		return new CaKeyProvisioner() {
+			@Override
+			public String backend() {
+				return "fake-mounts";
+			}
+
+			@Override
+			public Provisioned provision(Request request) {
+				return keys.provision(request);
+			}
+
+			@Override
+			public java.util.Optional<String> keyContainer(String keyReference) {
+				return java.util.Optional.of("mount '" + keyReference.substring(0, keyReference.indexOf('/')) + "'");
+			}
+		};
 	}
 
 	private static final byte[] FAKE_KEY = "fake-public-key".getBytes(java.nio.charset.StandardCharsets.UTF_8);

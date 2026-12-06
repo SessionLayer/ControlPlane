@@ -52,6 +52,10 @@ class SessionCertificateServiceTest {
 		StubCaSigningFailure(String message, Throwable cause) {
 			super(message, cause);
 		}
+
+		StubCaSigningFailure(String message, Throwable cause, boolean retryable) {
+			super(message, cause, retryable);
+		}
 	}
 
 	@BeforeEach
@@ -89,6 +93,23 @@ class SessionCertificateServiceTest {
 		// -- this is the guard that matters, since the cause (kept for the server
 		// log) is where the key service's own response text legitimately lives.
 		assertThat(detail.getValue().toString()).doesNotContain(vaultResponse);
+	}
+
+	/** A sealed or unreachable backend is an outage, audited like an absent CA. */
+	@Test
+	@SuppressWarnings("unchecked")
+	void aBackendThatCouldNotBeReachedIsAuditedAsUnavailable() {
+		when(caSigner.activeSigner("session")).thenReturn(
+				Mono.error(new StubCaSigningFailure("CA unreachable", new java.net.ConnectException("refused"), true)));
+
+		StepVerifier
+				.create(service.sign(GATEWAY_ID, FINGERPRINT, "raw-token", subjectKeyBlob, SignRequestContext.EMPTY))
+				.verifyError(StubCaSigningFailure.class);
+
+		ArgumentCaptor<Map<String, String>> detail = ArgumentCaptor.forClass(Map.class);
+		verify(audit).record(eq(GATEWAY_ID.toString()), isNull(), eq("session.sign"), eq("denied"), isNull(), isNull(),
+				detail.capture());
+		assertThat(detail.getValue()).containsEntry("reason", "ca_unavailable");
 	}
 
 	@Test

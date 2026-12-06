@@ -25,18 +25,24 @@ import org.junit.jupiter.params.provider.ValueSource;
  * role signs with. It refuses, before anything is written, a role whose
  * settings would make Vault produce certificates outside the profile for the CA
  * kind - and, for the user-facing CA, a role that would let its users pick
- * their own identity.
+ * their own identity, give them no identity at all, or move them onto another
+ * issuer's key.
  */
 class VaultSshCaProvisionerTest {
 
 	private static final String REFERENCE = "ssh-session/roles/session";
+	private static final String USERS = "ssh-users/roles/users";
+	private static final String ISSUER_ID = "10e51203-2eaa-bbac-c1ca-cbc947dd0fb2";
 
 	private final FakeVaultSshEngine vault = new FakeVaultSshEngine();
+	private String keyIdPattern = "^oidc-(.+)$";
 
 	private VaultSshCaProvisioner provisioner() {
 		VaultSshSignerFactory factory = mock(VaultSshSignerFactory.class);
 		when(factory.engine()).thenReturn(vault);
-		return new VaultSshCaProvisioner(factory);
+		VaultSshProperties.UserCert userCert = new VaultSshProperties.UserCert();
+		userCert.setKeyIdPattern(keyIdPattern);
+		return new VaultSshCaProvisioner(factory, VaultUserCertIdentity.from(userCert));
 	}
 
 	private CaKeyProvisioner.Provisioned provision(String kind, String reference, String algorithm) {
@@ -44,16 +50,31 @@ class VaultSshCaProvisionerTest {
 				.provision(new CaKeyProvisioner.Request(kind, kind + "-ca-2", "incoming", reference, algorithm));
 	}
 
-	private KeyRefused refused(String kind) {
-		KeyRefused refused = catchThrowableOfType(KeyRefused.class, () -> provision(kind, REFERENCE, "ecdsa-p256"));
+	private KeyRefused refused(String kind, String reference) {
+		KeyRefused refused = catchThrowableOfType(KeyRefused.class, () -> provision(kind, reference, "ecdsa-p256"));
 		assertThat(refused).as("adoption must be refused").isNotNull();
 		return refused;
+	}
+
+	private KeyRefused refused(String kind) {
+		return refused(kind, REFERENCE);
 	}
 
 	private static VaultSshRole role(boolean users, boolean hosts, boolean userKeyIds, long notBefore,
 			Map<String, String> defaultExtensions) {
 		return new VaultSshRole("ca", users, hosts, userKeyIds, Duration.ofSeconds(notBefore), Duration.ZERO,
-				defaultExtensions, Map.of(), null);
+				defaultExtensions, Map.of(), null, "");
+	}
+
+	/** A user-facing role as documented, on a server with one key per mount. */
+	private static VaultSshRole userRole(String issuerRef) {
+		return new VaultSshRole("ca", true, false, false, Duration.ofSeconds(30), Duration.ofHours(8),
+				Map.of("permit-pty", ""), Map.of(), issuerRef, "{{token_display_name}}");
+	}
+
+	private void issuer(String ref, String id, ECPublicKey key) {
+		vault.issuers.put(ref,
+				new String[]{id, SshEcdsaPublicKeys.toAuthorizedKey(key, CaKeyType.ECDSA_NISTP256, null)});
 	}
 
 	@Test
@@ -71,6 +92,11 @@ class VaultSshCaProvisionerTest {
 		assertThat(material.keyType()).isEqualTo("ecdsa-sha2-nistp256");
 	}
 
+	@Test
+	void theKeyContainerOfAVaultCaIsItsMount() {
+		assertThat(provisioner().keyContainer("teams/a/ssh/roles/session")).contains("Vault mount 'teams/a/ssh'");
+	}
+
 	/**
 	 * An OpenBao role pinned to an issuer signs with that issuer's key, which
 	 * {@code config/ca} (the mount's default issuer) does not report.
@@ -78,9 +104,9 @@ class VaultSshCaProvisionerTest {
 	@Test
 	void aRolePinnedToAnIssuerHasThatIssuersKeyPinned() {
 		ECPublicKey issuerKey = (ECPublicKey) FakeVaultSshEngine.p256().getPublic();
-		vault.issuerKeys.put("second", SshEcdsaPublicKeys.toAuthorizedKey(issuerKey, CaKeyType.ECDSA_NISTP256, null));
+		issuer("second", ISSUER_ID, issuerKey);
 		vault.role = new VaultSshRole("ca", true, false, true, Duration.ofSeconds(120), Duration.ZERO, Map.of(),
-				Map.of(), "second");
+				Map.of(), "second", "");
 
 		CaKeyProvisioner.Provisioned provisioned = provision("session", REFERENCE, "ecdsa-p256");
 
@@ -93,7 +119,7 @@ class VaultSshCaProvisionerTest {
 	@ValueSource(strings = {"default", ""})
 	void aRoleOnTheDefaultIssuerReadsTheMountsKey(String issuerRef) {
 		vault.role = new VaultSshRole("ca", true, false, true, Duration.ofSeconds(120), Duration.ZERO, Map.of(),
-				Map.of(), issuerRef);
+				Map.of(), issuerRef, "");
 
 		provision("session", REFERENCE, "ecdsa-p256");
 
@@ -129,7 +155,7 @@ class VaultSshCaProvisionerTest {
 	@Test
 	void anOtpRoleIsRefused() {
 		vault.role = new VaultSshRole("otp", true, false, true, Duration.ofSeconds(120), Duration.ZERO, Map.of(),
-				Map.of(), null);
+				Map.of(), null, "");
 
 		assertThat(refused("session").getMessage()).contains("key_type=ca");
 	}
@@ -167,7 +193,7 @@ class VaultSshCaProvisionerTest {
 	@Test
 	void aSessionRoleWithDefaultCriticalOptionsIsRefused() {
 		vault.role = new VaultSshRole("ca", true, false, true, Duration.ofSeconds(120), Duration.ZERO, Map.of(),
-				Map.of("force-command", "/bin/true"), null);
+				Map.of("force-command", "/bin/true"), null, "");
 
 		assertThat(refused("session").getMessage()).contains("default_critical_options");
 	}
@@ -175,7 +201,7 @@ class VaultSshCaProvisionerTest {
 	@Test
 	void aSessionRoleWhoseMaxTtlIsBelowTheInnerLegTtlIsRefused() {
 		vault.role = new VaultSshRole("ca", true, false, true, Duration.ofSeconds(120), Duration.ofSeconds(120),
-				Map.of(), Map.of(), null);
+				Map.of(), Map.of(), null, "");
 
 		assertThat(refused("session").getMessage()).contains("max_ttl");
 	}
@@ -190,26 +216,87 @@ class VaultSshCaProvisionerTest {
 	}
 
 	/**
-	 * The user-certificate resolver takes the certificate's key id as the
-	 * SessionLayer identity, so a user-facing role that lets the requester choose
-	 * the key id lets any user claim any identity.
+	 * The resolver derives the identity from the certificate's key id, so a
+	 * user-facing role that lets the requester choose it lets any user claim any
+	 * identity.
 	 */
 	@Test
 	void aUserFacingRoleThatLetsTheRequesterChooseTheKeyIdIsRefused() {
-		vault.role = role(true, false, true, 120, Map.of());
+		vault.role = new VaultSshRole("ca", true, false, true, Duration.ofSeconds(30), Duration.ZERO, Map.of(),
+				Map.of(), null, "{{token_display_name}}");
 
-		assertThat(refused("user").getMessage()).contains("allow_user_key_ids=true").contains("any identity");
+		assertThat(refused("user", USERS).getMessage()).contains("allow_user_key_ids=true").contains("any identity");
 	}
 
 	@Test
-	void aUserFacingRoleKeyedByTheVaultIdentityIsAdopted() {
-		// The user role is the operator's to shape (TTL, defaults, templated
-		// principals); the Control Plane only requires that it sign user
-		// certificates and not let the requester set the key id.
-		vault.role = new VaultSshRole("ca", true, false, false, Duration.ofSeconds(30), Duration.ofHours(8),
-				Map.of("permit-pty", ""), Map.of(), null);
+	void aUserFacingRoleWithoutAKeyIdFormatIsRefused() {
+		vault.role = new VaultSshRole("ca", true, false, false, Duration.ofSeconds(30), Duration.ZERO, Map.of(),
+				Map.of(), null, "");
 
-		assertThat(provision("user", "ssh-users/roles/users", "ecdsa-p256").config().caKind()).isEqualTo("user");
+		assertThat(refused("user", USERS).getMessage()).contains("key_id_format");
+	}
+
+	@Test
+	void aUserFacingCaNeedsTheKeyIdPatternConfigured() {
+		keyIdPattern = null;
+		vault.role = userRole(null);
+
+		assertThat(refused("user", USERS).getMessage()).contains("sessionlayer.ca.vault.user-cert.key-id-pattern");
+	}
+
+	@Test
+	void aUserFacingRoleOnAServerWithOneKeyPerMountIsAdopted() {
+		vault.role = userRole(null);
+
+		assertThat(provision("user", USERS, "ecdsa-p256").config().caKind()).isEqualTo("user");
+		assertThat(vault.calls).contains("GET /v1/ssh-users/config/ca");
+	}
+
+	/**
+	 * OpenBao reports {@code issuer_ref}. A user-facing role floating on the
+	 * mount's default follows the default wherever it is moved - onto the session
+	 * CA's issuer included, which nodes trust - and no per-signature check catches
+	 * it, because users sign on it themselves.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = {"default", ""})
+	void aUserFacingRoleFloatingOnTheDefaultIssuerIsRefused(String issuerRef) {
+		vault.role = userRole(issuerRef);
+
+		assertThat(refused("user", USERS).getMessage()).contains("floats on the mount's default issuer")
+				.contains("issuer_ref");
+		assertThat(vault.calls).doesNotContain("GET /v1/ssh-users/config/ca");
+	}
+
+	/** An issuer name can be moved onto another issuer; only the id cannot. */
+	@Test
+	void aUserFacingRolePinnedByIssuerNameIsRefused() {
+		issuer("users", ISSUER_ID, (ECPublicKey) FakeVaultSshEngine.p256().getPublic());
+		vault.role = userRole("users");
+
+		assertThat(refused("user", USERS).getMessage()).contains("names its issuer by name").contains(ISSUER_ID);
+	}
+
+	@Test
+	void aUserFacingRolePinnedByIssuerIdIsAdoptedWithThatIssuersKey() {
+		ECPublicKey issuerKey = (ECPublicKey) FakeVaultSshEngine.p256().getPublic();
+		issuer(ISSUER_ID, ISSUER_ID, issuerKey);
+		vault.role = userRole(ISSUER_ID);
+
+		assertThat(provision("user", USERS, "ecdsa-p256").material().publicKey()).isEqualTo(issuerKey.getEncoded());
+	}
+
+	/**
+	 * Session and host roles may float: every certificate is checked against the
+	 * pinned key.
+	 */
+	@Test
+	void aSessionRoleMayNameItsIssuerByName() {
+		issuer("session", ISSUER_ID, (ECPublicKey) FakeVaultSshEngine.p256().getPublic());
+		vault.role = new VaultSshRole("ca", true, false, true, Duration.ofSeconds(120), Duration.ZERO, Map.of(),
+				Map.of(), "session", "");
+
+		assertThat(provision("session", REFERENCE, "ecdsa-p256").config().caKind()).isEqualTo("session");
 	}
 
 	@Test

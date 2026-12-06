@@ -267,6 +267,35 @@ class VaultCaCertSignerTest {
 		assertThat(refused.getCause()).isSameAs(vault.failure);
 	}
 
+	/**
+	 * Sealed, unreachable, slow, TLS-failing or failing Vault is an outage the
+	 * Gateway fails over and retries; a refusal or a certificate that fails a check
+	 * is not.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = {"UNREACHABLE", "TIMEOUT", "TLS", "UNAVAILABLE", "SERVER_ERROR"})
+	void anOutageIsRetryable(String kind) {
+		vault.failure = new VaultSshException(VaultSshException.Kind.valueOf(kind), -1, "outage");
+
+		assertThat(refused(innerLeg(Set.of("shell"))).retryable()).as(kind).isTrue();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"PERMISSION_DENIED", "REJECTED", "REDIRECTED", "MALFORMED_RESPONSE",
+			"CREDENTIALS_UNAVAILABLE"})
+	void aRefusalIsNotRetryable(String kind) {
+		vault.failure = new VaultSshException(VaultSshException.Kind.valueOf(kind), 400, "refused");
+
+		assertThat(refused(innerLeg(Set.of("shell"))).retryable()).as(kind).isFalse();
+	}
+
+	@Test
+	void aCertificateThatFailsACheckIsNotRetryable() {
+		vault.defaultExtensions = Map.of("permit-agent-forwarding", "");
+
+		assertThat(refused(innerLeg(Set.of("exec"))).retryable()).isFalse();
+	}
+
 	@Test
 	void aPrincipalWithACommaIsRefusedBeforeVaultIsCalled() {
 		CertificateParameters params = CertificateProfiles.innerLegSessionCert("s", "alice", "deploy,root", null,

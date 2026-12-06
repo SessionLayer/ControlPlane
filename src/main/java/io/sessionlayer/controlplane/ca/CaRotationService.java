@@ -6,6 +6,7 @@ import io.sessionlayer.controlplane.data.runtime.CaKeyMaterialRepository;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeoutException;
 import org.springframework.beans.factory.annotation.Value;
@@ -90,12 +91,26 @@ public class CaRotationService {
 			super("the incoming key for the '" + kind + "' CA is already trusted as the '" + otherKind
 					+ "' CA's key; every CA kind needs its own key (for Vault, its own mount)");
 		}
+
+		public KeyBacksAnotherKind(String kind, String otherKind, String container) {
+			super("the incoming key for the '" + kind + "' CA is in " + container + ", which already holds the '"
+					+ otherKind + "' CA's key; every CA kind needs its own key (for Vault, its own mount)");
+		}
+	}
+
+	/** A trusted CA key as an authorized-key line, and the backend holding it. */
+	public record TrustedCa(String authorizedKey, String backend) {
 	}
 
 	public Mono<List<String>> trustedCaKeys(String kind) {
+		return trustedCas(kind).map(cas -> cas.stream().map(TrustedCa::authorizedKey).toList());
+	}
+
+	public Mono<List<TrustedCa>> trustedCas(String kind) {
 		return caConfigs.findByCaKind(kind).filter(c -> TRUSTED_STATES.contains(c.rotationState()))
 				.concatMap(config -> caKeyMaterials.findByCaConfigId(config.id())
-						.map(material -> localCaFactory.publicAuthorizedKey(config, material)))
+						.map(material -> new TrustedCa(localCaFactory.publicAuthorizedKey(config, material),
+								config.backend())))
 				.collectList();
 	}
 
@@ -133,14 +148,39 @@ public class CaRotationService {
 		return tx.transactional(body).single();
 	}
 
+	/**
+	 * Refuses an incoming key that a CA of another kind already trusts - the same
+	 * key bytes, or the same key container (a Vault mount, whose issuers can be
+	 * swapped underneath a role). Checked in both directions, since whichever kind
+	 * is adopted second is the one that arrives here.
+	 */
 	private Mono<Void> requireNotTrustedForAnotherKind(CaKeyProvisioner.Provisioned provisioned) {
-		String kind = provisioned.config().caKind();
+		CaConfig incoming = provisioned.config();
+		String kind = incoming.caKind();
 		byte[] publicKey = provisioned.material().publicKey();
+		Optional<String> container = containerOf(incoming);
 		return caConfigs.findAll()
 				.filter(other -> !kind.equals(other.caKind()) && TRUSTED_STATES.contains(other.rotationState()))
-				.concatMap(other -> caKeyMaterials.findByCaConfigId(other.id())
-						.filter(material -> Arrays.equals(material.publicKey(), publicKey)).map(material -> other))
-				.next().flatMap(other -> Mono.error(new KeyBacksAnotherKind(kind, other.caKind())));
+				.concatMap(other -> {
+					if (container.isPresent() && other.backend().equals(incoming.backend())
+							&& container.equals(containerOf(other))) {
+						return Mono.just(new KeyBacksAnotherKind(kind, other.caKind(), container.get()));
+					}
+					return caKeyMaterials.findByCaConfigId(other.id())
+							.filter(material -> Arrays.equals(material.publicKey(), publicKey))
+							.map(material -> new KeyBacksAnotherKind(kind, other.caKind()));
+				}).next().flatMap(Mono::error);
+	}
+
+	private Optional<String> containerOf(CaConfig config) {
+		try {
+			return provisioners.stream().filter(p -> config.backend().equals(p.backend())).findFirst()
+					.flatMap(p -> p.keyContainer(config.keyReference()));
+		} catch (RuntimeException unparseable) {
+			// A stored reference this build cannot parse names no container it could
+			// compare; the key-bytes check still applies.
+			return Optional.empty();
+		}
 	}
 
 	public Mono<CaConfig> beginRotation(String kind, String newName, String backend, String keyReference,

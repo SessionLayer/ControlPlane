@@ -9,6 +9,7 @@ import io.sessionlayer.controlplane.data.config.CaConfig;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterial;
 import java.security.interfaces.ECPublicKey;
 import java.time.Duration;
+import java.util.Optional;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -40,10 +41,24 @@ public class VaultSshCaProvisioner implements CaKeyProvisioner {
 
 	private static final Pattern KEY_TYPE_NAME = Pattern.compile("[a-z0-9@.-]{1,64}");
 
-	private final VaultSshSignerFactory factory;
+	private static final Pattern ISSUER_ID = Pattern.compile("[0-9a-fA-F-]{1,64}");
 
-	public VaultSshCaProvisioner(VaultSshSignerFactory factory) {
+	private final VaultSshSignerFactory factory;
+	private final VaultUserCertIdentity userCertIdentity;
+
+	public VaultSshCaProvisioner(VaultSshSignerFactory factory, VaultUserCertIdentity userCertIdentity) {
 		this.factory = factory;
+		this.userCertIdentity = userCertIdentity;
+	}
+
+	/**
+	 * A Vault mount holds the keys of every role on it, and on OpenBao its default
+	 * issuer can be moved between them, so the mount is the unit that must never
+	 * back two CA kinds.
+	 */
+	@Override
+	public Optional<String> keyContainer(String keyReference) {
+		return Optional.of("Vault mount '" + VaultSshKeyReference.parse(keyReference).mount() + "'");
 	}
 
 	@Override
@@ -61,12 +76,29 @@ public class VaultSshCaProvisioner implements CaKeyProvisioner {
 		VaultSshRole role = read(reference, "read the role " + reference.canonical(),
 				() -> engine.readRole(reference.mount(), reference.role()));
 		requireFit(role, request.caKind(), reference);
+		if ("user".equals(request.caKind()) && !userCertIdentity.configured()) {
+			throw new KeyRefused("a user-facing CA on Vault needs sessionlayer.ca.vault.user-cert.key-id-pattern:"
+					+ " the key id of a certificate a user obtains from Vault is mapped to an identity through it,"
+					+ " never taken verbatim");
+		}
 		String issuer = role.pinnedIssuer();
-		String caKeyLine = issuer == null
-				? read(reference, "read the CA key of mount " + reference.mount(),
-						() -> engine.caPublicKeyLine(reference.mount()))
-				: read(reference, "read the CA key of the role's issuer",
-						() -> engine.issuerPublicKeyLine(reference.mount(), issuer));
+		String caKeyLine;
+		if (issuer == null) {
+			caKeyLine = read(reference, "read the CA key of mount " + reference.mount(),
+					() -> engine.caPublicKeyLine(reference.mount()));
+		} else {
+			VaultSshEngine.Issuer pinned = read(reference, "read the role's issuer",
+					() -> engine.readIssuer(reference.mount(), issuer));
+			if ("user".equals(request.caKind()) && !issuer.equals(pinned.id())) {
+				// An issuer NAME can be moved onto another issuer of the mount - such as
+				// the session CA's - so only the id pins a user-facing role's key.
+				throw new KeyRefused("the Vault role " + reference.canonical() + " names its issuer by name; pin"
+						+ " issuer_ref to the issuer's id"
+						+ (ISSUER_ID.matcher(pinned.id()).matches() ? " (" + pinned.id() + ")" : "")
+						+ ", which cannot be moved to another issuer");
+			}
+			caKeyLine = pinned.publicKeyLine();
+		}
 		ECPublicKey caKey = parseCaKey(caKeyLine, keyType, reference);
 
 		CaConfig config = CaConfig.create(request.caName(), request.caKind(), backend(), reference.canonical(),
@@ -130,12 +162,25 @@ public class VaultSshCaProvisioner implements CaKeyProvisioner {
 			}
 			case "user" -> {
 				require(role.allowUserCertificates(), name + " must set allow_user_certificates=true");
-				// The user-certificate resolver takes the certificate's key id as the
-				// SessionLayer identity. A role that lets the requester choose the key id
+				// The user-certificate resolver derives the SessionLayer identity from the
+				// certificate's key id. A role that lets the requester choose the key id
 				// lets anyone who may sign on it claim any identity.
-				require(!role.allowUserKeyIds(), name + " sets allow_user_key_ids=true, which lets whoever signs"
-						+ " on it choose the key id - the identity the Control Plane resolves - so any user could"
-						+ " claim any identity: set allow_user_key_ids=false and derive the key id with key_id_format");
+				require(!role.allowUserKeyIds(),
+						name + " sets allow_user_key_ids=true, which lets whoever signs"
+								+ " on it choose the key id - which the Control Plane maps to an identity - so any user"
+								+ " could claim any identity: set allow_user_key_ids=false and derive the key id with"
+								+ " key_id_format");
+				require(!role.keyIdFormat().isBlank(),
+						name + " has no key_id_format, so Vault gives every"
+								+ " certificate a per-request key id that names no one: set key_id_format, for example"
+								+ " {{token_display_name}}");
+				// Users sign on this role themselves, so no per-signature check binds it to
+				// the pinned key. A role floating on the mount's default issuer moves to
+				// whichever issuer the default is moved to - the session CA's included.
+				require(!role.serverHasIssuers() || role.pinnedIssuer() != null,
+						name + " floats on the mount's"
+								+ " default issuer, which can be moved to another issuer at any time: pin issuer_ref to"
+								+ " the issuer's id");
 			}
 			default -> throw new KeyRefused("a vault CA can back only the user, session and host kinds");
 		}

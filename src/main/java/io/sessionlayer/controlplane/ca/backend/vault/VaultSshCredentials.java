@@ -5,11 +5,16 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
@@ -32,6 +37,8 @@ import tools.jackson.databind.node.ObjectNode;
  * from the server can be scrubbed of them before it is kept anywhere.
  */
 abstract sealed class VaultSshCredentials {
+
+	private static final Logger LOG = LoggerFactory.getLogger(VaultSshCredentials.class);
 
 	private static final int MAX_CREDENTIAL_FILE_BYTES = 16 * 1024;
 
@@ -227,11 +234,19 @@ abstract sealed class VaultSshCredentials {
 	/**
 	 * A credential re-read from a file on every use. The path is configuration and
 	 * may be named in a message; the content never is.
+	 *
+	 * <p>
+	 * A file any local user can read is refused: the token in it is the Control
+	 * Plane's authority to sign certificates. A group-readable file is used with a
+	 * warning, once, since that is Vault Agent's default sink mode ({@code 0640})
+	 * and the group may be the agent's own; {@code 0600} or {@code 0400} is
+	 * recommended. On a filesystem without POSIX permissions nothing is checked.
 	 */
 	static final class FileValue implements CredentialValue {
 
 		private final Path path;
 		private final String property;
+		private final AtomicBoolean warnedGroupReadable = new AtomicBoolean();
 		private volatile String last;
 
 		FileValue(Path path, String property) {
@@ -241,6 +256,7 @@ abstract sealed class VaultSshCredentials {
 
 		@Override
 		public String read() {
+			requirePrivate();
 			String value;
 			try (InputStream in = Files.newInputStream(path)) {
 				byte[] content = in.readNBytes(MAX_CREDENTIAL_FILE_BYTES + 1);
@@ -265,6 +281,29 @@ abstract sealed class VaultSshCredentials {
 		public List<String> lastRead() {
 			String value = last;
 			return value == null ? List.of() : List.of(value);
+		}
+
+		private void requirePrivate() {
+			Set<PosixFilePermission> permissions;
+			try {
+				permissions = Files.getPosixFilePermissions(path);
+			} catch (UnsupportedOperationException notPosix) {
+				return;
+			} catch (IOException unreadable) {
+				// Reported by the read that follows, with the same message as any other
+				// unreadable credential file.
+				return;
+			}
+			if (permissions.contains(PosixFilePermission.OTHERS_READ)) {
+				throw new VaultSshException(VaultSshException.Kind.CREDENTIALS_UNAVAILABLE, -1,
+						"the file named by " + property + " (" + path + ") is readable by every local user;"
+								+ " restrict it to 0600 or 0400 (for a Kubernetes secret volume, defaultMode 0400)");
+			}
+			if (permissions.contains(PosixFilePermission.GROUP_READ)
+					&& warnedGroupReadable.compareAndSet(false, true)) {
+				LOG.warn("the file named by {} ({}) is group-readable; every member of its group can read the Vault"
+						+ " credential in it. 0600 or 0400 is recommended.", property, path);
+			}
 		}
 	}
 

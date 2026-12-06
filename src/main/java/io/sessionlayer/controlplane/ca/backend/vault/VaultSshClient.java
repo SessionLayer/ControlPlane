@@ -103,13 +103,15 @@ public final class VaultSshClient implements VaultSshEngine, AutoCloseable {
 	}
 
 	@Override
-	public String issuerPublicKeyLine(String mount, String issuerRef) {
+	public Issuer readIssuer(String mount, String issuerRef) {
 		if (!VaultSshProperties.PATH_SEGMENT.matcher(issuerRef).matches()) {
 			throw new VaultSshException(Kind.MALFORMED_RESPONSE, 200,
 					"the role names an issuer reference that is not a single path segment");
 		}
 		String path = mount + "/issuer/" + issuerRef;
-		return requiredText(authenticated("GET", path, null).path("data"), "public_key", "GET /v1/" + path);
+		JsonNode data = authenticated("GET", path, null).path("data");
+		return new Issuer(requiredText(data, "issuer_id", "GET /v1/" + path),
+				requiredText(data, "public_key", "GET /v1/" + path));
 	}
 
 	@Override
@@ -124,7 +126,8 @@ public final class VaultSshClient implements VaultSshEngine, AutoCloseable {
 				seconds(data.path("not_before_duration"), "not_before_duration", path),
 				seconds(data.path("max_ttl"), "max_ttl", path), stringMap(data.path("default_extensions")),
 				stringMap(data.path("default_critical_options")),
-				data.path("issuer_ref").isString() ? data.path("issuer_ref").asString() : null);
+				data.path("issuer_ref").isString() ? data.path("issuer_ref").asString() : null,
+				data.path("key_id_format").asString(""));
 	}
 
 	@Override

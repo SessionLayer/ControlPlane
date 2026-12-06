@@ -90,6 +90,18 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 
 	private boolean sealed;
 
+	protected CaConfigService caConfigService() {
+		return caConfigService;
+	}
+
+	protected CaConfigRepository caConfigs() {
+		return caConfigs;
+	}
+
+	protected CaRotationService caRotation() {
+		return caRotation;
+	}
+
 	protected abstract VaultDevServer vault();
 
 	protected abstract RecordingVaultProxy proxy();
@@ -103,6 +115,8 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 		registry.add("sessionlayer.ca.vault.auth.method", () -> "approle");
 		registry.add("sessionlayer.ca.vault.auth.approle.role-id", vault::appRoleId);
 		registry.add("sessionlayer.ca.vault.auth.approle.secret-id-file", secretIdFile::toString);
+		// Only userpass logins name a person here; the capture is the user name.
+		registry.add("sessionlayer.ca.vault.user-cert.key-id-pattern", () -> "^userpass-(.+)$");
 	}
 
 	static Path tempDirectory() {
@@ -143,18 +157,18 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 		}
 	}
 
-	private String sessionMount() {
+	protected String sessionMount() {
 		String mount = vault().mountSshCa("ssh-session", "ec", 256);
 		vault().writeRole(mount, "session", vault().sessionRole());
 		return mount;
 	}
 
-	private CaConfig adopt(String kind, String keyReference) {
+	protected CaConfig adopt(String kind, String keyReference) {
 		CaConfig active = caConfigs.findByCaKindAndRotationState(kind, "active").block();
 		return caConfigService.rotate(active.id(), ACTOR, "vault", keyReference, "ecdsa-p256").block();
 	}
 
-	private ApiProblemException adoptionRefused(String kind, String keyReference, String algorithm) {
+	protected ApiProblemException adoptionRefused(String kind, String keyReference, String algorithm) {
 		CaConfig before = caConfigs.findByCaKindAndRotationState(kind, "active").block();
 		long rows = caConfigs.count().block();
 		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
@@ -165,7 +179,7 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 		return problem;
 	}
 
-	private static byte[] blobOf(String authorizedKeyLine) {
+	protected static byte[] blobOf(String authorizedKeyLine) {
 		return Base64.getDecoder().decode(authorizedKeyLine.trim().split("\\s+")[1]);
 	}
 
@@ -261,7 +275,7 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 	@Test
 	void aUserCertificateTheUserObtainedFromAVaultBackedUserCaResolvesAsTheirIdentity() {
 		String usersMount = vault().mountSshCa("ssh-users", "ec", 256);
-		vault().writeRole(usersMount, "users", vault().userRole());
+		vault().writeRole(usersMount, "users", vault().userRole(usersMount));
 		adopt("user", usersMount + "/roles/users");
 		String user = "heidi" + unique();
 		String userToken = vault().loginUser(user, usersMount, "users");
@@ -275,8 +289,8 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 
 		ResolvedIdentity resolved = resolveUserCert(userCert);
 		assertThat(resolved.getResolved()).isTrue();
-		assertThat(resolved.getIdentity()).as("Vault derived the key id from the user's token")
-				.isEqualTo("userpass-" + user);
+		assertThat(resolved.getIdentity()).as("the capture of ^userpass-(.+)$ over Vault's key id userpass-%s", user)
+				.isEqualTo(user);
 		assertThat(resolved.getPrincipalsList()).containsExactly(user);
 
 		// The identity is Vault's to assign: a user cannot name another one.
@@ -291,13 +305,48 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 	}
 
 	/**
-	 * The resolver takes the key id as the identity, so a user-facing role that
-	 * lets the requester choose it would let any user claim any identity.
+	 * Every holder of one AppRole signs with the key id {@code approle}, and a
+	 * plain token's is {@code token}: neither names a person, and the operator's
+	 * pattern admits neither. Vault signs all three certificates; none resolves.
+	 */
+	@Test
+	void vaultSignedCertificatesWhoseKeyIdNamesNoOneDoNotResolve() {
+		String usersMount = vault().mountSshCa("ssh-users", "ec", 256);
+		ObjectNode role = vault().userRole(usersMount);
+		role.put("allowed_users", "*");
+		role.put("allowed_users_template", false);
+		vault().writeRole(usersMount, "users", role);
+		adopt("user", usersMount + "/roles/users");
+		long refusedBefore = refusedResolutions();
+
+		for (String token : List.of(vault().appRoleToken(usersMount, "users"),
+				vault().appRoleToken(usersMount, "users"), vault().plainToken(usersMount, "users"))) {
+			VaultDevServer.Response issued = vault().signAs(token, usersMount, "users",
+					SshEcdsaPublicKeys.toAuthorizedKey((ECPublicKey) MtlsTestSupport.generateEcKeyPair().getPublic(),
+							CaKeyType.ECDSA_NISTP256, null),
+					"deploy", null);
+			assertThat(issued.status()).isEqualTo(200);
+			byte[] certificate = blobOf(issued.body().path("data").path("signed_key").asString());
+
+			assertThat(resolveUserCert(certificate).getResolved()).as("a key id naming no one").isFalse();
+		}
+		assertThat(refusedResolutions() - refusedBefore).isEqualTo(3L);
+	}
+
+	private long refusedResolutions() {
+		return db.sql("SELECT count(*) FROM runtime.audit_event WHERE action = 'usercert.resolve' AND "
+				+ "outcome = 'denied' AND detail->>'reason' IN ('vault_key_id_generic', 'vault_key_id_unmapped')")
+				.map(row -> row.get(0, Long.class)).one().block();
+	}
+
+	/**
+	 * A user-facing role that lets the requester choose the key id would let any
+	 * user claim any identity the pattern admits.
 	 */
 	@Test
 	void aUserFacingRoleThatLetsTheRequesterChooseTheKeyIdIsRefused() {
 		String usersMount = vault().mountSshCa("ssh-users", "ec", 256);
-		ObjectNode role = vault().userRole();
+		ObjectNode role = vault().userRole(usersMount);
 		role.put("allow_user_key_ids", true);
 		vault().writeRole(usersMount, "users", role);
 
@@ -316,12 +365,30 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 	void theSessionCasMountCannotAlsoBackTheUserFacingCa() {
 		String mount = sessionMount();
 		adopt("session", mount + "/roles/session");
-		vault().writeRole(mount, "users", vault().userRole());
+		vault().writeRole(mount, "users", vault().userRole(mount));
 
 		ApiProblemException problem = adoptionRefused("user", mount + "/roles/users", "ecdsa-p256");
 
 		assertThat(problem.type()).isEqualTo(ApiProblemType.CONFLICT);
-		assertThat(problem.getMessage()).contains("'session' CA's key");
+		assertThat(problem.getMessage()).contains("Vault mount '" + mount + "'")
+				.contains("already holds the 'session' CA's key");
+	}
+
+	/**
+	 * The other direction: the session CA cannot be rotated onto the user-facing
+	 * CA's mount.
+	 */
+	@Test
+	void theUserFacingCasMountCannotAlsoBackTheSessionCa() {
+		String usersMount = vault().mountSshCa("ssh-users", "ec", 256);
+		vault().writeRole(usersMount, "users", vault().userRole(usersMount));
+		adopt("user", usersMount + "/roles/users");
+		vault().writeRole(usersMount, "session", vault().sessionRole());
+
+		ApiProblemException problem = adoptionRefused("session", usersMount + "/roles/session", "ecdsa-p256");
+
+		assertThat(problem.type()).isEqualTo(ApiProblemType.CONFLICT);
+		assertThat(problem.getMessage()).contains("already holds the 'user' CA's key");
 	}
 
 	@Test
@@ -383,7 +450,7 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 		vault().seal();
 		sealed = true;
 
-		assertSigningRefused(gateway, List.of("shell"));
+		assertSigningUnavailable(gateway, List.of("shell"));
 		assertThat(caConfigs.findByCaKindAndRotationState("session", "active").block().backend()).isEqualTo("vault");
 
 		vault().unseal();
@@ -399,11 +466,11 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 		EnrolledGateway gateway = enroll("gw-vault-down-" + unique());
 
 		proxy().mode(RecordingVaultProxy.Mode.DROP);
-		assertSigningRefused(gateway, List.of("shell"));
+		assertSigningUnavailable(gateway, List.of("shell"));
 
 		proxy().mode(RecordingVaultProxy.Mode.HANG);
 		long started = System.nanoTime();
-		assertSigningRefused(gateway, List.of("shell"));
+		assertSigningUnavailable(gateway, List.of("shell"));
 		assertThat(Duration.ofNanos(System.nanoTime() - started)).as("bounded by sessionlayer.ca.vault.timeout")
 				.isLessThan(VAULT_TIMEOUT.plusSeconds(8));
 	}
@@ -514,17 +581,33 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 		return MtlsTestSupport.opensshPublicKeyBlob((ECPublicKey) MtlsTestSupport.generateEcKeyPair().getPublic());
 	}
 
+	/**
+	 * Vault refused, or returned a certificate that failed a check: not retried.
+	 */
 	private void assertSigningRefused(EnrolledGateway gateway, List<String> capabilities) {
+		assertSigningFailsClosed(gateway, capabilities, Status.Code.FAILED_PRECONDITION,
+				"certificate authority refused to sign", "ca_signing_failed");
+	}
+
+	/** Vault sealed, unreachable or hung: an outage the Gateway fails over on. */
+	private void assertSigningUnavailable(EnrolledGateway gateway, List<String> capabilities) {
+		assertSigningFailsClosed(gateway, capabilities, Status.Code.UNAVAILABLE, "certificate authority unavailable",
+				"ca_unavailable");
+	}
+
+	private void assertSigningFailsClosed(EnrolledGateway gateway, List<String> capabilities, Status.Code code,
+			String description, String auditReason) {
 		String token = signingToken(gateway, UUID.randomUUID(), capabilities);
 		StatusRuntimeException refused = catchThrowableOfType(StatusRuntimeException.class,
 				() -> signSessionCertificate(gateway, token, innerKeyBlob(), null));
 		assertThat(refused).as("signing must fail closed").isNotNull();
-		assertThat(refused.getStatus().getCode()).isEqualTo(Status.Code.FAILED_PRECONDITION);
-		assertThat(refused.getStatus().getDescription()).isEqualTo("certificate authority refused to sign");
+		assertThat(refused.getStatus().getCode()).isEqualTo(code);
+		assertThat(refused.getStatus().getDescription()).isEqualTo(description);
 		Long denied = db
 				.sql("SELECT count(*) FROM runtime.audit_event WHERE action = 'session.sign' "
-						+ "AND outcome = 'denied' AND actor = :actor AND detail->>'reason' = 'ca_signing_failed'")
-				.bind("actor", gateway.gatewayId().toString()).map(row -> row.get(0, Long.class)).one().block();
+						+ "AND outcome = 'denied' AND actor = :actor AND detail->>'reason' = :reason")
+				.bind("actor", gateway.gatewayId().toString()).bind("reason", auditReason)
+				.map(row -> row.get(0, Long.class)).one().block();
 		assertThat(denied).as("the refusal is audited").isPositive();
 	}
 
@@ -536,7 +619,7 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 		return response.body().path("data").path("signed_key").asString();
 	}
 
-	private ResolvedIdentity resolveUserCert(byte[] blob) {
+	protected ResolvedIdentity resolveUserCert(byte[] blob) {
 		EnrolledGateway gateway = enroll("gw-vault-outer-" + unique());
 		SslContext ssl = MtlsTestSupport.clientSslContext(caCertificate(), gateway.certificate(),
 				gateway.keyPair().getPrivate());
@@ -565,7 +648,7 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 		}
 	}
 
-	private static String unique() {
+	protected static String unique() {
 		return UUID.randomUUID().toString().substring(0, 8);
 	}
 

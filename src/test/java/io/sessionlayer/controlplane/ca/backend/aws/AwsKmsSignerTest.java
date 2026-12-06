@@ -20,8 +20,15 @@ import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import software.amazon.awssdk.awscore.exception.AwsErrorDetails;
 import software.amazon.awssdk.core.SdkBytes;
+import software.amazon.awssdk.core.exception.ApiCallTimeoutException;
+import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.services.kms.KmsClient;
+import software.amazon.awssdk.services.kms.model.DependencyTimeoutException;
+import software.amazon.awssdk.services.kms.model.DisabledException;
+import software.amazon.awssdk.services.kms.model.KmsException;
+import software.amazon.awssdk.services.kms.model.KmsInternalException;
 import software.amazon.awssdk.services.kms.model.KmsInvalidStateException;
 import software.amazon.awssdk.services.kms.model.MessageType;
 import software.amazon.awssdk.services.kms.model.SignRequest;
@@ -261,5 +268,51 @@ class AwsKmsSignerTest {
 		assertThatThrownBy(() -> signer.signDigestDer(digest32())).isInstanceOf(KmsSigningException.class)
 				.hasMessageContaining(KEY.redacted()).hasMessageContaining("KmsInvalidStateException")
 				.hasMessageNotContaining("secret-detail").hasCauseInstanceOf(KmsInvalidStateException.class);
+	}
+
+	/**
+	 * KMS never answered, or answered that it is throttling or failing: an outage
+	 * the Gateway fails over and retries. A disabled key, a key pending deletion or
+	 * a denied policy is a refusal and is not retried.
+	 */
+	@Test
+	void kmsOutagesAreRetryableAndRefusalsAreNot() {
+		assertThat(KmsSigningException.retryable(SdkClientException.create("Unable to execute HTTP request"))).isTrue();
+		assertThat(KmsSigningException.retryable(ApiCallTimeoutException.create(10_000))).isTrue();
+		assertThat(KmsSigningException
+				.retryable(KmsInternalException.builder().statusCode(500).message("internal").build())).isTrue();
+		assertThat(KmsSigningException
+				.retryable(DependencyTimeoutException.builder().statusCode(503).message("slow").build())).isTrue();
+		assertThat(KmsSigningException.retryable(KmsException.builder().statusCode(400)
+				.awsErrorDetails(AwsErrorDetails.builder().errorCode("ThrottlingException").build()).build())).isTrue();
+
+		assertThat(KmsSigningException
+				.retryable(KmsInvalidStateException.builder().statusCode(400).message("pending").build())).isFalse();
+		assertThat(KmsSigningException.retryable(DisabledException.builder().statusCode(400).message("x").build()))
+				.isFalse();
+		assertThat(KmsSigningException.retryable(KmsException.builder().statusCode(400)
+				.awsErrorDetails(AwsErrorDetails.builder().errorCode("AccessDeniedException").build()).build()))
+				.isFalse();
+	}
+
+	@Test
+	void anUnreachableKmsMakesTheSigningFailureRetryable() {
+		KmsClient kms = mock(KmsClient.class);
+		when(kms.sign(any(SignRequest.class))).thenThrow(SdkClientException.create("connect timed out"));
+		AwsKmsSigner signer = new AwsKmsSigner(kms, (ECPublicKey) ecKeyPair().getPublic(), KEY);
+
+		KmsSigningException failure = org.assertj.core.api.Assertions.catchThrowableOfType(KmsSigningException.class,
+				() -> signer.signDigestDer(digest32()));
+
+		assertThat(failure.retryable()).isTrue();
+	}
+
+	@Test
+	void aSignatureThatFailsVerificationIsNotRetryable() throws Exception {
+		KmsSigningException failure = org.assertj.core.api.Assertions.catchThrowableOfType(KmsSigningException.class,
+				() -> new AwsKmsSigner(mock(KmsClient.class), (ECPublicKey) ecKeyPair().getPublic(), KEY)
+						.signDigestDer(new byte[10]));
+
+		assertThat(failure.retryable()).isFalse();
 	}
 }

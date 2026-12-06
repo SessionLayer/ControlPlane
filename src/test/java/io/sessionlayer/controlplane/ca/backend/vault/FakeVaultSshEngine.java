@@ -62,7 +62,8 @@ public final class FakeVaultSshEngine implements VaultSshEngine {
 	public RuntimeException failure;
 	public VaultSshRole role = sessionRole();
 	public String caKeyLineOverride;
-	public final Map<String, String> issuerKeys = new HashMap<>();
+	/** Issuers by id or name; each value is {@code [id, publicKeyLine]}. */
+	public final Map<String, String[]> issuers = new HashMap<>();
 
 	public static KeyPair p256() {
 		try {
@@ -77,7 +78,7 @@ public final class FakeVaultSshEngine implements VaultSshEngine {
 	/** The role settings the documentation prescribes for the session CA. */
 	public static VaultSshRole sessionRole() {
 		return new VaultSshRole("ca", true, false, true, Duration.ofSeconds(120), Duration.ZERO, Map.of(), Map.of(),
-				null);
+				null, "");
 	}
 
 	public ECPublicKey caPublicKey() {
@@ -94,10 +95,11 @@ public final class FakeVaultSshEngine implements VaultSshEngine {
 	}
 
 	@Override
-	public String issuerPublicKeyLine(String mount, String issuerRef) {
+	public Issuer readIssuer(String mount, String issuerRef) {
 		calls.add("GET /v1/" + mount + "/issuer/" + issuerRef);
 		throwIfFailing();
-		return issuerKeys.get(issuerRef);
+		String[] issuer = issuers.get(issuerRef);
+		return new Issuer(issuer[0], issuer[1]);
 	}
 
 	@Override

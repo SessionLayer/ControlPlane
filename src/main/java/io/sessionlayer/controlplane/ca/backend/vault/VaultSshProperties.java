@@ -52,6 +52,8 @@ public class VaultSshProperties {
 
 	private final Auth auth = new Auth();
 
+	private final UserCert userCert = new UserCert();
+
 	public boolean isEnabled() {
 		return enabled;
 	}
@@ -98,6 +100,44 @@ public class VaultSshProperties {
 
 	public Auth getAuth() {
 		return auth;
+	}
+
+	public UserCert getUserCert() {
+		return userCert;
+	}
+
+	/**
+	 * How a user certificate from a Vault-backed user-facing CA maps to a
+	 * SessionLayer identity: see {@link VaultUserCertIdentity}. Required before a
+	 * user-facing CA can be adopted onto Vault.
+	 */
+	public static class UserCert {
+
+		/**
+		 * Anchored ({@code ^...$}) pattern over the certificate's key id with exactly
+		 * one capture group, the identity. {@code ^oidc-(.+)$} maps Vault OIDC logins
+		 * to the identity a Control Plane OIDC sign-in yields.
+		 */
+		private String keyIdPattern;
+
+		/** Prepended to the captured identity; empty by default. */
+		private String identityPrefix = "";
+
+		public String getKeyIdPattern() {
+			return keyIdPattern;
+		}
+
+		public void setKeyIdPattern(String keyIdPattern) {
+			this.keyIdPattern = keyIdPattern;
+		}
+
+		public String getIdentityPrefix() {
+			return identityPrefix;
+		}
+
+		public void setIdentityPrefix(String identityPrefix) {
+			this.identityPrefix = identityPrefix;
+		}
 	}
 
 	public static class Tls {
@@ -213,6 +253,16 @@ public class VaultSshProperties {
 	 */
 	@PostConstruct
 	void validate() {
+		// Checked even when the backend is disabled: a Vault-backed user-facing CA
+		// adopted earlier is still trusted, and its certificates resolve through it.
+		if (present(userCert.keyIdPattern)) {
+			VaultUserCertIdentity.compile(userCert.keyIdPattern);
+		}
+		String prefix = userCert.identityPrefix == null ? "" : userCert.identityPrefix;
+		if (prefix.length() > 64 || prefix.chars().anyMatch(c -> c <= 0x20 || c == 0x7f)) {
+			throw new IllegalStateException(PREFIX + "user-cert.identity-prefix must be at most 64 characters with"
+					+ " no whitespace or control characters");
+		}
 		if (!enabled) {
 			return;
 		}

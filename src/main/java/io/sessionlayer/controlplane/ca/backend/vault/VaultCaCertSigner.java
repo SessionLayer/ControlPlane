@@ -131,10 +131,11 @@ public final class VaultCaCertSigner implements SshCertSigner {
 	}
 
 	/**
-	 * Vault was reached and did not produce a certificate this Control Plane will
-	 * hand out: it refused, was sealed or unreachable, or returned one that failed
-	 * a check. The message names the key reference and a fixed reason; Vault's own
-	 * error text, scrubbed of credentials, stays in the cause for the log.
+	 * Vault did not produce a certificate this Control Plane will hand out: it was
+	 * sealed, unreachable, slow or failing (retryable), or it refused or returned
+	 * one that failed a check (not retryable). The message names the key reference
+	 * and a fixed reason; Vault's own error text, scrubbed of credentials, stays in
+	 * the cause for the log.
 	 */
 	public static final class VaultSigningException extends CaSigningFailedException {
 
@@ -143,7 +144,19 @@ public final class VaultCaCertSigner implements SshCertSigner {
 		}
 
 		VaultSigningException(VaultSshKeyReference reference, VaultSshException cause) {
-			super("Vault signing failed for '" + reference.canonical() + "': " + describe(cause), cause);
+			super("Vault signing failed for '" + reference.canonical() + "': " + describe(cause), cause,
+					retryable(cause.kind()));
+		}
+
+		/**
+		 * An outage - nothing answered, or Vault answered that it cannot serve (sealed
+		 * or standby, 5xx) - rather than a refusal of this request.
+		 */
+		static boolean retryable(VaultSshException.Kind kind) {
+			return switch (kind) {
+				case UNREACHABLE, TIMEOUT, TLS, UNAVAILABLE, SERVER_ERROR -> true;
+				case PERMISSION_DENIED, REJECTED, REDIRECTED, MALFORMED_RESPONSE, CREDENTIALS_UNAVAILABLE -> false;
+			};
 		}
 
 		private static String describe(VaultSshException cause) {

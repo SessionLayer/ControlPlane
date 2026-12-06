@@ -16,6 +16,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
@@ -26,6 +27,8 @@ import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -141,7 +144,21 @@ class VaultSshClientTest {
 		VaultSshRole role = client().readRole("ssh-session", "session");
 
 		assertThat(role).isEqualTo(new VaultSshRole("ca", true, false, true, Duration.ofSeconds(120), Duration.ZERO,
-				Map.of("permit-pty", ""), Map.of(), "default"));
+				Map.of("permit-pty", ""), Map.of(), "default", ""));
+	}
+
+	/** An OpenBao issuer, read by name: the id it returns is what cannot move. */
+	@Test
+	void readsAnIssuersIdAndKey() {
+		stub = VaultStub.http().json("GET", "/v1/ssh/issuer/users", 200,
+				"{\"data\":{\"issuer_id\":"
+						+ "\"10e51203-2eaa-bbac-c1ca-cbc947dd0fb2\",\"issuer_name\":\"users\",\"public_key\":\""
+						+ CA_LINE.replace("\n", "\\n") + "\"}}");
+
+		VaultSshEngine.Issuer issuer = client().readIssuer("ssh", "users");
+
+		assertThat(issuer.id()).isEqualTo("10e51203-2eaa-bbac-c1ca-cbc947dd0fb2");
+		assertThat(issuer.publicKeyLine()).isEqualTo(CA_LINE);
 	}
 
 	@Test
@@ -351,6 +368,7 @@ class VaultSshClientTest {
 	void aTokenFileIsReadOnEveryCallAndARotatedTokenIsRetried() throws IOException {
 		Path tokenFile = temp.resolve("token");
 		Files.writeString(tokenFile, "test-token.first-token-value\n");
+		Files.setPosixFilePermissions(tokenFile, PosixFilePermissions.fromString("rw-------"));
 		stub = VaultStub.http().on("GET", "/v1/ssh/config/ca", (exchange, request) -> {
 			if ("test-token.second-token-value".equals(request.header("X-Vault-Token"))) {
 				VaultStub.respond(exchange, 200, caResponse());
@@ -369,6 +387,63 @@ class VaultSshClientTest {
 
 		assertThat(stub.requests).extracting(request -> request.header("X-Vault-Token"))
 				.containsExactly("test-token.first-token-value", "test-token.second-token-value");
+	}
+
+	/**
+	 * The token in the file is the Control Plane's authority to sign: a file any
+	 * local user can read is refused before it is read or sent.
+	 */
+	@Test
+	void aWorldReadableTokenFileIsRefused() throws IOException {
+		Path tokenFile = temp.resolve("token");
+		Files.writeString(tokenFile, "test-token.world-readable\n");
+		Files.setPosixFilePermissions(tokenFile, PosixFilePermissions.fromString("rw-r--r--"));
+		stub = VaultStub.http().json("GET", "/v1/ssh/config/ca", 200, caResponse());
+
+		VaultSshException failure = failure(() -> client(properties -> {
+			properties.getAuth().setToken(null);
+			properties.getAuth().setTokenFile(tokenFile.toString());
+		}).caPublicKeyLine("ssh"));
+
+		assertThat(failure.kind()).isEqualTo(Kind.CREDENTIALS_UNAVAILABLE);
+		assertThat(failure.getMessage()).contains("readable by every local user").contains("0600")
+				.doesNotContain("world-readable");
+		assertThat(stub.requests).isEmpty();
+	}
+
+	/** Vault Agent's default sink mode is 0640: used, with a warning. */
+	@ParameterizedTest
+	@ValueSource(strings = {"rw-------", "r--------", "rw-r-----"})
+	void anOwnerOrGroupReadableTokenFileIsUsed(String mode) throws IOException {
+		Path tokenFile = temp.resolve("token-" + mode.replace('-', '_'));
+		Files.writeString(tokenFile, "test-token.private\n");
+		Files.setPosixFilePermissions(tokenFile, PosixFilePermissions.fromString(mode));
+		stub = VaultStub.http().json("GET", "/v1/ssh/config/ca", 200, caResponse());
+
+		client(properties -> {
+			properties.getAuth().setToken(null);
+			properties.getAuth().setTokenFile(tokenFile.toString());
+		}).caPublicKeyLine("ssh");
+
+		assertThat(stub.requests.get(0).header("X-Vault-Token")).isEqualTo("test-token.private");
+	}
+
+	@Test
+	void aWorldReadableSecretIdFileIsRefusedBeforeLogin() throws IOException {
+		Path secretIdFile = temp.resolve("secret-id");
+		Files.writeString(secretIdFile, "secret-id-from-file\n");
+		Files.setPosixFilePermissions(secretIdFile, PosixFilePermissions.fromString("rw-rw-r--"));
+		stub = VaultStub.http();
+
+		VaultSshException failure = failure(() -> client(properties -> {
+			properties.getAuth().setToken(null);
+			properties.getAuth().setMethod(VaultSshProperties.AuthMethod.APPROLE);
+			properties.getAuth().getApprole().setRoleId("role-id-for-test");
+			properties.getAuth().getApprole().setSecretIdFile(secretIdFile.toString());
+		}).caPublicKeyLine("ssh"));
+
+		assertThat(failure.kind()).isEqualTo(Kind.CREDENTIALS_UNAVAILABLE);
+		assertThat(stub.requests).isEmpty();
 	}
 
 	@Test

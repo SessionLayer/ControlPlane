@@ -135,6 +135,27 @@ class VaultSshPropertiesTest {
 	}
 
 	@Test
+	void theUserCertKeyIdPatternIsValidatedEvenWhenTheBackendIsDisabled() {
+		VaultSshProperties properties = new VaultSshProperties();
+		properties.getUserCert().setKeyIdPattern("oidc-(.+)");
+
+		assertThatThrownBy(properties::validate).hasMessageContaining("user-cert.key-id-pattern")
+				.hasMessageContaining("anchored");
+
+		properties.getUserCert().setKeyIdPattern("^oidc-(.+)$");
+		assertThatCode(properties::validate).doesNotThrowAnyException();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"has space:", "tab\t", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"})
+	void anIdentityPrefixWithWhitespaceOrOverlongIsRefused(String prefix) {
+		VaultSshProperties properties = new VaultSshProperties();
+		properties.getUserCert().setIdentityPrefix(prefix);
+
+		assertThatThrownBy(properties::validate).hasMessageContaining("identity-prefix");
+	}
+
+	@Test
 	void mixingTheTwoMethodsIsRefused() {
 		VaultSshProperties tokenWithAppRole = withToken("https://vault.example");
 		tokenWithAppRole.getAuth().getApprole().setRoleId("role-id-value");

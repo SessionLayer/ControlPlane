@@ -71,16 +71,20 @@ public class SessionCertificateService {
 								.record(callerGatewayId == null ? "unknown" : callerGatewayId.toString(), null,
 										"session.sign", "denied", null, null, Map.of("reason", "ca_unavailable"))
 								.then(Mono.error(unavailable)))
-				// A backend that was reached and then refused (a key service returning a
-				// signature that fails verification against the pinned key) is neither a
-				// client fault nor an absent CA, so it needs its own audited branch. The
-				// reason is a fixed constant: a key service's response text must not reach
-				// the audit trail.
+				// A backend that refused (a key service returning a signature that fails
+				// verification against the pinned key) is neither a client fault nor an
+				// absent CA, so it needs its own audited branch; one that could not be
+				// reached is an outage, audited like an absent CA. The reason is a fixed
+				// constant: a key service's response text must not reach the audit trail.
 				.onErrorResume(CaSigningFailedException.class,
 						failed -> audit
 								.record(callerGatewayId == null ? "unknown" : callerGatewayId.toString(), null,
-										"session.sign", "denied", null, null, Map.of("reason", "ca_signing_failed"))
+										"session.sign", "denied", null, null, Map.of("reason", reasonFor(failed)))
 								.then(Mono.error(failed)));
+	}
+
+	static String reasonFor(CaSigningFailedException failed) {
+		return failed.retryable() ? "ca_unavailable" : "ca_signing_failed";
 	}
 
 	private Mono<GatewayIdentity> requireAuthorizedGateway(UUID callerGatewayId, String presentedFingerprint) {
