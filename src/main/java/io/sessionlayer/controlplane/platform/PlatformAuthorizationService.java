@@ -129,6 +129,7 @@ public class PlatformAuthorizationService implements PlatformAuthorization {
 		return audit.record(subject.identity(), permission, ACTION, outcome, null, null, detail)
 				.doOnError(failure -> LOG
 						.error("platform.authz {} decision for {} could not be audited; failing the request instead of "
-								+ "acting on an unaudited decision: {}", outcome, permission, failure.toString()));
+								+ "acting on an unaudited decision: {}", outcome, permission, failure.toString()))
+				.onErrorMap(DecisionNotAuditedException::new);
 	}
 }
