@@ -65,16 +65,28 @@ public final class StubIdp implements AutoCloseable {
 		return issuer;
 	}
 
+	/**
+	 * An ID token for a verified email address, as a well-configured IdP issues.
+	 */
 	public void registerCode(String code, String subject, String email, List<String> groups, String aud, String nonce,
+			Instant expiry) {
+		Map<String, Object> claims = new java.util.LinkedHashMap<>();
+		if (email != null) {
+			claims.put("email", email);
+			claims.put("email_verified", true);
+		}
+		if (groups != null) {
+			claims.put("groups", groups);
+		}
+		registerCode(code, subject, claims, aud, nonce, expiry);
+	}
+
+	/** An ID token carrying exactly {@code claims} beside the registered ones. */
+	public void registerCode(String code, String subject, Map<String, Object> claims, String aud, String nonce,
 			Instant expiry) {
 		JWTClaimsSet.Builder b = new JWTClaimsSet.Builder().issuer(issuer).subject(subject).audience(aud)
 				.issueTime(Date.from(Instant.now().minusSeconds(5))).expirationTime(Date.from(expiry));
-		if (email != null) {
-			b.claim("email", email);
-		}
-		if (groups != null) {
-			b.claim("groups", groups);
-		}
+		claims.forEach(b::claim);
 		if (nonce != null) {
 			b.claim("nonce", nonce);
 		}
@@ -98,6 +110,21 @@ public final class StubIdp implements AutoCloseable {
 					.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
 		} catch (java.security.NoSuchAlgorithmException e) {
 			throw new IllegalStateException(e);
+		}
+	}
+
+	/**
+	 * A signed token from this issuer with exactly {@code claims} beside the
+	 * registered ones.
+	 */
+	public String token(String subject, Map<String, Object> claims, String aud, Instant expiry) {
+		JWTClaimsSet.Builder b = new JWTClaimsSet.Builder().issuer(issuer).subject(subject).audience(aud)
+				.issueTime(Date.from(Instant.now().minusSeconds(5))).expirationTime(Date.from(expiry));
+		claims.forEach(b::claim);
+		try {
+			return sign(b.build());
+		} catch (Exception signingFailed) {
+			throw new IllegalStateException("failed to sign token", signingFailed);
 		}
 	}
 

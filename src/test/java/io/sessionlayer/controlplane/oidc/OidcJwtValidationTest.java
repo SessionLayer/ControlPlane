@@ -1,6 +1,7 @@
 package io.sessionlayer.controlplane.oidc;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -19,6 +20,8 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
@@ -105,8 +108,9 @@ class OidcJwtValidationTest {
 		props.setGroupsClaim("groups");
 		props.setIdentityClaim("email");
 		Jwt jwt = Jwt.withTokenValue("t").header("alg", "RS256").claim("sub", "sub-1")
-				.claim("email", "alice@example.com").claim("groups", List.of("admins", "sre")).claim("nonce", "n-1")
-				.issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(300)).build();
+				.claim("email", "alice@example.com").claim("email_verified", true)
+				.claim("groups", List.of("admins", "sre")).claim("nonce", "n-1").issuedAt(Instant.now())
+				.expiresAt(Instant.now().plusSeconds(300)).build();
 		when(mockDecoder.decode("t")).thenReturn(Mono.just(jwt));
 		IdTokenValidator validator = new IdTokenValidator(mockDecoder, props);
 
@@ -119,13 +123,117 @@ class OidcJwtValidationTest {
 	}
 
 	@Test
-	void resolveFallsBackToSubWhenIdentityClaimAbsent() {
-		IdpJwtDecoder mockDecoder = mock(IdpJwtDecoder.class);
+	void aMissingIdentityClaimFailsInsteadOfFallingBackToSub() {
+		Jwt subOnly = token(Map.of());
+
+		assertThatThrownBy(() -> validator(new OidcProperties()).resolve(subOnly))
+				.isInstanceOfSatisfying(IdTokenValidator.InvalidIdToken.class,
+						invalid -> assertThat(invalid.reason())
+								.isEqualTo(IdTokenValidator.InvalidIdToken.IDENTITY_CLAIM_MISSING))
+				.hasMessageContaining("'email'").hasMessageContaining("never falls back to 'sub'");
+	}
+
+	@Test
+	void aBlankIdentityClaimIsMissing() {
+		assertThatThrownBy(() -> validator(new OidcProperties()).resolve(token(Map.of("email", " "))))
+				.isInstanceOfSatisfying(IdTokenValidator.InvalidIdToken.class, invalid -> assertThat(invalid.reason())
+						.isEqualTo(IdTokenValidator.InvalidIdToken.IDENTITY_CLAIM_MISSING));
+	}
+
+	@Test
+	void aMissingNonEmailIdentityClaimAlsoFails() {
 		OidcProperties props = new OidcProperties();
-		Jwt jwt = Jwt.withTokenValue("t").header("alg", "RS256").claim("sub", "sub-only").issuedAt(Instant.now())
-				.expiresAt(Instant.now().plusSeconds(300)).build();
-		IdTokenValidator validator = new IdTokenValidator(mockDecoder, props);
-		assertThat(validator.resolve(jwt).identity()).isEqualTo("sub-only");
+		props.setIdentityClaim("preferred_username");
+
+		assertThatThrownBy(() -> validator(props).resolve(token(Map.of("email", "alice@example.com"))))
+				.isInstanceOfSatisfying(IdTokenValidator.InvalidIdToken.class, invalid -> assertThat(invalid.reason())
+						.isEqualTo(IdTokenValidator.InvalidIdToken.IDENTITY_CLAIM_MISSING));
+	}
+
+	@Test
+	void aVerifiedEmailResolves() {
+		assertThat(validator(new OidcProperties())
+				.resolve(token(Map.of("email", "alice@example.com", "email_verified", true))).identity())
+				.isEqualTo("alice@example.com");
+	}
+
+	/** OIDC Core §5.1 says boolean; some IdPs send the string. */
+	@Test
+	void aVerifiedEmailAssertedAsTheStringTrueResolves() {
+		assertThat(validator(new OidcProperties())
+				.resolve(token(Map.of("email", "alice@example.com", "email_verified", "TRUE"))).identity())
+				.isEqualTo("alice@example.com");
+	}
+
+	@Test
+	void anEmailWithoutEmailVerifiedIsRefusedByDefault() {
+		assertThatThrownBy(() -> validator(new OidcProperties()).resolve(token(Map.of("email", "alice@example.com"))))
+				.isInstanceOfSatisfying(IdTokenValidator.InvalidIdToken.class,
+						invalid -> assertThat(invalid.reason())
+								.isEqualTo(IdTokenValidator.InvalidIdToken.EMAIL_NOT_VERIFIED))
+				.hasMessageContaining("sessionlayer.oidc.require-email-verified");
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans = {true, false})
+	void anEmailTheIdpCallsUnverifiedIsRefusedEvenWithTheOptOut(boolean requireEmailVerified) {
+		OidcProperties props = new OidcProperties();
+		props.setRequireEmailVerified(requireEmailVerified);
+
+		for (Object unverified : List.of(false, "false", "yes", 1)) {
+			assertThatThrownBy(() -> validator(props)
+					.resolve(token(Map.of("email", "alice@example.com", "email_verified", unverified))))
+					.isInstanceOfSatisfying(IdTokenValidator.InvalidIdToken.class,
+							invalid -> assertThat(invalid.reason())
+									.isEqualTo(IdTokenValidator.InvalidIdToken.EMAIL_NOT_VERIFIED));
+		}
+	}
+
+	/** The opt-out is for IdPs that never send the claim, such as Entra ID. */
+	@Test
+	void theOptOutAcceptsAnEmailWhoseVerificationIsNotAsserted() {
+		OidcProperties props = new OidcProperties();
+		props.setRequireEmailVerified(false);
+
+		assertThat(validator(props).resolve(token(Map.of("email", "alice@example.com"))).identity())
+				.isEqualTo("alice@example.com");
+	}
+
+	@Test
+	void emailVerifiedIsOnlyConsultedWhenTheIdentityClaimIsEmail() {
+		OidcProperties props = new OidcProperties();
+		props.setIdentityClaim("preferred_username");
+
+		assertThat(validator(props)
+				.resolve(token(
+						Map.of("preferred_username", "alice", "email", "alice@example.com", "email_verified", false)))
+				.identity()).isEqualTo("alice");
+	}
+
+	@Test
+	void validateRefusesAnUnverifiedEmailAfterTheNonceCheck() {
+		IdpJwtDecoder mockDecoder = mock(IdpJwtDecoder.class);
+		when(mockDecoder.decode("t"))
+				.thenReturn(Mono.just(token(Map.of("email", "alice@example.com", "nonce", "n-1"))));
+
+		StepVerifier.create(new IdTokenValidator(mockDecoder, new OidcProperties()).validate("t", "n-1"))
+				.expectErrorSatisfies(
+						e -> assertThat(e)
+								.isInstanceOfSatisfying(IdTokenValidator.InvalidIdToken.class,
+										invalid -> assertThat(invalid.reason())
+												.isEqualTo(IdTokenValidator.InvalidIdToken.EMAIL_NOT_VERIFIED)))
+				.verify();
+	}
+
+	private static IdTokenValidator validator(OidcProperties props) {
+		return new IdTokenValidator(mock(IdpJwtDecoder.class), props);
+	}
+
+	private static Jwt token(Map<String, Object> claims) {
+		Jwt.Builder b = Jwt.withTokenValue("t").header("alg", "RS256").claim("sub", "sub-only").issuedAt(Instant.now())
+				.expiresAt(Instant.now().plusSeconds(300));
+		claims.forEach(b::claim);
+		return b.build();
 	}
 
 	private static String idToken(KeyPair key, String iss, String aud, Instant exp, String nonce) throws Exception {

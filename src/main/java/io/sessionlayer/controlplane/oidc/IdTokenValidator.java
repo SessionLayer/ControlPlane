@@ -10,6 +10,9 @@ import reactor.core.publisher.Mono;
 @Component
 public class IdTokenValidator {
 
+	static final String EMAIL_CLAIM = "email";
+	static final String EMAIL_VERIFIED_CLAIM = "email_verified";
+
 	private final IdpJwtDecoder decoder;
 	private final OidcProperties properties;
 
@@ -19,8 +22,26 @@ public class IdTokenValidator {
 	}
 
 	public static final class InvalidIdToken extends RuntimeException {
+
+		/** The identity claim the CP is configured to key principals by is absent. */
+		public static final String IDENTITY_CLAIM_MISSING = "identity_claim_missing";
+		/** {@code identity-claim=email}, and the IdP did not vouch for the address. */
+		public static final String EMAIL_NOT_VERIFIED = "email_not_verified";
+
+		private final String reason;
+
 		public InvalidIdToken(String message) {
+			this(InvalidIdToken.class.getSimpleName(), message);
+		}
+
+		public InvalidIdToken(String reason, String message) {
 			super(message);
+			this.reason = reason;
+		}
+
+		/** A stable code for the audit row; the message is for the log. */
+		public String reason() {
+			return reason;
 		}
 	}
 
@@ -37,15 +58,40 @@ public class IdTokenValidator {
 				});
 	}
 
+	/**
+	 * The principal is the configured identity claim and nothing else. There is no
+	 * fallback to {@code sub}: RBAC bindings, pins and audit rows are keyed by the
+	 * configured claim, and an opaque {@code sub} standing in for a missing email
+	 * would put two namespaces under one name.
+	 */
 	public ResolvedIdentity resolve(Jwt jwt) {
-		String identity = jwt.getClaimAsString(properties.getIdentityClaim());
+		String claim = properties.getIdentityClaim();
+		String identity = jwt.getClaimAsString(claim);
 		if (identity == null || identity.isBlank()) {
-			identity = jwt.getSubject();
+			throw new InvalidIdToken(InvalidIdToken.IDENTITY_CLAIM_MISSING, "the token has no '" + claim
+					+ "' claim (sessionlayer.oidc.identity-claim); the identity never falls back to 'sub'");
 		}
-		if (identity == null || identity.isBlank()) {
-			throw new InvalidIdToken("no resolvable identity claim");
+		if (EMAIL_CLAIM.equals(claim)) {
+			requireVerifiedEmail(jwt);
 		}
 		return new ResolvedIdentity(identity, extractGroups(jwt), jwt.getSubject());
+	}
+
+	private void requireVerifiedEmail(Jwt jwt) {
+		Object asserted = jwt.getClaims().get(EMAIL_VERIFIED_CLAIM);
+		if (asserted == null) {
+			if (properties.isRequireEmailVerified()) {
+				throw new InvalidIdToken(InvalidIdToken.EMAIL_NOT_VERIFIED,
+						"the token does not assert email_verified; set sessionlayer.oidc.require-email-verified=false"
+								+ " only for an IdP that never sends it");
+			}
+			return;
+		}
+		// OIDC Core §5.1 defines a JSON boolean; a few IdPs send the string "true".
+		boolean verified = Boolean.TRUE.equals(asserted) || asserted instanceof String s && s.equalsIgnoreCase("true");
+		if (!verified) {
+			throw new InvalidIdToken(InvalidIdToken.EMAIL_NOT_VERIFIED, "the token asserts email_verified=" + asserted);
+		}
 	}
 
 	private List<String> extractGroups(Jwt jwt) {

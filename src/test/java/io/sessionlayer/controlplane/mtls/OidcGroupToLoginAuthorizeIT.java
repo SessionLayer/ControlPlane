@@ -71,8 +71,8 @@ class OidcGroupToLoginAuthorizeIT extends AbstractMtlsIT {
 		props.setIdentityClaim("email");
 		props.setGroupsClaim("groups");
 		Jwt jwt = Jwt.withTokenValue("t").header("alg", "RS256").claim("sub", "sub-" + unique()).claim("email", email)
-				.claim("groups", List.of(group)).claim("nonce", "n-1").issuedAt(Instant.now())
-				.expiresAt(Instant.now().plusSeconds(300)).build();
+				.claim("email_verified", true).claim("groups", List.of(group)).claim("nonce", "n-1")
+				.issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(300)).build();
 		when(decoder.decode("t")).thenReturn(Mono.just(jwt));
 		return new IdTokenValidator(decoder, props).validate("t", "n-1").block();
 	}
