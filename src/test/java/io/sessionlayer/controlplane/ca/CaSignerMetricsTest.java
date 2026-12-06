@@ -8,6 +8,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.sessionlayer.controlplane.ca.CaSignerService.NoSignerAvailable;
 import io.sessionlayer.controlplane.ca.backend.aws.AwsKmsSignerFactory;
 import io.sessionlayer.controlplane.ca.backend.azure.AzureKeyVaultSignerFactory;
+import io.sessionlayer.controlplane.ca.backend.vault.VaultSshSignerFactory;
 import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterialRepository;
 import io.sessionlayer.controlplane.observability.SloMetrics;
@@ -30,8 +31,10 @@ class CaSignerMetricsTest {
 		ObjectProvider<AzureKeyVaultSignerFactory> noAzureFactory = mock(ObjectProvider.class);
 		@SuppressWarnings("unchecked")
 		ObjectProvider<AwsKmsSignerFactory> noKmsFactory = mock(ObjectProvider.class);
+		@SuppressWarnings("unchecked")
+		ObjectProvider<VaultSshSignerFactory> noVaultFactory = mock(ObjectProvider.class);
 		CaSignerService service = new CaSignerService(configs, keys, factory, new SloMetrics(registry), noAzureFactory,
-				noKmsFactory);
+				noKmsFactory, noVaultFactory);
 
 		StepVerifier.create(service.activeSigner("session")).expectError(NoSignerAvailable.class).verify();
 		assertThat(registry.get("sessionlayer.ca.signer").tag("kind", "session").tag("source", "request")

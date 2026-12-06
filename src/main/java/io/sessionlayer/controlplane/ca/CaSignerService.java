@@ -8,6 +8,8 @@ import io.sessionlayer.controlplane.ca.backend.azure.AzureKeyVaultCaBackend;
 import io.sessionlayer.controlplane.ca.backend.azure.AzureKeyVaultSignerFactory;
 import io.sessionlayer.controlplane.ca.backend.azure.KeyVaultKeyReference;
 import io.sessionlayer.controlplane.ca.backend.azure.KeyVaultSigner;
+import io.sessionlayer.controlplane.ca.backend.vault.VaultSshKeyReference;
+import io.sessionlayer.controlplane.ca.backend.vault.VaultSshSignerFactory;
 import io.sessionlayer.controlplane.data.config.CaConfig;
 import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterial;
@@ -29,17 +31,20 @@ public class CaSignerService {
 	private final SloMetrics metrics;
 	private final ObjectProvider<AzureKeyVaultSignerFactory> azureSignerFactory;
 	private final ObjectProvider<AwsKmsSignerFactory> awsKmsSignerFactory;
+	private final ObjectProvider<VaultSshSignerFactory> vaultSignerFactory;
 
 	public CaSignerService(CaConfigRepository caConfigs, CaKeyMaterialRepository caKeyMaterials,
 			LocalCaFactory localCaFactory, SloMetrics metrics,
 			ObjectProvider<AzureKeyVaultSignerFactory> azureSignerFactory,
-			ObjectProvider<AwsKmsSignerFactory> awsKmsSignerFactory) {
+			ObjectProvider<AwsKmsSignerFactory> awsKmsSignerFactory,
+			ObjectProvider<VaultSshSignerFactory> vaultSignerFactory) {
 		this.caConfigs = caConfigs;
 		this.caKeyMaterials = caKeyMaterials;
 		this.localCaFactory = localCaFactory;
 		this.metrics = metrics;
 		this.azureSignerFactory = azureSignerFactory;
 		this.awsKmsSignerFactory = awsKmsSignerFactory;
+		this.vaultSignerFactory = vaultSignerFactory;
 	}
 
 	public static final class NoSignerAvailable extends RuntimeException {
@@ -66,18 +71,17 @@ public class CaSignerService {
 	public Mono<SshCertSigner> signerFor(CaConfig config) {
 		return Mono.defer(() -> {
 			// Same predicate the write path refuses on (CaBackendCapabilities.validate),
-			// so a backend the API accepts and one this can sign with cannot become
-			// different sets. This also refuses vault before dispatch is reached - it
-			// has a class but no bean, so isImplemented is false for it.
+			// so a backend/algorithm pair the API accepts and one this can sign with
+			// cannot become different sets.
 			CaBackendCapabilities.validate(config.backend(), config.algorithm());
 			return switch (config.backend()) {
 				case "local" -> localSigner(config);
 				case "azure_keyvault" -> azureSigner(config);
 				case "aws_kms" -> awsKmsSigner(config);
-				// Defensive only: CaBackendCapabilities.isImplemented, checked above by
-				// validate(), is the single source of truth for which backends reach here -
-				// a backend flipped true there with no case added here must still fail
-				// closed, never fall through to local.
+				case "vault" -> vaultSigner(config);
+				// Defensive only: CaBackendCapabilities.forBackend refuses an unknown
+				// backend above, so a backend added there with no case added here must
+				// still fail closed, never fall through to local.
 				default -> Mono.error(new NoSignerAvailable(
 						"CA backend '" + config.backend() + "' has no dispatch wired in CaSignerService"));
 			};
@@ -139,6 +143,35 @@ public class CaSignerService {
 					} catch (RuntimeException malformed) {
 						return Mono.error(
 								new NoSignerAvailable("CA '" + config.name() + "' has an unusable KMS configuration ("
+										+ malformed.getClass().getSimpleName() + ")"));
+					}
+				});
+	}
+
+	// Same shape as the key-service signers above: no path reaches localCaFactory,
+	// and nothing here talks to Vault. The pinned CA public key comes from
+	// ca_key_material, never from a live read, so what nodes trust and what every
+	// returned certificate is checked against are the same bytes; a sealed or
+	// unreachable Vault surfaces from VaultCaCertSigner at sign time.
+	private Mono<SshCertSigner> vaultSigner(CaConfig config) {
+		VaultSshSignerFactory factory = vaultSignerFactory.getIfAvailable();
+		if (factory == null) {
+			return Mono.error(new NoSignerAvailable("CA '" + config.name()
+					+ "' is configured for Vault (backend=vault) but this Control Plane has no Vault support"
+					+ " configured (set sessionlayer.ca.vault.enabled=true, address and auth)"));
+		}
+		return caKeyMaterials.findByCaConfigId(config.id())
+				.switchIfEmpty(Mono.error(new NoSignerAvailable("Vault CA key material missing for " + config.name())))
+				.flatMap(material -> {
+					try {
+						return Mono.just(factory.signerFor(VaultSshKeyReference.parse(config.keyReference()),
+								CaKeyType.fromAlgorithmId(config.algorithm()), decodePublicKey(material)));
+					} catch (VaultSshKeyReference.InvalidKeyReference malformed) {
+						return Mono.error(new NoSignerAvailable("CA '" + config.name()
+								+ "' has an unusable vault key_reference: " + malformed.getMessage()));
+					} catch (RuntimeException malformed) {
+						return Mono.error(
+								new NoSignerAvailable("CA '" + config.name() + "' has an unusable Vault configuration ("
 										+ malformed.getClass().getSimpleName() + ")"));
 					}
 				});

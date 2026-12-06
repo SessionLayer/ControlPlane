@@ -13,6 +13,8 @@ import io.sessionlayer.controlplane.ca.backend.aws.KmsKeyArn;
 import io.sessionlayer.controlplane.ca.backend.aws.KmsSigner;
 import io.sessionlayer.controlplane.ca.backend.azure.AzureKeyVaultSignerFactory;
 import io.sessionlayer.controlplane.ca.backend.azure.KeyVaultSigner;
+import io.sessionlayer.controlplane.ca.backend.vault.VaultSshKeyReference;
+import io.sessionlayer.controlplane.ca.backend.vault.VaultSshSignerFactory;
 import io.sessionlayer.controlplane.data.config.CaConfig;
 import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterial;
@@ -29,8 +31,8 @@ import reactor.test.StepVerifier;
 
 /**
  * There is no code path from a key-service {@code ca_config} row to
- * {@link LocalCaFactory}: a CA the operator configured for Key Vault or KMS
- * must never fall back to signing from the database.
+ * {@link LocalCaFactory}: a CA the operator configured for Key Vault, KMS or
+ * Vault must never fall back to signing from the database.
  */
 class CaSignerServiceTest {
 
@@ -86,8 +88,95 @@ class CaSignerServiceTest {
 	private static CaSignerService service(CaConfigRepository configs, CaKeyMaterialRepository keys,
 			LocalCaFactory localCaFactory, ObjectProvider<AzureKeyVaultSignerFactory> azureFactory,
 			ObjectProvider<AwsKmsSignerFactory> kmsFactory) {
+		return service(configs, keys, localCaFactory, azureFactory, kmsFactory, noFactory());
+	}
+
+	private static CaSignerService service(CaConfigRepository configs, CaKeyMaterialRepository keys,
+			LocalCaFactory localCaFactory, ObjectProvider<AzureKeyVaultSignerFactory> azureFactory,
+			ObjectProvider<AwsKmsSignerFactory> kmsFactory, ObjectProvider<VaultSshSignerFactory> vaultFactory) {
 		return new CaSignerService(configs, keys, localCaFactory, new SloMetrics(new SimpleMeterRegistry()),
-				azureFactory, kmsFactory);
+				azureFactory, kmsFactory, vaultFactory);
+	}
+
+	private static CaConfig vaultConfig(String keyReference, String algorithm) {
+		return CaConfig.create("session-ca", "session", "vault", keyReference, algorithm, "active", "default");
+	}
+
+	@Test
+	void vaultConfiguredCaWithNoVaultBeanFailsClosedAndNeverTouchesLocalCaFactoryOrKeyMaterial() {
+		CaKeyMaterialRepository keys = mock(CaKeyMaterialRepository.class);
+		LocalCaFactory localCaFactory = mock(LocalCaFactory.class);
+
+		CaSignerService service = service(mock(CaConfigRepository.class), keys, localCaFactory, noFactory(),
+				noFactory(), noFactory());
+
+		StepVerifier.create(service.signerFor(vaultConfig("ssh-session/roles/session", "ecdsa-p256")))
+				.expectErrorSatisfies(error -> assertThat(error).isInstanceOf(NoSignerAvailable.class)
+						.hasMessageContaining("backend=vault").hasMessageContaining("sessionlayer.ca.vault.enabled"))
+				.verify();
+		verifyNoInteractions(localCaFactory, keys);
+	}
+
+	@Test
+	void vaultConfiguredCaWithMissingKeyMaterialFailsClosed() {
+		CaKeyMaterialRepository keys = mock(CaKeyMaterialRepository.class);
+		LocalCaFactory localCaFactory = mock(LocalCaFactory.class);
+		CaConfig config = vaultConfig("ssh-session/roles/session", "ecdsa-p256");
+		when(keys.findByCaConfigId(config.id())).thenReturn(Mono.empty());
+
+		CaSignerService service = service(mock(CaConfigRepository.class), keys, localCaFactory, noFactory(),
+				noFactory(), providerReturning(mock(VaultSshSignerFactory.class)));
+
+		StepVerifier.create(service.signerFor(config)).expectError(NoSignerAvailable.class).verify();
+		verifyNoInteractions(localCaFactory);
+	}
+
+	@Test
+	void vaultConfiguredCaWithAMalformedKeyReferenceFailsClosed() {
+		CaKeyMaterialRepository keys = mock(CaKeyMaterialRepository.class);
+		CaConfig config = vaultConfig("ssh-session/issue/session", "ecdsa-p256");
+		when(keys.findByCaConfigId(config.id()))
+				.thenReturn(Mono.just(materialWithPublicKey(config, (ECPublicKey) ecKeyPair().getPublic())));
+		VaultSshSignerFactory factory = mock(VaultSshSignerFactory.class);
+
+		CaSignerService service = service(mock(CaConfigRepository.class), keys, mock(LocalCaFactory.class), noFactory(),
+				noFactory(), providerReturning(factory));
+
+		StepVerifier
+				.create(service.signerFor(config)).expectErrorSatisfies(error -> assertThat(error)
+						.isInstanceOf(NoSignerAvailable.class).hasMessageContaining("unusable vault key_reference"))
+				.verify();
+		verifyNoInteractions(factory);
+	}
+
+	@Test
+	void vaultConfiguredCaBuildsTheVaultSignerOverThePinnedKey() {
+		CaKeyMaterialRepository keys = mock(CaKeyMaterialRepository.class);
+		LocalCaFactory localCaFactory = mock(LocalCaFactory.class);
+		CaConfig config = vaultConfig("ssh-session/roles/session", "ecdsa-p256");
+		ECPublicKey pinned = (ECPublicKey) ecKeyPair().getPublic();
+		when(keys.findByCaConfigId(config.id())).thenReturn(Mono.just(materialWithPublicKey(config, pinned)));
+		VaultSshSignerFactory factory = mock(VaultSshSignerFactory.class);
+		SshCertSigner vaultSigner = mock(SshCertSigner.class);
+		when(factory.signerFor(VaultSshKeyReference.parse("ssh-session/roles/session"), CaKeyType.ECDSA_NISTP256,
+				pinned)).thenReturn(vaultSigner);
+
+		CaSignerService service = service(mock(CaConfigRepository.class), keys, localCaFactory, noFactory(),
+				noFactory(), providerReturning(factory));
+
+		StepVerifier.create(service.signerFor(config)).expectNext(vaultSigner).verifyComplete();
+		verifyNoInteractions(localCaFactory);
+	}
+
+	@Test
+	void aVaultCaOnACurveVaultCannotProduceIsRefusedBeforeDispatch() {
+		VaultSshSignerFactory factory = mock(VaultSshSignerFactory.class);
+		CaSignerService service = service(mock(CaConfigRepository.class), mock(CaKeyMaterialRepository.class),
+				mock(LocalCaFactory.class), noFactory(), noFactory(), providerReturning(factory));
+
+		StepVerifier.create(service.signerFor(vaultConfig("ssh-session/roles/session", "ecdsa-p384")))
+				.expectError(CaBackendCapabilities.AlgorithmNotSupported.class).verify();
+		verifyNoInteractions(factory);
 	}
 
 	@Test

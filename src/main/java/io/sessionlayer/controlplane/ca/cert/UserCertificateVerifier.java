@@ -50,14 +50,18 @@ public final class UserCertificateVerifier {
 	private UserCertificateVerifier() {
 	}
 
-	public record Verdict(boolean resolved, String identity, List<String> principals, String reason) {
+	/**
+	 * @param trustedCa
+	 *            the trusted-CA line the certificate chained to, when resolved
+	 */
+	public record Verdict(boolean resolved, String identity, List<String> principals, String reason, String trustedCa) {
 
 		static Verdict fail(String reason) {
-			return new Verdict(false, null, List.of(), reason);
+			return new Verdict(false, null, List.of(), reason, null);
 		}
 
-		static Verdict ok(String identity, List<String> principals) {
-			return new Verdict(true, identity, List.copyOf(principals), "ok");
+		static Verdict ok(String identity, List<String> principals, String trustedCa) {
+			return new Verdict(true, identity, List.copyOf(principals), "ok", trustedCa);
 		}
 	}
 
@@ -119,7 +123,7 @@ public final class UserCertificateVerifier {
 			// An empty key-id has no subject; empty principals is an any-login wildcard.
 			return Verdict.fail("no_identity_or_principals");
 		}
-		return Verdict.ok(keyId, principals);
+		return Verdict.ok(keyId, principals, ca.line());
 	}
 
 	/**
@@ -149,7 +153,7 @@ public final class UserCertificateVerifier {
 		return out;
 	}
 
-	private record TrustedCa(CaKeyType keyType, ECPublicKey publicKey) {
+	private record TrustedCa(CaKeyType keyType, ECPublicKey publicKey, String line) {
 	}
 
 	private static TrustedCa matchTrustedCa(byte[] caKeyBlob, List<String> trustedUserCaKeys) {
@@ -174,7 +178,7 @@ public final class UserCertificateVerifier {
 				// Only ECDSA user CAs are verifiable; a non-ECDSA key-type name throws, and
 				// the catch below ends the search with no trusted CA (fail closed).
 				CaKeyType keyType = CaKeyType.fromKeyTypeName(parts[0]);
-				return new TrustedCa(keyType, SshEcdsaPublicKeys.parse(trustedBlob));
+				return new TrustedCa(keyType, SshEcdsaPublicKeys.parse(trustedBlob), line);
 			} catch (RuntimeException unsupported) {
 				return null;
 			}

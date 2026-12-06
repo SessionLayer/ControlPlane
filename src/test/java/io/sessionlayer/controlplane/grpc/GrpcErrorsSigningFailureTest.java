@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.sessionlayer.controlplane.ca.CaSignerService;
+import io.sessionlayer.controlplane.ca.backend.CaSigningFailedException;
 import io.sessionlayer.controlplane.ca.backend.azure.AzureKeyVaultSigner;
 import org.junit.jupiter.api.Test;
 
@@ -31,6 +32,31 @@ class GrpcErrorsSigningFailureTest {
 		assertThat(status.getStatus().getCode()).isEqualTo(Status.Code.FAILED_PRECONDITION);
 		assertThat(status.getStatus().getCode()).isNotEqualTo(Status.Code.UNAVAILABLE);
 		assertThat(status.getStatus().getCode()).isNotEqualTo(Status.Code.INTERNAL);
+	}
+
+	/**
+	 * A key service that is sealed, unreachable, timing out or failing TLS is an
+	 * outage: UNAVAILABLE, which a Gateway fails over and retries on.
+	 */
+	@Test
+	void aBackendOutageIsUnavailableSoTheGatewayRetries() {
+		StatusRuntimeException status = GrpcErrors
+				.toStatus(new CaSigningFailedException("Vault signing failed: Vault is sealed or unavailable",
+						new IllegalStateException(VAULT_RESPONSE), true) {
+				}, "SignSessionCertificate");
+
+		assertThat(status.getStatus().getCode()).isEqualTo(Status.Code.UNAVAILABLE);
+		assertThat(status.getStatus().getDescription()).isEqualTo("certificate authority unavailable")
+				.doesNotContain(VAULT_RESPONSE);
+	}
+
+	@Test
+	void aRefusalThatIsNotAnOutageStaysFailedPrecondition() {
+		StatusRuntimeException status = GrpcErrors
+				.toStatus(new CaSigningFailedException("Vault returned a certificate that was refused", false) {
+				}, "SignSessionCertificate");
+
+		assertThat(status.getStatus().getCode()).isEqualTo(Status.Code.FAILED_PRECONDITION);
 	}
 
 	@Test

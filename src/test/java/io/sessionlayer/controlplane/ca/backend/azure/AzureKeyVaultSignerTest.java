@@ -5,12 +5,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.azure.core.exception.HttpResponseException;
+import com.azure.core.http.HttpResponse;
 import com.azure.security.keyvault.keys.cryptography.CryptographyClient;
 import com.azure.security.keyvault.keys.cryptography.models.SignResult;
 import com.azure.security.keyvault.keys.cryptography.models.SignatureAlgorithm;
 import io.sessionlayer.controlplane.ca.backend.azure.AzureKeyVaultSigner.KeyVaultSigningException;
 import io.sessionlayer.controlplane.ca.sign.EcdsaSignatures;
+import java.io.UncheckedIOException;
 import java.math.BigInteger;
+import java.net.ConnectException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
@@ -18,6 +22,7 @@ import java.security.SecureRandom;
 import java.security.Signature;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -144,5 +149,43 @@ class AzureKeyVaultSignerTest {
 		assertThatThrownBy(() -> signer.signDigestP1363(digest)).isInstanceOf(KeyVaultSigningException.class)
 				.hasMessageContaining(KEY_REF).hasMessageContaining("RuntimeException")
 				.hasMessageNotContaining("secret vault response body");
+	}
+
+	private static HttpResponseException status(int code) {
+		HttpResponse response = mock(HttpResponse.class);
+		when(response.getStatusCode()).thenReturn(code);
+		return new HttpResponseException("status " + code, response);
+	}
+
+	/**
+	 * Key Vault never answered, or answered 408/429/5xx: an outage the Gateway
+	 * fails over and retries. 401/403/404 is a refusal and is not retried.
+	 */
+	@Test
+	void keyVaultOutagesAreRetryableAndRefusalsAreNot() {
+		for (int code : new int[]{408, 429, 500, 502, 503, 504}) {
+			assertThat(KeyVaultSigningException.retryable(status(code))).as("HTTP %d", code).isTrue();
+		}
+		for (int code : new int[]{400, 401, 403, 404, 409}) {
+			assertThat(KeyVaultSigningException.retryable(status(code))).as("HTTP %d", code).isFalse();
+		}
+		assertThat(KeyVaultSigningException.retryable(new UncheckedIOException(new ConnectException("refused"))))
+				.isTrue();
+		assertThat(KeyVaultSigningException.retryable(new RuntimeException(new TimeoutException("slow")))).isTrue();
+		assertThat(KeyVaultSigningException.retryable(new IllegalStateException("key is disabled"))).isFalse();
+	}
+
+	@Test
+	void anUnreachableVaultMakesTheSigningFailureRetryable() throws Exception {
+		CryptographyClient client = mock(CryptographyClient.class);
+		when(client.sign(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+				.thenThrow(new UncheckedIOException(new ConnectException("refused")));
+		AzureKeyVaultSigner signer = new AzureKeyVaultSigner(client, (ECPublicKey) ecKeyPair().getPublic(),
+				"https://v.example.net/keys/k/0");
+
+		KeyVaultSigningException failure = org.assertj.core.api.Assertions
+				.catchThrowableOfType(KeyVaultSigningException.class, () -> signer.signDigestP1363(new byte[32]));
+
+		assertThat(failure.retryable()).isTrue();
 	}
 }

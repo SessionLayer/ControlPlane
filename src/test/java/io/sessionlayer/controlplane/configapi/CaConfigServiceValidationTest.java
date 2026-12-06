@@ -16,6 +16,7 @@ import io.sessionlayer.controlplane.ca.CaRotationService;
 import io.sessionlayer.controlplane.ca.backend.aws.AwsKmsSignerFactory;
 import io.sessionlayer.controlplane.ca.backend.aws.KmsKeyArn;
 import io.sessionlayer.controlplane.ca.backend.azure.AzureKeyVaultSignerFactory;
+import io.sessionlayer.controlplane.ca.backend.vault.VaultSshSignerFactory;
 import io.sessionlayer.controlplane.data.config.CaConfig;
 import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterial;
@@ -50,9 +51,10 @@ class CaConfigServiceValidationTest {
 	private static final String KEY_REFERENCE = "local:handle";
 	/** A real Key Vault version shape (32 lowercase hex characters). */
 	private static final String AZURE_KEY_VERSION = "0123456789abcdef0123456789abcdef";
+	private static final String VAULT_REFERENCE = "ssh-session/roles/session";
 
 	private static CaConfigService withNoCollaborators() {
-		return new CaConfigService(null, null, null, null, null, null, null);
+		return new CaConfigService(null, null, null, null, null, null, null, null);
 	}
 
 	private static ObjectProvider<AzureKeyVaultSignerFactory> azureConfiguredFor(String vaultUri) {
@@ -77,6 +79,20 @@ class CaConfigServiceValidationTest {
 		@SuppressWarnings("unchecked")
 		ObjectProvider<AwsKmsSignerFactory> provider = mock(ObjectProvider.class);
 		when(provider.getIfAvailable()).thenReturn(factory);
+		return provider;
+	}
+
+	private static ObjectProvider<VaultSshSignerFactory> vaultConfigured() {
+		@SuppressWarnings("unchecked")
+		ObjectProvider<VaultSshSignerFactory> provider = mock(ObjectProvider.class);
+		when(provider.getIfAvailable()).thenReturn(mock(VaultSshSignerFactory.class));
+		return provider;
+	}
+
+	private static ObjectProvider<VaultSshSignerFactory> vaultNotConfigured() {
+		@SuppressWarnings("unchecked")
+		ObjectProvider<VaultSshSignerFactory> provider = mock(ObjectProvider.class);
+		when(provider.getIfAvailable()).thenReturn(null);
 		return provider;
 	}
 
@@ -112,7 +128,7 @@ class CaConfigServiceValidationTest {
 		when(caConfigs.findById(id)).thenReturn(Mono.just(outgoingSessionCa(id)));
 
 		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
-				() -> new CaConfigService(caConfigs, null, null, null, null, null, null)
+				() -> new CaConfigService(caConfigs, null, null, null, null, null, null, null)
 						.update(id, ACTOR, 0L, "local", KEY_REFERENCE, algorithm).block());
 
 		assertThat(problem).isNotNull();
@@ -144,9 +160,8 @@ class CaConfigServiceValidationTest {
 	}
 
 	/**
-	 * Asserted on {@code local}, because a key-service backend is now refused for
-	 * having no signer before the algorithm is considered at all - so this rule can
-	 * only be observed on the backend that does sign.
+	 * Asserted on {@code local}: a key-service backend also checks that it is
+	 * configured on this Control Plane, which this test does not set up.
 	 */
 	@Test
 	void theRefusalNamesTheBackendThatCannotProduceTheAlgorithm() {
@@ -158,28 +173,45 @@ class CaConfigServiceValidationTest {
 	}
 
 	/**
-	 * The curve axis, which the algorithm axis alone leaves open: a cloud backend
-	 * signs P-256 only, so a P-384/P-521 row on one is stored and then throws in
-	 * the signer - the same store-then-500 the assemblability rule closes for
-	 * ed25519 and RSA.
-	 */
-	/**
-	 * {@code vault} has no signer in this build, so it is refused before the write,
-	 * whatever the curve. {@code azure_keyvault} and {@code aws_kms} are
-	 * deliberately NOT in this list: both are real signers, so their refusal cases
-	 * (an unversioned/wrong-vault reference, an alias/foreign-account ARN) belong
-	 * to those backends' own tests, not this "no signer at all" rule.
+	 * The curve axis, which the algorithm axis alone leaves open: a key-service
+	 * backend signs P-256 only, so a P-384/P-521 row on one would be stored and
+	 * then throw in the signer - the same store-then-500 the assemblability rule
+	 * closes for ed25519 and RSA (FR-CA-4).
 	 */
 	@ParameterizedTest
-	@ValueSource(strings = {"ecdsa-p256", "ecdsa-p384", "ecdsa-p521"})
-	void aBackendWithNoSignerIsRefusedBeforeAnythingIsWritten(String curve) {
+	@ValueSource(strings = {"ecdsa-p384", "ecdsa-p521"})
+	void aCurveVaultCannotProduceIsRefusedBeforeAnythingIsWritten(String curve) {
 		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
-				() -> withNoCollaborators().create(ACTOR, "ca-vault-" + curve, "user", "vault", "handle:x", curve));
+				() -> new CaConfigService(null, null, null, null, null, null, null, vaultConfigured()).create(ACTOR,
+						"ca-vault-" + curve, "user", "vault", VAULT_REFERENCE, curve));
 
 		assertThat(problem).as(curve).isNotNull();
 		assertThat(problem.type()).isEqualTo(ApiProblemType.VALIDATION);
 		assertThat(problem.type().status().value()).isEqualTo(422);
-		assertThat(problem.getMessage()).contains("vault").contains("no signer in this build");
+		assertThat(problem.getMessage()).contains("vault").contains(curve).contains("ecdsa-p256");
+	}
+
+	@Test
+	void createRefusesVaultWhenNoVaultIsConfiguredOnThisControlPlane() {
+		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
+				() -> new CaConfigService(null, null, null, null, null, null, null, vaultNotConfigured()).create(ACTOR,
+						"ca-vault-unconfigured", "user", "vault", VAULT_REFERENCE, "ecdsa-p256"));
+
+		assertThat(problem).isNotNull();
+		assertThat(problem.type()).isEqualTo(ApiProblemType.VALIDATION);
+		assertThat(problem.getMessage()).contains("vault is not configured");
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"ssh-session/sign/session", "ssh-session", "../sys/roles/root"})
+	void createRefusesAVaultKeyReferenceThatIsNotAMountAndRole(String keyReference) {
+		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
+				() -> new CaConfigService(null, null, null, null, null, null, null, vaultConfigured()).create(ACTOR,
+						"ca-vault-bad-ref", "user", "vault", keyReference, "ecdsa-p256"));
+
+		assertThat(problem).as(keyReference).isNotNull();
+		assertThat(problem.type()).isEqualTo(ApiProblemType.VALIDATION);
+		assertThat(problem.type().status().value()).isEqualTo(422);
 	}
 
 	@Test
@@ -206,7 +238,7 @@ class CaConfigServiceValidationTest {
 		when(audit.recordChange(any(), any(), any(), any(), any(), any())).thenReturn(Mono.empty());
 		when(tx.transactional(ArgumentMatchers.<Mono<CaConfig>>any())).thenAnswer(call -> call.getArgument(0));
 
-		CaConfig saved = new CaConfigService(caConfigs, null, null, audit, tx, null, null)
+		CaConfig saved = new CaConfigService(caConfigs, null, null, audit, tx, null, null, null)
 				.create(ACTOR, "ca-" + backend + "-" + algorithm, "user", backend, KEY_REFERENCE, algorithm).block();
 
 		assertThat(saved).isNotNull();
@@ -226,7 +258,7 @@ class CaConfigServiceValidationTest {
 		when(caConfigs.findByCaKindAndRotationState("user", "active")).thenReturn(Mono.just(existingActive("user")));
 
 		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
-				() -> new CaConfigService(caConfigs, null, null, null, null, null, null)
+				() -> new CaConfigService(caConfigs, null, null, null, null, null, null, null)
 						.create(ACTOR, "ca-dup", "user", "local", KEY_REFERENCE, "ecdsa-p256").block());
 
 		assertThat(problem).isNotNull();
@@ -237,21 +269,74 @@ class CaConfigServiceValidationTest {
 	}
 
 	@Test
-	void rotateRefusesABackendCaBackendCapabilitiesCannotSignBeforeAnythingIsWritten() {
+	void rotateRefusesVaultWhenItIsNotConfiguredBeforeAnythingIsWritten() {
 		UUID id = UUID.randomUUID();
 		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
 		CaRotationService rotation = mock(CaRotationService.class);
 		when(caConfigs.findById(id)).thenReturn(Mono.just(activeSessionCa(id)));
 
 		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
-				() -> new CaConfigService(caConfigs, rotation, null, null, null, null, null)
-						.rotate(id, ACTOR, "vault", null, null).block());
+				() -> new CaConfigService(caConfigs, rotation, null, null, null, null, null, vaultNotConfigured())
+						.rotate(id, ACTOR, "vault", VAULT_REFERENCE, null).block());
 
 		assertThat(problem).isNotNull();
 		assertThat(problem.type()).isEqualTo(ApiProblemType.VALIDATION);
 		assertThat(problem.type().status().value()).isEqualTo(422);
-		assertThat(problem.getMessage()).contains("vault").contains("no signer in this build");
+		assertThat(problem.getMessage()).contains("vault is not configured");
 		verifyNoInteractions(rotation);
+	}
+
+	/**
+	 * The mount or role in Vault cannot back the CA (wrong key type, a role that
+	 * would sign outside the profile, Vault unreachable). The operator fixes it in
+	 * Vault, so it is a conflict with the backend's state, named in the answer.
+	 */
+	@Test
+	void rotateMapsAKeyTheBackendRefusedToA409NamingTheProblem() {
+		UUID id = UUID.randomUUID();
+		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
+		CaRotationService rotation = mock(CaRotationService.class);
+		when(caConfigs.findById(id)).thenReturn(Mono.just(activeSessionCa(id)));
+		when(rotation.provisionIncoming(eq("session"), any(), eq("vault"), eq(VAULT_REFERENCE), eq("ecdsa-p256")))
+				.thenReturn(Mono.error(new CaKeyProvisioner.KeyRefused(
+						"the Vault role ssh-session/roles/session must set allow_user_key_ids=true")));
+
+		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
+				() -> new CaConfigService(caConfigs, rotation, null, null, null, null, null, vaultConfigured())
+						.rotate(id, ACTOR, "vault", VAULT_REFERENCE, "ecdsa-p256").block());
+
+		assertThat(problem).isNotNull();
+		assertThat(problem.type()).isEqualTo(ApiProblemType.CONFLICT);
+		assertThat(problem.getMessage()).contains("allow_user_key_ids=true");
+		verify(rotation, never()).persistIncoming(any());
+	}
+
+	@Test
+	void rotateMapsAKeyThatAlreadyBacksAnotherKindToA409() {
+		UUID id = UUID.randomUUID();
+		CaConfig existing = activeSessionCa(id);
+		CaConfig incoming = new CaConfig(UUID.randomUUID(), "session-ca-2", "session", "vault", VAULT_REFERENCE,
+				"ecdsa-p256", "incoming", "default", null, null, null);
+		CaKeyProvisioner.Provisioned provisioned = provisioned(incoming);
+		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
+		CaRotationService rotation = mock(CaRotationService.class);
+		TransactionalOperator tx = mock(TransactionalOperator.class);
+		when(caConfigs.findById(id)).thenReturn(Mono.just(existing));
+		when(rotation.provisionIncoming(eq("session"), any(), eq("vault"), eq(VAULT_REFERENCE), eq("ecdsa-p256")))
+				.thenReturn(Mono.just(provisioned));
+		when(rotation.persistIncoming(provisioned))
+				.thenReturn(Mono.error(new CaRotationService.KeyBacksAnotherKind("session", "user")));
+		when(rotation.promote("session")).thenReturn(Mono.empty());
+		when(caConfigs.findByCaKindAndRotationState("session", "active")).thenReturn(Mono.just(existing));
+		when(tx.transactional(ArgumentMatchers.<Mono<CaConfig>>any())).thenAnswer(call -> call.getArgument(0));
+
+		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
+				() -> new CaConfigService(caConfigs, rotation, null, null, tx, null, null, vaultConfigured())
+						.rotate(id, ACTOR, "vault", VAULT_REFERENCE, "ecdsa-p256").block());
+
+		assertThat(problem).isNotNull();
+		assertThat(problem.type()).isEqualTo(ApiProblemType.CONFLICT);
+		assertThat(problem.getMessage()).contains("'user' CA's key");
 	}
 
 	/**
@@ -275,7 +360,7 @@ class CaConfigServiceValidationTest {
 
 		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
 				() -> new CaConfigService(caConfigs, rotation, null, null, null,
-						azureConfiguredFor("https://sl.vault.azure.net"), null)
+						azureConfiguredFor("https://sl.vault.azure.net"), null, null)
 						.rotate(id, ACTOR, "azure_keyvault", "https://sl.vault.azure.net/keys/k/" + AZURE_KEY_VERSION,
 								"ecdsa-p256")
 						.block());
@@ -309,7 +394,7 @@ class CaConfigServiceValidationTest {
 		when(audit.recordChange(any(), any(), any(), any(), any(), any())).thenReturn(Mono.empty());
 		when(tx.transactional(ArgumentMatchers.<Mono<CaConfig>>any())).thenAnswer(call -> call.getArgument(0));
 
-		CaConfig result = new CaConfigService(caConfigs, rotation, null, audit, tx, null, null)
+		CaConfig result = new CaConfigService(caConfigs, rotation, null, audit, tx, null, null, null)
 				.rotate(id, ACTOR, null, null, null).block();
 
 		assertThat(result).isEqualTo(promoted);
@@ -347,7 +432,7 @@ class CaConfigServiceValidationTest {
 		when(tx.transactional(ArgumentMatchers.<Mono<CaConfig>>any())).thenAnswer(call -> call.getArgument(0));
 
 		CaConfig result = new CaConfigService(caConfigs, rotation, null, audit, tx,
-				azureConfiguredFor("https://sl.vault.azure.net"), null)
+				azureConfiguredFor("https://sl.vault.azure.net"), null, null)
 				.rotate(id, ACTOR, "azure_keyvault", newKeyReference, "ecdsa-p256").block();
 
 		assertThat(result.backend()).isEqualTo("azure_keyvault");
@@ -375,7 +460,7 @@ class CaConfigServiceValidationTest {
 		when(caConfigs.findById(id)).thenReturn(Mono.just(activeSessionCa(id)));
 
 		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
-				() -> new CaConfigService(caConfigs, null, null, null, null, null, null).update(id, ACTOR, 0L,
+				() -> new CaConfigService(caConfigs, null, null, null, null, null, null, null).update(id, ACTOR, 0L,
 						"azure_keyvault", "https://sl.vault.azure.net/keys/k/" + AZURE_KEY_VERSION, "ecdsa-p256")
 						.block());
 
@@ -393,7 +478,7 @@ class CaConfigServiceValidationTest {
 		when(caConfigs.findById(id)).thenReturn(Mono.just(activeSessionCa(id)));
 
 		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
-				() -> new CaConfigService(caConfigs, null, null, null, null, null, null)
+				() -> new CaConfigService(caConfigs, null, null, null, null, null, null, null)
 						.update(id, ACTOR, 0L, "local", "local:a-different-row", "ecdsa-p256").block());
 
 		assertThat(problem).isNotNull();
@@ -417,7 +502,7 @@ class CaConfigServiceValidationTest {
 		when(caConfigs.findById(id)).thenReturn(Mono.just(existing));
 
 		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
-				() -> new CaConfigService(caConfigs, null, null, null, null, null, null)
+				() -> new CaConfigService(caConfigs, null, null, null, null, null, null, null)
 						.update(id, ACTOR, 0L, existing.backend(), existing.keyReference(), existing.algorithm())
 						.block());
 
@@ -437,7 +522,7 @@ class CaConfigServiceValidationTest {
 		when(audit.recordChange(any(), any(), any(), any(), any(), any())).thenReturn(Mono.empty());
 		when(tx.transactional(ArgumentMatchers.<Mono<CaConfig>>any())).thenAnswer(call -> call.getArgument(0));
 
-		CaConfig result = new CaConfigService(caConfigs, null, null, audit, tx, null, null)
+		CaConfig result = new CaConfigService(caConfigs, null, null, audit, tx, null, null, null)
 				.update(id, ACTOR, 0L, "local", "local:rotated", "ecdsa-p384").block();
 
 		assertThat(result.backend()).isEqualTo("local");
@@ -450,7 +535,7 @@ class CaConfigServiceValidationTest {
 	void createRefusesAVersionLessAzureKeyReferenceAtTheWritePath() {
 		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
 				() -> new CaConfigService(null, null, null, null, null,
-						azureConfiguredFor("https://sl.vault.azure.net"), null).create(ACTOR, "ca-azkv-unpinned",
+						azureConfiguredFor("https://sl.vault.azure.net"), null, null).create(ACTOR, "ca-azkv-unpinned",
 								"user", "azure_keyvault", "https://sl.vault.azure.net/keys/session-ca", "ecdsa-p256"));
 
 		assertThat(problem).isNotNull();
@@ -463,8 +548,9 @@ class CaConfigServiceValidationTest {
 	void createRefusesAWrongVaultAzureKeyReferenceAtTheWritePath() {
 		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
 				() -> new CaConfigService(null, null, null, null, null,
-						azureConfiguredFor("https://sl.vault.azure.net"), null).create(ACTOR, "ca-azkv-wrongvault",
-								"user", "azure_keyvault", "https://someone-elses-vault.vault.azure.net/keys/k/"
+						azureConfiguredFor("https://sl.vault.azure.net"), null, null).create(ACTOR,
+								"ca-azkv-wrongvault", "user", "azure_keyvault",
+								"https://someone-elses-vault.vault.azure.net/keys/k/"
 										+ "0123456789abcdef0123456789abcdef",
 								"ecdsa-p256"));
 
@@ -477,7 +563,7 @@ class CaConfigServiceValidationTest {
 	@Test
 	void createRefusesAzureKeyvaultWhenNoVaultIsConfiguredOnThisControlPlane() {
 		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
-				() -> new CaConfigService(null, null, null, null, null, azureNotConfigured(), null).create(ACTOR,
+				() -> new CaConfigService(null, null, null, null, null, azureNotConfigured(), null, null).create(ACTOR,
 						"ca-azkv-unconfigured", "user", "azure_keyvault",
 						"https://sl.vault.azure.net/keys/k/0123456789abcdef0123456789abcdef", "ecdsa-p256"));
 
@@ -489,7 +575,7 @@ class CaConfigServiceValidationTest {
 	@Test
 	void createRefusesAnAliasKeyReferenceAtTheWritePath() {
 		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
-				() -> new CaConfigService(null, null, null, null, null, null, awsKmsConfigured()).create(ACTOR,
+				() -> new CaConfigService(null, null, null, null, null, null, awsKmsConfigured(), null).create(ACTOR,
 						"ca-kms-alias", "user", "aws_kms", "arn:aws:kms:us-east-1:111122223333:alias/session-ca",
 						"ecdsa-p256"));
 
@@ -502,7 +588,7 @@ class CaConfigServiceValidationTest {
 	@Test
 	void createRefusesAForeignAccountKeyArnAtTheWritePath() {
 		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
-				() -> new CaConfigService(null, null, null, null, null, null, awsKmsConfigured()).create(ACTOR,
+				() -> new CaConfigService(null, null, null, null, null, null, awsKmsConfigured(), null).create(ACTOR,
 						"ca-kms-wrongaccount", "user", "aws_kms",
 						"arn:aws:kms:us-east-1:999988887777:key/1234abcd-12ab-34cd-56ef-1234567890ab", "ecdsa-p256"));
 
@@ -515,7 +601,7 @@ class CaConfigServiceValidationTest {
 	@Test
 	void createRefusesAwsKmsWhenNoKmsIsConfiguredOnThisControlPlane() {
 		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
-				() -> new CaConfigService(null, null, null, null, null, null, awsKmsNotConfigured()).create(ACTOR,
+				() -> new CaConfigService(null, null, null, null, null, null, awsKmsNotConfigured(), null).create(ACTOR,
 						"ca-kms-unconfigured", "user", "aws_kms",
 						"arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab", "ecdsa-p256"));
 

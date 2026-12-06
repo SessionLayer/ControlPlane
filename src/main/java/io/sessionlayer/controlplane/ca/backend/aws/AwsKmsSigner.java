@@ -4,7 +4,9 @@ import io.sessionlayer.controlplane.ca.backend.CaSigningFailedException;
 import java.security.GeneralSecurityException;
 import java.security.Signature;
 import java.security.interfaces.ECPublicKey;
+import software.amazon.awssdk.awscore.exception.AwsServiceException;
 import software.amazon.awssdk.core.SdkBytes;
+import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.services.kms.KmsClient;
 import software.amazon.awssdk.services.kms.model.MessageType;
 import software.amazon.awssdk.services.kms.model.SignRequest;
@@ -94,7 +96,24 @@ public final class AwsKmsSigner implements KmsSigner {
 	public static final class KmsSigningException extends CaSigningFailedException {
 		KmsSigningException(String redactedKeyArn, Throwable cause) {
 			super("KMS signing failed for key '" + redactedKeyArn + "' (" + cause.getClass().getSimpleName() + ")",
-					cause);
+					cause, retryable(cause));
+		}
+
+		/**
+		 * KMS never answered (a client-side failure: connect, TLS, timeout), or
+		 * answered that it is overloaded or failing (throttling, 5xx such as
+		 * {@code KMSInternalException} or {@code DependencyTimeoutException}). A
+		 * disabled or deleted key, a denied policy or a wrong key usage is a 4xx
+		 * refusal and is not retried.
+		 */
+		static boolean retryable(Throwable cause) {
+			if (cause instanceof SdkClientException) {
+				return true;
+			}
+			if (cause instanceof AwsServiceException service) {
+				return service.isThrottlingException() || service.statusCode() >= 500;
+			}
+			return transportFailure(cause);
 		}
 
 		KmsSigningException(String redactedKeyArn, String reason) {

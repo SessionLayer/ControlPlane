@@ -60,6 +60,13 @@ final class GrpcErrors {
 			LOG.warn("gRPC {} refused - CA unavailable: {}", operation, error.getMessage());
 			return Status.UNAVAILABLE.withDescription("certificate authority unavailable").asRuntimeException();
 		}
+		if (error instanceof CaSigningFailedException failed && failed.retryable()) {
+			// The key service is sealed, unreachable, timing out or failing TLS: an
+			// outage, so UNAVAILABLE, which a Gateway fails over and retries on - the
+			// same answer as an absent signer.
+			LOG.warn("gRPC {} refused - CA backend unavailable: {}", operation, error.getMessage());
+			return Status.UNAVAILABLE.withDescription("certificate authority unavailable").asRuntimeException();
+		}
 		if (error instanceof CaSigningFailedException) {
 			// The CA was reached and refused. Deliberately not UNAVAILABLE and not
 			// INTERNAL: the first tells a Gateway to retry elsewhere, the second reads

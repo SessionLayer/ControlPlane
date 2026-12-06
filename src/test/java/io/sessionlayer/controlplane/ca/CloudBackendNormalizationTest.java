@@ -1,15 +1,12 @@
 package io.sessionlayer.controlplane.ca;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.sessionlayer.controlplane.ca.backend.SignerBackend;
 import io.sessionlayer.controlplane.ca.backend.aws.KmsCaBackend;
 import io.sessionlayer.controlplane.ca.backend.aws.KmsSigner;
 import io.sessionlayer.controlplane.ca.backend.azure.AzureKeyVaultCaBackend;
 import io.sessionlayer.controlplane.ca.backend.azure.KeyVaultSigner;
-import io.sessionlayer.controlplane.ca.backend.vault.VaultCaCertSigner;
-import io.sessionlayer.controlplane.ca.backend.vault.VaultSshEngine;
 import io.sessionlayer.controlplane.ca.cert.CertificateProfiles;
 import io.sessionlayer.controlplane.ca.sign.EcdsaSignatures;
 import java.math.BigInteger;
@@ -21,17 +18,16 @@ import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
 import java.time.Instant;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 /**
- * Cloud CA backends: the KMS and Azure backends are implemented (vault has a
- * class but no bean - CaBackendCapabilities.isImplemented is false for it), and
- * their signature normalization and TBS assembly are exercised
- * deterministically with an <b>injected signer double</b> (correct testing of
- * an external dependency, not a deferral - no cloud credentials in CI). The
- * doubles are backed by a real EC key so the resulting certificate verifies
- * cryptographically.
+ * Raw-signing cloud CA backends (KMS, Azure Key Vault): their signature
+ * normalization and TBS assembly are exercised deterministically with an
+ * <b>injected signer double</b> (correct testing of an external dependency, not
+ * a deferral - no cloud credentials in CI). The doubles are backed by a real EC
+ * key so the resulting certificate verifies cryptographically. The Vault
+ * backend assembles certificates itself and is covered by
+ * {@code VaultCaCertSignerTest} and the Vault/OpenBao integration tests.
  */
 class CloudBackendNormalizationTest {
 
@@ -101,33 +97,6 @@ class CloudBackendNormalizationTest {
 		};
 		SignerBackend backend = new AzureKeyVaultCaBackend(CaKeyType.ECDSA_NISTP256, keyVault);
 		assertVerifiableCert(new RawSignerCertSigner(backend));
-	}
-
-	@Test
-	void vaultSignerUsesSshSignAndReturnsACertOnly() {
-		AtomicReference<String> endpoint = new AtomicReference<>();
-		VaultSshEngine engine = new VaultSshEngine() {
-			public String caPublicKeyLine() {
-				return "ecdsa-sha2-nistp256 "
-						+ java.util.Base64.getEncoder()
-								.encodeToString(io.sessionlayer.controlplane.ca.key.SshEcdsaPublicKeys
-										.encode((ECPublicKey) caKeyPair.getPublic(), CaKeyType.ECDSA_NISTP256))
-						+ " vault-ca";
-			}
-
-			public SignedCertificate sign(String role, String publicKeyOpenSshLine, SignRequest request) {
-				endpoint.set("POST /v1/ssh/sign/" + role);
-				return new SignedCertificate("ecdsa-sha2-nistp256-cert-v01@openssh.com AAAAcanned vault-signed");
-			}
-		};
-		VaultCaCertSigner signer = new VaultCaCertSigner(CaKeyType.ECDSA_NISTP256, engine, "sessionlayer-role");
-		var params = CertificateProfiles.innerLegSessionCert("sess-v", "u", "deploy", "10.0.0.0/8", Set.of("shell"), 1L,
-				Instant.now());
-		var cert = signer.signCertificate(new CertificateRequest(subjectKey(), params));
-
-		assertThat(cert.certificateLine()).contains("vault-signed");
-		assertThat(endpoint.get()).contains("/ssh/sign/").doesNotContain("/ssh/issue");
-		assertThatThrownBy(() -> signer.rawSign(new byte[]{1})).isInstanceOf(UnsupportedOperationException.class);
 	}
 
 	private void assertVerifiableCert(SshCertSigner signer) throws Exception {

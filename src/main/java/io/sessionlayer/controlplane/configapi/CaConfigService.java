@@ -2,11 +2,14 @@ package io.sessionlayer.controlplane.configapi;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.ca.CaBackendCapabilities;
+import io.sessionlayer.controlplane.ca.CaKeyProvisioner;
 import io.sessionlayer.controlplane.ca.CaRotationService;
 import io.sessionlayer.controlplane.ca.backend.aws.AwsKmsSignerFactory;
 import io.sessionlayer.controlplane.ca.backend.aws.KmsKeyArn;
 import io.sessionlayer.controlplane.ca.backend.azure.AzureKeyVaultSignerFactory;
 import io.sessionlayer.controlplane.ca.backend.azure.KeyVaultKeyReference;
+import io.sessionlayer.controlplane.ca.backend.vault.VaultSshKeyReference;
+import io.sessionlayer.controlplane.ca.backend.vault.VaultSshSignerFactory;
 import io.sessionlayer.controlplane.data.config.CaConfig;
 import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.web.ApiProblemException;
@@ -29,6 +32,7 @@ public class CaConfigService {
 	private static final String ACTIVE = "active";
 	private static final String AZURE_KEYVAULT = "azure_keyvault";
 	private static final String AWS_KMS = "aws_kms";
+	private static final String VAULT = "vault";
 
 	private static final Set<String> API_KINDS = Set.of("user", "session", "host");
 
@@ -39,11 +43,13 @@ public class CaConfigService {
 	private final TransactionalOperator tx;
 	private final ObjectProvider<AzureKeyVaultSignerFactory> azureSignerFactory;
 	private final ObjectProvider<AwsKmsSignerFactory> awsKmsSignerFactory;
+	private final ObjectProvider<VaultSshSignerFactory> vaultSignerFactory;
 
 	public CaConfigService(CaConfigRepository caConfigs, CaRotationService rotation, CursorPages cursorPages,
 			AuditEventStore audit, TransactionalOperator tx,
 			ObjectProvider<AzureKeyVaultSignerFactory> azureSignerFactory,
-			ObjectProvider<AwsKmsSignerFactory> awsKmsSignerFactory) {
+			ObjectProvider<AwsKmsSignerFactory> awsKmsSignerFactory,
+			ObjectProvider<VaultSshSignerFactory> vaultSignerFactory) {
 		this.caConfigs = caConfigs;
 		this.rotation = rotation;
 		this.cursorPages = cursorPages;
@@ -51,6 +57,7 @@ public class CaConfigService {
 		this.tx = tx;
 		this.azureSignerFactory = azureSignerFactory;
 		this.awsKmsSignerFactory = awsKmsSignerFactory;
+		this.vaultSignerFactory = vaultSignerFactory;
 	}
 
 	public Mono<CursorPages.Page<CaConfig>> list(String cursor, Integer limit) {
@@ -150,6 +157,7 @@ public class CaConfigService {
 							resolvedAlgorithm)
 					.onErrorMap(CaRotationService.NoProvisionerForBackend.class,
 							e -> ApiProblemException.conflict(e.getMessage()))
+					.onErrorMap(CaKeyProvisioner.KeyRefused.class, e -> ApiProblemException.conflict(e.getMessage()))
 					.flatMap(provisioned -> {
 						// Atomic: persisting the new key, promoting it, and the audit commit
 						// happen in one transaction (the inner CaRotationService tx joins this
@@ -160,8 +168,10 @@ public class CaConfigService {
 										caConfigs.findByCaKindAndRotationState(kind, ACTIVE))
 								.flatMap(active -> audit.recordChange(actor, active.id().toString(), "ca.rotate",
 										Map.of("kind", kind), existing, active).thenReturn(active));
-						return tx.transactional(rotated).onErrorMap(DataIntegrityViolationException.class,
-								e -> ApiProblemException
+						return tx.transactional(rotated)
+								.onErrorMap(CaRotationService.KeyBacksAnotherKind.class,
+										e -> ApiProblemException.conflict(e.getMessage()))
+								.onErrorMap(DataIntegrityViolationException.class, e -> ApiProblemException
 										.conflict("a concurrent rotation of the '" + kind + "' CA is in progress"));
 					});
 		});
@@ -206,6 +216,9 @@ public class CaConfigService {
 		if (AWS_KMS.equals(backend)) {
 			validateAwsKmsKeyReference(keyReference);
 		}
+		if (VAULT.equals(backend)) {
+			validateVaultKeyReference(keyReference);
+		}
 	}
 
 	private void validateAzureKeyReference(String keyReference) {
@@ -230,6 +243,18 @@ public class CaConfigService {
 		try {
 			KmsKeyArn.parse(keyReference, factory.anchor());
 		} catch (KmsKeyArn.InvalidKeyReference invalid) {
+			throw ApiProblemException.validation(invalid.getMessage());
+		}
+	}
+
+	private void validateVaultKeyReference(String keyReference) {
+		if (vaultSignerFactory.getIfAvailable() == null) {
+			throw ApiProblemException
+					.validation("vault is not configured on this Control Plane (sessionlayer.ca.vault.enabled)");
+		}
+		try {
+			VaultSshKeyReference.parse(keyReference);
+		} catch (VaultSshKeyReference.InvalidKeyReference invalid) {
 			throw ApiProblemException.validation(invalid.getMessage());
 		}
 	}
