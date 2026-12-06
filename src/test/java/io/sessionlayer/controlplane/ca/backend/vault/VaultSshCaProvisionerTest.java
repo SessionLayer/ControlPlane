@@ -6,6 +6,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import io.sessionlayer.controlplane.ca.CaBackendCapabilities;
+import io.sessionlayer.controlplane.ca.CaKeyClaims;
 import io.sessionlayer.controlplane.ca.CaKeyProvisioner;
 import io.sessionlayer.controlplane.ca.CaKeyProvisioner.KeyRefused;
 import io.sessionlayer.controlplane.ca.CaKeyType;
@@ -38,8 +39,13 @@ class VaultSshCaProvisionerTest {
 	private String keyIdPattern = "^oidc-(.+)$";
 
 	private VaultSshCaProvisioner provisioner() {
+		return provisioner(null);
+	}
+
+	private VaultSshCaProvisioner provisioner(String namespace) {
 		VaultSshSignerFactory factory = mock(VaultSshSignerFactory.class);
 		when(factory.engine()).thenReturn(vault);
+		when(factory.namespace()).thenReturn(namespace);
 		VaultSshProperties.UserCert userCert = new VaultSshProperties.UserCert();
 		userCert.setKeyIdPattern(keyIdPattern);
 		return new VaultSshCaProvisioner(factory, VaultUserCertIdentity.from(userCert));
@@ -95,6 +101,43 @@ class VaultSshCaProvisionerTest {
 	@Test
 	void theKeyContainerOfAVaultCaIsItsMount() {
 		assertThat(provisioner().keyContainer("teams/a/ssh/roles/session")).contains("Vault mount 'teams/a/ssh'");
+	}
+
+	/**
+	 * A namespace can be given in the header or as a path prefix: mount {@code ssh}
+	 * in namespace {@code ns1} and mount {@code ns1/ssh} with none are one mount
+	 * with one key on OpenBao, so they must be one claim - or a mount retired from
+	 * one kind could be adopted for another under its other name.
+	 */
+	@Test
+	void aMountNamedThroughTheNamespaceAndThroughItsPathIsOneContainer() {
+		String throughNamespace = provisioner("ns1").keyContainer("ssh/roles/session").orElseThrow();
+		String throughPath = provisioner(null).keyContainer("ns1/ssh/roles/users").orElseThrow();
+
+		assertThat(throughNamespace).isEqualTo(throughPath).isEqualTo("Vault mount 'ns1/ssh'");
+		assertThat(CaKeyClaims.containerClaim("vault", throughNamespace))
+				.isEqualTo(CaKeyClaims.containerClaim("vault", throughPath));
+		assertThat(provisioner("team/a").keyContainer("ssh/roles/session"))
+				.isEqualTo(provisioner("team").keyContainer("a/ssh/roles/session"))
+				.isEqualTo(provisioner(null).keyContainer("team/a/ssh/roles/session"));
+	}
+
+	/**
+	 * {@code root} is the root namespace itself; a namespace cannot be named that.
+	 */
+	@Test
+	void theRootNamespaceAddsNothingToTheContainer() {
+		assertThat(provisioner("root").keyContainer("ssh/roles/session"))
+				.isEqualTo(provisioner(null).keyContainer("ssh/roles/users")).contains("Vault mount 'ssh'");
+		assertThat(provisioner("root/ns1").keyContainer("ssh/roles/session"))
+				.isEqualTo(provisioner("ns1").keyContainer("ssh/roles/session"));
+	}
+
+	@Test
+	void theSameMountPathInDifferentNamespacesIsADifferentContainer() {
+		assertThat(provisioner("ns1").keyContainer("ssh/roles/session"))
+				.isNotEqualTo(provisioner("ns2").keyContainer("ssh/roles/session"))
+				.isNotEqualTo(provisioner(null).keyContainer("ssh/roles/session"));
 	}
 
 	/**

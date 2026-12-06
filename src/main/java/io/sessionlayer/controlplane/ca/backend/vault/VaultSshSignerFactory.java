@@ -31,9 +31,11 @@ public class VaultSshSignerFactory implements AutoCloseable {
 	private static final Logger LOG = LoggerFactory.getLogger(VaultSshSignerFactory.class);
 
 	private final VaultSshClient client;
+	private final String namespace;
 
 	public VaultSshSignerFactory(VaultSshProperties properties, ObjectMapper json) {
 		this.client = VaultSshClient.create(properties, json, Clock.systemUTC());
+		this.namespace = properties.normalizedNamespace();
 		String address = properties.normalizedAddress().toString();
 		if (address.startsWith("http:")) {
 			LOG.warn(
@@ -48,6 +50,11 @@ public class VaultSshSignerFactory implements AutoCloseable {
 
 	public VaultSshEngine engine() {
 		return client;
+	}
+
+	/** The configured namespace without surrounding slashes, or {@code null}. */
+	public String namespace() {
+		return namespace;
 	}
 
 	public SshCertSigner signerFor(VaultSshKeyReference reference, CaKeyType keyType, ECPublicKey pinnedCaKey) {
