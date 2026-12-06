@@ -364,9 +364,9 @@ CREATE TABLE config.operator_settings (
     audit_retention_days integer DEFAULT 365 NOT NULL,
     default_worm_mode text DEFAULT 'governance'::text NOT NULL,
     otp_ttl_seconds integer DEFAULT 120 NOT NULL,
-    default_max_session_seconds integer,
-    default_idle_timeout_seconds integer,
-    default_max_concurrent_sessions integer,
+    default_max_session_seconds integer DEFAULT 28800,
+    default_idle_timeout_seconds integer DEFAULT 900,
+    default_max_concurrent_sessions integer DEFAULT 10,
     bootstrap_admin_subject text,
     bootstrap_credential_hash text,
     bootstrap_completed boolean DEFAULT false NOT NULL,
@@ -1177,6 +1177,7 @@ CREATE TABLE runtime.ssh_session (
     breakglass_activation_id uuid,
     policy_epoch bigint,
     grant_expiry timestamp with time zone,
+    session_deadline timestamp with time zone,
     started_at timestamp with time zone NOT NULL,
     ended_at timestamp with time zone,
     end_reason text,
@@ -1188,6 +1189,8 @@ CREATE TABLE runtime.ssh_session (
 );
 
 COMMENT ON TABLE runtime.ssh_session IS 'The SSH session entity, named ssh_session because "session" is a reserved word. Holds the decision snapshot: matched_rule_id/name, principal, capabilities, access_model, policy_epoch, grant_expiry.';
+
+COMMENT ON COLUMN runtime.ssh_session.session_deadline IS 'The hard end of the session (DecisionContext.session_deadline_epoch_seconds): the first allow plus the resolved maximum session duration, fixed at that allow and carried unchanged by every re-authorization. NULL when no maximum applied at session start.';
 
 COMMENT ON COLUMN runtime.ssh_session.end_reason IS 'Why the session ended, as an advisory diagnostic - the authoritative "why" for a teardown lives in the decision/lock audit chain. The values the Control Plane writes are: closed (orderly, including a cleanly sealed recording), expired (grant expiry), idle_timeout, locked (a Lock tore it down), error, truncated (the recording did not seal cleanly) and gateway_removed (its Gateway identity was removed out from under it). Not constrained: a CHECK here would fail the session-end write rather than lose a row of documentation.';
 

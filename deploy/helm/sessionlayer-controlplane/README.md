@@ -140,6 +140,7 @@ the restricted `cp_runtime` role.
 | `resources.requests` | `250m` / `512Mi` | |
 | `resources.limits` | `1` / `1Gi` | |
 | `java.toolOptions` | `-XX:MaxRAMPercentage=75.0` | The JVM's default of 25% undersizes the heap against the memory limit for a WebFlux, gRPC and R2DBC workload. |
+| `sessionLimits.defaultMaxConcurrent` | `""` | Empty keeps the Control Plane's stored cap, which a fresh install sets to 10 concurrent sessions per identity, beside a 900 s idle timeout and a 28800 s maximum session. A value pins the cap: it is applied on every boot and `/v1/operator-settings` refuses to change it. |
 | `terminationGracePeriodSeconds` | `30` | No long-lived byte stream terminates here. |
 | `updateStrategy` | `maxSurge: 1`, `maxUnavailable: 0` | Keeps a replica serving across the Flyway lock wait described above. |
 | `tmpVolume` | `Memory`, `256Mi` | Netty unpacks its native epoll transport into `/tmp` at startup. If it cannot, it falls back to NIO with a log warning rather than failing. |

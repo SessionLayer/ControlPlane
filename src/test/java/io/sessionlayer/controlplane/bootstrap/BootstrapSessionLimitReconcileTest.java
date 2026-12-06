@@ -93,6 +93,45 @@ class BootstrapSessionLimitReconcileTest {
 		verify(settings, never()).save(any(OperatorSettings.class));
 	}
 
+	// FR-SESS-3: a fresh install is bounded with nothing configured, and a pinned
+	// property still wins for its own knob only.
+	@Test
+	void aColdStartSeedsTheSessionLimitDefaultsBesideAPin() {
+		OperatorSettings seeded = coldStart(service);
+
+		assertThat(seeded.defaultMaxConcurrentSessions()).isEqualTo(5);
+		assertThat(seeded.defaultMaxSessionSeconds()).isEqualTo(28_800);
+		assertThat(seeded.defaultIdleTimeoutSeconds()).isEqualTo(900);
+	}
+
+	@Test
+	void anUnpinnedColdStartSeedsTenConcurrentSessionsPerIdentity() {
+		PlatformRoleRepository roles = mock(PlatformRoleRepository.class);
+		RoleBindingRepository bindings = mock(RoleBindingRepository.class);
+		when(roles.findAll()).thenReturn(Flux.empty());
+		when(bindings.findAll()).thenReturn(Flux.empty());
+		when(roles.findByName(org.mockito.ArgumentMatchers.anyString())).thenReturn(Mono.empty());
+		BootstrapService unpinned = new BootstrapService(settings, roles, bindings, new BootstrapProperties(),
+				new SessionLimitProperties(), mock(AuditEventStore.class), mock(DatabaseClient.class));
+
+		OperatorSettings seeded = coldStart(unpinned);
+
+		assertThat(seeded.defaultMaxConcurrentSessions()).isEqualTo(10);
+		assertThat(seeded.defaultMaxSessionSeconds()).isEqualTo(28_800);
+		assertThat(seeded.defaultIdleTimeoutSeconds()).isEqualTo(900);
+	}
+
+	private OperatorSettings coldStart(BootstrapService bootstrap) {
+		when(settings.findSingleton()).thenReturn(Mono.empty());
+		when(settings.save(any(OperatorSettings.class))).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+
+		StepVerifier.create(bootstrap.runAtStartup()).verifyComplete();
+
+		ArgumentCaptor<OperatorSettings> saved = ArgumentCaptor.forClass(OperatorSettings.class);
+		verify(settings, org.mockito.Mockito.atLeastOnce()).save(saved.capture());
+		return saved.getAllValues().get(0);
+	}
+
 	private static OperatorSettings completed(Integer maxConcurrent) {
 		return new OperatorSettings(Uuids.v7(), true, null, "local", 365, "governance", 120, null, null, maxConcurrent,
 				null, null, true, null, null, "ecies_p256", null, 365, true, "default", 1L, null, null);

@@ -53,6 +53,11 @@ java:
   # against the memory limit below for a WebFlux, gRPC and R2DBC workload.
   toolOptions: "-XX:MaxRAMPercentage=75.0"
 
+# Empty leaves the session limits to the Control Plane: a fresh install stores
+# 10 concurrent sessions per identity, a 900 s idle timeout and a 28800 s (8 h)
+# hard maximum per session, and operators change them through
+# /v1/operator-settings. A value here PINS the concurrent cap: it is applied on
+# every boot and the API refuses to change it.
 sessionLimits:
   defaultMaxConcurrent: ""
 
