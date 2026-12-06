@@ -7,11 +7,11 @@ import io.sessionlayer.controlplane.oidc.IdpJwtDecoder;
 import io.sessionlayer.controlplane.oidc.OidcProperties;
 import io.sessionlayer.controlplane.pin.PinService;
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
@@ -53,12 +53,20 @@ public class BackchannelLogoutController {
 		this.authProperties = authProperties;
 	}
 
+	/**
+	 * OIDC Back-Channel Logout 1.0 §2.5: the IdP POSTs {@code logout_token} as an
+	 * {@code application/x-www-form-urlencoded} body. It is read from the body: in
+	 * WebFlux {@code @RequestParam} binds only the query string, so a
+	 * spec-conforming IdP's token never arrived and every logout was a 400.
+	 */
 	@PostMapping("/v1/auth/backchannel-logout")
-	public Mono<ResponseEntity<Void>> logout(@RequestParam(name = "logout_token", required = false) String logoutToken,
-			ServerWebExchange exchange) {
-		if (logoutToken == null || logoutToken.isBlank()) {
-			return Mono.just(ResponseEntity.badRequest().build());
-		}
+	public Mono<ResponseEntity<Void>> logout(ServerWebExchange exchange) {
+		return exchange.getFormData().map(form -> Optional.ofNullable(form.getFirst("logout_token")))
+				.flatMap(token -> token.filter(t -> !t.isBlank()).map(logoutToken -> logout(logoutToken, exchange))
+						.orElseGet(() -> Mono.just(ResponseEntity.badRequest().build())));
+	}
+
+	private Mono<ResponseEntity<Void>> logout(String logoutToken, ServerWebExchange exchange) {
 		String ip = ClientAddresses.sourceIp(exchange);
 		String bucket = "bcl:" + RateLimiter.addressKey(ip);
 		return rateLimiter.tryAcquire(bucket, authProperties.getTokenEndpoint()).flatMap(allowed -> {
@@ -79,7 +87,11 @@ public class BackchannelLogoutController {
 				}
 				return pinService.revokeForIdentity(identity, "oidc-idp", "backchannel_logout")
 						.thenReturn(ResponseEntity.ok().<Void>build());
-			}).onErrorResume(e -> Mono.just(ResponseEntity.status(HttpStatus.BAD_REQUEST).build()));
+			}).onErrorResume(e -> {
+				LOG.warn("Back-channel logout (experimental) refused, nothing was revoked: the logout token did not"
+						+ " validate ({})", e.toString());
+				return Mono.just(ResponseEntity.status(HttpStatus.BAD_REQUEST).build());
+			});
 		});
 	}
 
