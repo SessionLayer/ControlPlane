@@ -9,8 +9,14 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 public abstract class AbstractAuthIT {
 
 	@SuppressWarnings("resource")
+	/**
+	 * One database for every context these tests cache, each holding a pooled set
+	 * of connections (plus a second application context in the cross-replica test),
+	 * so the default 100 connections run out as the suite grows.
+	 */
 	protected static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(TestImages.POSTGRES)
-			.withDatabaseName("sessionlayer").withUsername("sessionlayer").withPassword("sessionlayer");
+			.withDatabaseName("sessionlayer").withUsername("sessionlayer").withPassword("sessionlayer")
+			.withCommand("postgres", "-c", "fsync=off", "-c", "max_connections=500");
 
 	static {
 		POSTGRES.start();

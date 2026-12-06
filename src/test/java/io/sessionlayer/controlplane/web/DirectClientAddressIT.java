@@ -2,8 +2,10 @@ package io.sessionlayer.controlplane.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.device.DeviceFlowService;
 import java.net.URI;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 
 /**
  * The shipped default: no trusted proxies. The peer, 127.0.0.1, is a client
@@ -11,6 +13,9 @@ import org.junit.jupiter.api.Test;
  * {@code X-Forwarded-For} is dropped unread.
  */
 class DirectClientAddressIT extends AbstractClientAddressIT {
+
+	@Autowired
+	DeviceFlowService deviceFlowService;
 
 	@Test
 	void aForgedForwardedForIsIgnoredAndTheClientIsKeyedByItsRealAddress() {
@@ -49,7 +54,8 @@ class DirectClientAddressIT extends AbstractClientAddressIT {
 
 	@Test
 	void theVerificationPageRecordsTheRealBrowserAddress() {
-		URI authorize = beginSignIn("/v1/auth/verify", "198.51.100.7");
+		String userCode = deviceFlowService.begin("198.51.100.7", null).block().userCode();
+		URI authorize = enterCode(userCode, "198.51.100.7").authorize();
 
 		assertThat(signInSourceIp(authorize)).isEqualTo("127.0.0.1");
 		assertThat(bucketCount("verify:127.0.0.1")).isEqualTo(1L);

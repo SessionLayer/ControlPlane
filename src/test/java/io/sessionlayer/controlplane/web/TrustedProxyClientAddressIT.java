@@ -3,11 +3,6 @@ package io.sessionlayer.controlplane.web;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.sessionlayer.controlplane.device.DeviceFlowService;
-import java.net.URI;
-import java.time.Instant;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -104,15 +99,11 @@ class TrustedProxyClientAddressIT extends AbstractClientAddressIT {
 
 	private Boolean approveFrom(String sshSourceIp, String browserIp) {
 		DeviceFlowService.Begun begun = deviceFlowService.begin(sshSourceIp, null).block();
-		URI authorize = beginSignIn("/v1/auth/verify?user_code=" + begun.userCode(), browserIp);
-		assertThat(signInSourceIp(authorize)).isEqualTo(browserIp);
+		SignIn signIn = enterCode(begun.userCode(), browserIp);
+		assertThat(signInSourceIp(signIn.authorize())).isEqualTo(browserIp);
 
-		Map<String, String> params = query(authorize);
-		String code = "code-" + UUID.randomUUID();
-		IDP.registerCode(code, "sub-ip", "erin@corp.example", List.of(), "sessionlayer-cp", params.get("nonce"),
-				Instant.now().plusSeconds(300));
-		http.get().uri("/v1/auth/callback?code={code}&state={state}", code, params.get("state"))
-				.headers(h -> forwardedFor(h, browserIp)).exchange().expectStatus().isOk();
+		String page = confirmationPage(signIn, "erin@corp.example", browserIp);
+		confirm(page, "approve", signIn.binding(), browserIp).expectStatus().isOk();
 
 		return db.sql("SELECT approver_source_ip, source_context_match FROM runtime.device_flow WHERE id = :id")
 				.bind("id", begun.deviceFlowId()).map(row -> {

@@ -23,10 +23,26 @@ public class OidcRpService {
 	private static final String CONSUME_STATE = """
 			UPDATE runtime.oidc_login SET consumed_at = now()
 			WHERE state_hash = :hash AND consumed_at IS NULL AND expires_at > now()
-			RETURNING id, purpose, device_flow_id, source_ip""";
+			RETURNING id, purpose, device_flow_id, source_ip, binding_hash""";
 
 	private static final String FINISH = """
 			UPDATE runtime.oidc_login SET status = :status, resolved_identity = :identity WHERE id = :id""";
+
+	private static final String ISSUE_CONFIRMATION = """
+			UPDATE runtime.oidc_login SET confirm_hash = :confirm
+			WHERE id = :id AND purpose = 'device' AND status = 'completed' AND confirm_hash IS NULL
+			  AND decided_at IS NULL""";
+
+	/**
+	 * Single-use, from the browser that entered the code, with the token only the
+	 * confirmation page carried, and within five minutes of the IdP callback.
+	 */
+	private static final String CONSUME_CONFIRMATION = """
+			UPDATE runtime.oidc_login SET decided_at = now()
+			WHERE id = :id AND purpose = 'device' AND status = 'completed' AND decided_at IS NULL
+			  AND confirm_hash = :confirm AND binding_hash = :binding
+			  AND consumed_at > now() - interval '5 minutes'
+			RETURNING device_flow_id, resolved_identity""";
 
 	private final OidcMetadataService metadata;
 	private final OidcProperties properties;
@@ -50,17 +66,60 @@ public class OidcRpService {
 		this.db = db;
 	}
 
-	public record LoginResult(String identity, List<String> groups, String purpose, UUID deviceFlowId,
+	public record LoginResult(UUID loginId, String identity, List<String> groups, String purpose, UUID deviceFlowId,
 			String browserSourceIp, boolean success) {
 	}
 
+	/** The device flow a confirmed sign-in decides, and who decided it. */
+	public record Confirmation(UUID deviceFlowId, String identity) {
+	}
+
+	/** The IdP callback arrived in a browser other than the one that began it. */
+	public static final class BrowserMismatch extends RuntimeException {
+		public BrowserMismatch() {
+			super("the sign-in was begun in another browser");
+		}
+	}
+
 	public Mono<String> beginLogin(String purpose, UUID deviceFlowId, String browserSourceIp) {
+		return beginLogin(purpose, deviceFlowId, browserSourceIp, null);
+	}
+
+	/**
+	 * @param bindingHash
+	 *            SHA-256 of a secret the beginning browser holds in a cookie; when
+	 *            set, the callback is honoured only from a browser presenting it
+	 *            (RFC 9700 §4.7.1: state bound to the user agent)
+	 */
+	public Mono<String> beginLogin(String purpose, UUID deviceFlowId, String browserSourceIp, String bindingHash) {
 		String state = Secrets.randomToken(32);
 		String stateHash = Secrets.sha256Hex(state);
 		return logins
 				.save(io.sessionlayer.controlplane.data.runtime.OidcLogin.create(stateHash, purpose, deviceFlowId,
-						browserSourceIp, Instant.now().plus(LOGIN_TTL)))
+						browserSourceIp, bindingHash, Instant.now().plus(LOGIN_TTL)))
 				.then(metadata.discovery()).map(discovery -> authorizeUrl(discovery, state));
+	}
+
+	/**
+	 * Issues the anti-CSRF token for the confirmation page of a completed device
+	 * sign-in; once per sign-in, so a reloaded callback cannot mint a second one.
+	 */
+	public Mono<String> issueConfirmation(UUID loginId) {
+		String token = Secrets.randomToken(32);
+		return db.sql(ISSUE_CONFIRMATION).bind("confirm", Secrets.sha256Hex(token)).bind("id", loginId).fetch()
+				.rowsUpdated().filter(updated -> updated == 1).map(updated -> token);
+	}
+
+	/** Spends the confirmation; empty if any condition of the decision fails. */
+	public Mono<Confirmation> consumeConfirmation(UUID loginId, String token, String bindingSecret) {
+		if (loginId == null || token == null || token.isBlank() || bindingSecret == null || bindingSecret.isBlank()) {
+			return Mono.empty();
+		}
+		return db.sql(CONSUME_CONFIRMATION).bind("id", loginId).bind("confirm", Secrets.sha256Hex(token))
+				.bind("binding", Secrets.sha256Hex(bindingSecret))
+				.map((row, meta) -> new Confirmation(row.get("device_flow_id", UUID.class),
+						row.get("resolved_identity", String.class)))
+				.one();
 	}
 
 	private String authorizeUrl(OidcDiscovery discovery, String state) {
@@ -73,38 +132,56 @@ public class OidcRpService {
 	}
 
 	public Mono<LoginResult> handleCallback(String code, String state, String browserSourceIp) {
+		return handleCallback(code, state, browserSourceIp, null);
+	}
+
+	/**
+	 * @param bindingSecret
+	 *            the browser's binding cookie, required when the sign-in was begun
+	 *            with a binding; checked after the state is spent and before the
+	 *            code is exchanged
+	 */
+	public Mono<LoginResult> handleCallback(String code, String state, String browserSourceIp, String bindingSecret) {
 		if (code == null || code.isBlank() || state == null || state.isBlank()) {
 			return Mono.error(new IdTokenValidator.InvalidIdToken("missing code/state"));
 		}
 		String stateHash = Secrets.sha256Hex(state);
 		return db.sql(CONSUME_STATE).bind("hash", stateHash)
 				.map((row, meta) -> new Consumed(row.get("id", UUID.class), row.get("purpose", String.class),
-						row.get("device_flow_id", UUID.class)))
+						row.get("device_flow_id", UUID.class), row.get("binding_hash", String.class)))
 				.one().switchIfEmpty(Mono.error(new IdTokenValidator.InvalidIdToken("unknown/expired/replayed state")))
-				.flatMap(
-						consumed -> metadata.discovery()
-								.flatMap(discovery -> client.exchangeCode(discovery, code, derivation.verifier(state)))
+				.flatMap(consumed -> requireBinding(consumed, bindingSecret).then(metadata.discovery())
+						.flatMap(discovery -> client.exchangeCode(discovery, code, derivation.verifier(state)))
+						.flatMap(idToken -> idTokenValidator.validate(idToken, derivation.nonce(state)))
+						.flatMap(resolved -> finish(consumed, resolved.identity(), "completed")
+								.thenReturn(new LoginResult(consumed.id(), resolved.identity(), resolved.groups(),
+										consumed.purpose(), consumed.deviceFlowId(), browserSourceIp, true))
 								.flatMap(
-										idToken -> idTokenValidator.validate(idToken, derivation.nonce(state)))
-								.flatMap(resolved -> finish(consumed, resolved.identity(), "completed")
-										.thenReturn(new LoginResult(resolved.identity(), resolved.groups(),
-												consumed.purpose(), consumed.deviceFlowId(), browserSourceIp, true))
-										.flatMap(
-												result -> audit
-														.record(AuditRecord
-																.builder(resolved.identity(), resolved.identity(),
-																		"oidc.login", "success")
-																.detail(Map.of("purpose", consumed.purpose()))
-																.sourceIp(auditableIp(browserSourceIp)).build())
-														.thenReturn(result)))
-								.onErrorResume(err -> finish(consumed, null, "failed")
+										result -> audit
+												.record(AuditRecord
+														.builder(resolved.identity(), resolved.identity(), "oidc.login",
+																"success")
+														.detail(Map.of("purpose", consumed.purpose()))
+														.sourceIp(auditableIp(browserSourceIp)).build())
+												.thenReturn(result)))
+						.onErrorResume(
+								err -> finish(consumed, null, "failed")
 										.then(audit.record(AuditRecord.builder("unknown", null, "oidc.login", "denied")
 												.detail(Map.of("reason", err.getClass().getSimpleName()))
 												.sourceIp(auditableIp(browserSourceIp)).build()))
 										.then(Mono.error(err))));
 	}
 
-	private record Consumed(UUID id, String purpose, UUID deviceFlowId) {
+	private record Consumed(UUID id, String purpose, UUID deviceFlowId, String bindingHash) {
+	}
+
+	private static Mono<Void> requireBinding(Consumed consumed, String bindingSecret) {
+		if (consumed.bindingHash() == null) {
+			return Mono.empty();
+		}
+		boolean bound = bindingSecret != null
+				&& Secrets.constantTimeEquals(Secrets.sha256Hex(bindingSecret), consumed.bindingHash());
+		return bound ? Mono.empty() : Mono.error(new BrowserMismatch());
 	}
 
 	private static String auditableIp(String sourceIp) {

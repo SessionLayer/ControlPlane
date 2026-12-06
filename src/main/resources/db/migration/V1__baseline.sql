@@ -967,6 +967,11 @@ CREATE TABLE runtime.oidc_login (
     version bigint DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    binding_hash text,
+    confirm_hash text,
+    decided_at timestamp with time zone,
+    CONSTRAINT oidc_login_binding_hash_check CHECK (((binding_hash IS NULL) OR (binding_hash !~~ '%PRIVATE KEY%'::text))),
+    CONSTRAINT oidc_login_confirm_hash_check CHECK (((confirm_hash IS NULL) OR (confirm_hash !~~ '%PRIVATE KEY%'::text))),
     CONSTRAINT oidc_login_purpose_check CHECK ((purpose = ANY (ARRAY['web_login'::text, 'device'::text]))),
     CONSTRAINT oidc_login_source_ip_check CHECK (((source_ip IS NULL) OR runtime.is_ip_or_cidr(source_ip))),
     CONSTRAINT oidc_login_state_hash_check CHECK ((state_hash !~~ '%PRIVATE KEY%'::text)),
@@ -974,6 +979,12 @@ CREATE TABLE runtime.oidc_login (
 );
 
 COMMENT ON TABLE runtime.oidc_login IS 'Auth-code+PKCE relying-party state. state hash only; verifier/nonce derived (never stored). Single-use. Links a device_flow when purpose=device.';
+
+COMMENT ON COLUMN runtime.oidc_login.binding_hash IS 'Device sign-in: hash of the cookie set in the browser that entered the user code. The IdP callback and the Approve/Deny POST are honoured only from that browser.';
+
+COMMENT ON COLUMN runtime.oidc_login.confirm_hash IS 'Device sign-in: hash of the single-use anti-CSRF token on the confirmation page issued after the IdP callback. Approving or denying requires it.';
+
+COMMENT ON COLUMN runtime.oidc_login.decided_at IS 'When the user approved or denied the device flow on the confirmation page; set once, so a confirmation cannot be replayed.';
 
 CREATE TABLE runtime.otp (
     id uuid NOT NULL,
