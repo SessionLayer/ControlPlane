@@ -4,6 +4,7 @@ import io.sessionlayer.controlplane.data.config.CaConfig;
 import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterialRepository;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeoutException;
@@ -45,13 +46,11 @@ public class CaRotationService {
 	}
 
 	/**
-	 * No {@link CaKeyProvisioner} is registered for the requested backend in this
-	 * build. Distinct from {@link CaBackendCapabilities.BackendNotImplemented}: a
-	 * backend can be a capable signer while this build's bean wiring has no
-	 * provisioner for it, and rotation must refuse just as hard either way -
-	 * rotation refuses rather than provisioning anywhere else, because a CA the
-	 * operator believes is in a key service must never get a database key by
-	 * fallback.
+	 * No {@link CaKeyProvisioner} is registered for the requested backend: every
+	 * key-service provisioner exists only when its {@code sessionlayer.ca.*}
+	 * support is enabled. Rotation refuses rather than provisioning anywhere else,
+	 * because a CA the operator believes is in a key service must never get a
+	 * database key by fallback.
 	 */
 	public static final class NoProvisionerForBackend extends RuntimeException {
 		public NoProvisionerForBackend(String backend) {
@@ -74,6 +73,22 @@ public class CaRotationService {
 			super("provisioning a '" + backend + "' CA key for the '" + caKind + "' kind did not complete within "
 					+ "sessionlayer.ca.provision-timeout; the rotation was refused rather than left waiting on an "
 					+ "external service");
+		}
+	}
+
+	/**
+	 * The incoming key is already trusted as a CA of a different kind. Each kind
+	 * needs its own key because each is trusted by a different party for a
+	 * different purpose: nodes trust only the session CA, and a user-facing key
+	 * that was also the session key would let every certificate a user can obtain
+	 * log in to nodes directly, past the Gateway. With a key service that holds one
+	 * CA key per mount (Vault), naming the same mount for two kinds is exactly
+	 * this.
+	 */
+	public static final class KeyBacksAnotherKind extends RuntimeException {
+		public KeyBacksAnotherKind(String kind, String otherKind) {
+			super("the incoming key for the '" + kind + "' CA is already trusted as the '" + otherKind
+					+ "' CA's key; every CA kind needs its own key (for Vault, its own mount)");
 		}
 	}
 
@@ -112,9 +127,20 @@ public class CaRotationService {
 	}
 
 	public Mono<CaConfig> persistIncoming(CaKeyProvisioner.Provisioned provisioned) {
-		Mono<CaConfig> body = caConfigs.save(provisioned.config())
+		Mono<CaConfig> body = requireNotTrustedForAnotherKind(provisioned)
+				.then(Mono.defer(() -> caConfigs.save(provisioned.config())))
 				.flatMap(saved -> caKeyMaterials.save(provisioned.material()).thenReturn(saved));
 		return tx.transactional(body).single();
+	}
+
+	private Mono<Void> requireNotTrustedForAnotherKind(CaKeyProvisioner.Provisioned provisioned) {
+		String kind = provisioned.config().caKind();
+		byte[] publicKey = provisioned.material().publicKey();
+		return caConfigs.findAll()
+				.filter(other -> !kind.equals(other.caKind()) && TRUSTED_STATES.contains(other.rotationState()))
+				.concatMap(other -> caKeyMaterials.findByCaConfigId(other.id())
+						.filter(material -> Arrays.equals(material.publicKey(), publicKey)).map(material -> other))
+				.next().flatMap(other -> Mono.error(new KeyBacksAnotherKind(kind, other.caKind())));
 	}
 
 	public Mono<CaConfig> beginRotation(String kind, String newName, String backend, String keyReference,

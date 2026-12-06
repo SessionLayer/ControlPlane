@@ -1,0 +1,177 @@
+package io.sessionlayer.controlplane.ca.backend.vault;
+
+import io.sessionlayer.controlplane.ca.CaBackendCapabilities;
+import io.sessionlayer.controlplane.ca.CaKeyProvisioner;
+import io.sessionlayer.controlplane.ca.CaKeyType;
+import io.sessionlayer.controlplane.ca.cert.CertificateProfiles;
+import io.sessionlayer.controlplane.ca.key.SshEcdsaPublicKeys;
+import io.sessionlayer.controlplane.data.config.CaConfig;
+import io.sessionlayer.controlplane.data.runtime.CaKeyMaterial;
+import java.security.interfaces.ECPublicKey;
+import java.time.Duration;
+import java.util.function.Supplier;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
+import org.springframework.stereotype.Component;
+
+/**
+ * Adopts a CA whose key lives in a Vault or OpenBao SSH secrets engine. It
+ * <b>verifies</b> an operator-owned mount and role; it never creates, changes
+ * or deletes anything in Vault. The Control Plane's Vault policy therefore
+ * needs only {@code read} on {@code <mount>/config/ca} and
+ * {@code <mount>/roles/
+ * <role>} (plus {@code <mount>/issuer/*} on OpenBao when the role pins an
+ * issuer), and {@code update} on {@code <mount>/sign/<role>}.
+ *
+ * <p>
+ * Adoption reads the role first and refuses one that would yield certificates
+ * outside the profile for this CA kind, then reads the CA public key the role
+ * signs with and pins it in {@code ca_key_material}. From then on that pinned
+ * key is what nodes and the user-certificate resolver trust, and what every
+ * certificate Vault returns is checked against.
+ */
+@Component
+@ConditionalOnBooleanProperty(name = "sessionlayer.ca.vault.enabled")
+public class VaultSshCaProvisioner implements CaKeyProvisioner {
+
+	private static final Logger LOG = LoggerFactory.getLogger(VaultSshCaProvisioner.class);
+
+	private static final Pattern KEY_TYPE_NAME = Pattern.compile("[a-z0-9@.-]{1,64}");
+
+	private final VaultSshSignerFactory factory;
+
+	public VaultSshCaProvisioner(VaultSshSignerFactory factory) {
+		this.factory = factory;
+	}
+
+	@Override
+	public String backend() {
+		return "vault";
+	}
+
+	@Override
+	public Provisioned provision(Request request) {
+		CaBackendCapabilities.validate(backend(), request.algorithm());
+		CaKeyType keyType = CaKeyType.fromAlgorithmId(request.algorithm());
+		VaultSshKeyReference reference = VaultSshKeyReference.parse(request.keyReference());
+		VaultSshEngine engine = factory.engine();
+
+		VaultSshRole role = read(reference, "read the role " + reference.canonical(),
+				() -> engine.readRole(reference.mount(), reference.role()));
+		requireFit(role, request.caKind(), reference);
+		String issuer = role.pinnedIssuer();
+		String caKeyLine = issuer == null
+				? read(reference, "read the CA key of mount " + reference.mount(),
+						() -> engine.caPublicKeyLine(reference.mount()))
+				: read(reference, "read the CA key of the role's issuer",
+						() -> engine.issuerPublicKeyLine(reference.mount(), issuer));
+		ECPublicKey caKey = parseCaKey(caKeyLine, keyType, reference);
+
+		CaConfig config = CaConfig.create(request.caName(), request.caKind(), backend(), reference.canonical(),
+				request.algorithm(), request.rotationState(), "default");
+		CaKeyMaterial material = CaKeyMaterial.createExternal(config.id(), request.caName(), caKey.getEncoded(),
+				keyType.keyTypeName(), null);
+		return new Provisioned(config, material);
+	}
+
+	private static <T> T read(VaultSshKeyReference reference, String what, Supplier<T> call) {
+		try {
+			return call.get();
+		} catch (VaultSshException failed) {
+			// Vault's own error text (scrubbed of credentials) goes to the log, where an
+			// operator diagnosing the refusal reads it; the API answer stays fixed text.
+			LOG.warn("Vault CA adoption of '{}' failed: {}", reference.canonical(), failed.getMessage());
+			throw new KeyRefused("could not " + what + " in Vault: " + describe(failed), failed);
+		}
+	}
+
+	private static String describe(VaultSshException failed) {
+		return switch (failed.kind()) {
+			case PERMISSION_DENIED -> "permission denied - the Control Plane's Vault policy needs read on"
+					+ " <mount>/config/ca and <mount>/roles/<role>, and update on <mount>/sign/<role>";
+			case REJECTED ->
+				"Vault refused the request (HTTP " + failed.status() + ") - check that the mount and role exist";
+			case UNAVAILABLE -> "Vault is sealed or unavailable";
+			case UNREACHABLE -> "Vault could not be reached";
+			case TIMEOUT -> "Vault did not answer within sessionlayer.ca.vault.timeout";
+			case TLS -> "the TLS handshake with Vault failed";
+			case SERVER_ERROR -> "Vault failed the request (HTTP " + failed.status() + ")";
+			case REDIRECTED -> "Vault answered with a redirect, which is not followed";
+			case MALFORMED_RESPONSE -> "the response was not the expected shape";
+			case CREDENTIALS_UNAVAILABLE -> "the Vault credential could not be read";
+		};
+	}
+
+	/**
+	 * The role settings that decide the profile of what Vault signs. Each refusal
+	 * names the setting to change. The checks differ by CA kind because the kinds
+	 * are used differently: the Control Plane signs session (inner-leg user) and
+	 * host certificates through the role, while users sign their own certificates
+	 * on the user-facing CA's mount and the Control Plane only trusts its key.
+	 */
+	static void requireFit(VaultSshRole role, String caKind, VaultSshKeyReference reference) {
+		String name = "the Vault role " + reference.canonical();
+		if (!"ca".equals(role.keyType())) {
+			throw new KeyRefused(name + " is not a CA role: set key_type=ca");
+		}
+		switch (caKind) {
+			case "session" -> {
+				require(role.allowUserCertificates(), name + " must set allow_user_certificates=true");
+				requireControlPlaneSigning(role, name);
+				Duration ttl = CertificateProfiles.DEFAULT_TTL;
+				require(role.maxTtl().isZero() || role.maxTtl().compareTo(ttl) >= 0,
+						name + " has a max_ttl below the " + ttl.toSeconds() + "s inner-leg certificate TTL");
+			}
+			case "host" -> {
+				require(role.allowHostCertificates(), name + " must set allow_host_certificates=true");
+				requireControlPlaneSigning(role, name);
+			}
+			case "user" -> {
+				require(role.allowUserCertificates(), name + " must set allow_user_certificates=true");
+				// The user-certificate resolver takes the certificate's key id as the
+				// SessionLayer identity. A role that lets the requester choose the key id
+				// lets anyone who may sign on it claim any identity.
+				require(!role.allowUserKeyIds(), name + " sets allow_user_key_ids=true, which lets whoever signs"
+						+ " on it choose the key id - the identity the Control Plane resolves - so any user could"
+						+ " claim any identity: set allow_user_key_ids=false and derive the key id with key_id_format");
+			}
+			default -> throw new KeyRefused("a vault CA can back only the user, session and host kinds");
+		}
+	}
+
+	private static void requireControlPlaneSigning(VaultSshRole role, String name) {
+		require(role.allowUserKeyIds(),
+				name + " must set allow_user_key_ids=true: the Control Plane sets each" + " certificate's key id");
+		long backdate = role.notBeforeDuration().toSeconds();
+		require(backdate >= VaultSshCertificateCheck.MIN_BACKDATE.toSeconds()
+				&& backdate <= VaultSshCertificateCheck.MAX_BACKDATE.toSeconds(),
+				name + " has not_before_duration=" + backdate + "s; it must be between "
+						+ VaultSshCertificateCheck.MIN_BACKDATE.toSeconds() + "s and "
+						+ VaultSshCertificateCheck.MAX_BACKDATE.toSeconds() + "s (120s recommended)");
+		require(role.defaultExtensions().isEmpty(), name + " must have empty default_extensions: Vault adds them"
+				+ " to any request that grants no extension");
+		require(role.defaultCriticalOptions().isEmpty(), name + " must have empty default_critical_options");
+	}
+
+	private static void require(boolean condition, String refusal) {
+		if (!condition) {
+			throw new KeyRefused(refusal);
+		}
+	}
+
+	private static ECPublicKey parseCaKey(String line, CaKeyType keyType, VaultSshKeyReference reference) {
+		String[] parts = line.trim().split("\\s+");
+		String type = parts.length > 0 && KEY_TYPE_NAME.matcher(parts[0]).matches() ? parts[0] : "unrecognised";
+		if (!keyType.keyTypeName().equals(type)) {
+			throw new KeyRefused("the CA key that " + reference.canonical() + " signs with is " + type + ", not "
+					+ keyType.keyTypeName() + ": generate the mount's CA with key_type=ec key_bits=256");
+		}
+		try {
+			return SshEcdsaPublicKeys.parseAuthorizedKey(line);
+		} catch (RuntimeException malformed) {
+			throw new KeyRefused("the CA key that " + reference.canonical() + " signs with could not be parsed");
+		}
+	}
+}

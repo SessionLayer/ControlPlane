@@ -5,23 +5,52 @@ import io.sessionlayer.controlplane.ca.CertificateRequest;
 import io.sessionlayer.controlplane.ca.OpenSshCertificate;
 import io.sessionlayer.controlplane.ca.SignerCapabilities;
 import io.sessionlayer.controlplane.ca.SshCertSigner;
+import io.sessionlayer.controlplane.ca.backend.CaSigningFailedException;
 import io.sessionlayer.controlplane.ca.cert.CertificateParameters;
+import io.sessionlayer.controlplane.ca.cert.OpenSshCertificateAssembler;
 import io.sessionlayer.controlplane.ca.key.SshEcdsaPublicKeys;
 import io.sessionlayer.controlplane.ca.sign.EcdsaSignatures;
+import java.security.interfaces.ECPublicKey;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Base64;
 
+/**
+ * A CA whose private key lives in a Vault (or OpenBao) SSH secrets engine.
+ * Unlike the raw-signing backends it overrides {@link #signCertificate}
+ * wholesale: Vault assembles and signs the certificate itself, so the Control
+ * Plane sends the subject's <b>public</b> key and the certificate parameters to
+ * {@code POST /v1/<mount>/sign/<role>}, and checks what comes back
+ * ({@link VaultSshCertificateCheck}) before returning it.
+ *
+ * <p>
+ * The CA public key is the one pinned in {@code ca_key_material} when the CA
+ * was adopted; this signer never reads it from Vault, so what nodes trust and
+ * what every returned certificate is checked against are the same bytes.
+ * Construction does no I/O.
+ */
 public final class VaultCaCertSigner implements SshCertSigner {
 
 	private final CaKeyType keyType;
 	private final VaultSshEngine engine;
-	private final String role;
+	private final VaultSshKeyReference reference;
+	private final ECPublicKey pinnedCaKey;
+	private final OpenSshCertificateAssembler assembler;
+	private final Clock clock;
 
-	public VaultCaCertSigner(CaKeyType keyType, VaultSshEngine engine, String role) {
+	public VaultCaCertSigner(CaKeyType keyType, VaultSshEngine engine, VaultSshKeyReference reference,
+			ECPublicKey pinnedCaKey) {
+		this(keyType, engine, reference, pinnedCaKey, Clock.systemUTC());
+	}
+
+	VaultCaCertSigner(CaKeyType keyType, VaultSshEngine engine, VaultSshKeyReference reference, ECPublicKey pinnedCaKey,
+			Clock clock) {
 		this.keyType = keyType;
 		this.engine = engine;
-		this.role = role;
+		this.reference = reference;
+		this.pinnedCaKey = pinnedCaKey;
+		this.assembler = new OpenSshCertificateAssembler();
+		this.clock = clock;
 	}
 
 	@Override
@@ -31,13 +60,12 @@ public final class VaultCaCertSigner implements SshCertSigner {
 
 	@Override
 	public byte[] caPublicKeyBlob() {
-		return SshEcdsaPublicKeys.encode(SshEcdsaPublicKeys.parseAuthorizedKey(engine.caPublicKeyLine()), keyType);
+		return SshEcdsaPublicKeys.encode(pinnedCaKey, keyType);
 	}
 
 	@Override
 	public String caAuthorizedKey(String comment) {
-		String line = engine.caPublicKeyLine().trim();
-		return (comment == null || comment.isBlank()) ? line : line + " " + comment;
+		return SshEcdsaPublicKeys.toAuthorizedKey(pinnedCaKey, keyType, comment);
 	}
 
 	@Override
@@ -48,38 +76,89 @@ public final class VaultCaCertSigner implements SshCertSigner {
 	@Override
 	public OpenSshCertificate signCertificate(CertificateRequest request) {
 		CertificateParameters params = request.parameters();
-		String subjectLine = SshEcdsaPublicKeys.toAuthorizedKey(request.subjectPublicKey(), keyType, params.keyId());
-		long ttlSeconds = Math.max(1, Duration.between(Instant.now(), params.validBefore()).getSeconds());
-		VaultSshEngine.SignRequest signRequest = new VaultSshEngine.SignRequest(params.keyId(),
-				java.util.List.copyOf(params.principals()), ttlSeconds, params.criticalOptions(),
-				java.util.List.copyOf(params.extensions()));
-		String certLine = engine.sign(role, subjectLine, signRequest).certificateLine();
-		byte[] blob = Base64.getDecoder().decode(certLine.trim().split("\\s+")[1]);
-		// Vault assigns its OWN serial (it ignores the requested one), so surface the
-		// serial actually in the returned blob for correct audit correlation, not the
-		// requested value. Best-effort: fall back to the requested serial
-		// if
-		// the blob cannot be parsed.
-		long serial = serialOf(blob).orElse(params.serial());
-		return new OpenSshCertificate(keyType, blob, certLine, serial, params.keyId());
-	}
-
-	private static java.util.OptionalLong serialOf(byte[] blob) {
-		try {
-			var r = new io.sessionlayer.controlplane.ca.wire.SshReader(blob);
-			r.readString(); // cert-type
-			r.readString(); // nonce
-			r.readString(); // curve
-			r.readString(); // Q
-			return java.util.OptionalLong.of(r.readUint64());
-		} catch (RuntimeException e) {
-			return java.util.OptionalLong.empty();
+		requireSameCurve(request.subjectPublicKey());
+		for (String principal : params.principals()) {
+			if (principal.indexOf(',') >= 0) {
+				// valid_principals is a comma-separated string in the Vault API, so a
+				// principal containing a comma would be split into two.
+				throw new VaultSigningException(reference,
+						"a principal contains a comma, which the Vault API" + " cannot express");
+			}
 		}
+		Instant sentAt = clock.instant();
+		// Rounded down: Vault adds the TTL to its own clock, and the certificate must
+		// not outlive the validity the caller asked for.
+		long ttlSeconds = Duration.between(sentAt, params.validBefore()).getSeconds();
+		if (ttlSeconds < 1) {
+			throw new VaultSigningException(reference, "the requested validity has already ended");
+		}
+		VaultSshEngine.SignRequest signRequest = new VaultSshEngine.SignRequest(params.type(), params.keyId(),
+				params.principals(), ttlSeconds, params.criticalOptions(), params.extensions());
+		String subjectLine = SshEcdsaPublicKeys.toAuthorizedKey(request.subjectPublicKey(), keyType, null);
+		VaultSshEngine.SignedCertificate signed;
+		try {
+			signed = engine.sign(reference.mount(), reference.role(), subjectLine, signRequest);
+		} catch (VaultSshException failed) {
+			throw new VaultSigningException(reference, failed);
+		}
+		VaultSshCertificateCheck.Verified verified;
+		try {
+			verified = VaultSshCertificateCheck.verify(signed.certificateLine(), keyType, request.subjectPublicKey(),
+					params, ttlSeconds, pinnedCaKey, sentAt, clock.instant());
+		} catch (VaultSshCertificateCheck.Mismatch mismatch) {
+			throw new VaultSigningException(reference,
+					"Vault returned a certificate that was refused: " + mismatch.getMessage());
+		}
+		// The line is rebuilt from the checked bytes, in the same shape every other
+		// backend returns, rather than passed through as Vault formatted it.
+		String line = assembler.toCertificateLine(keyType, verified.blob(), params.keyId());
+		return new OpenSshCertificate(keyType, verified.blob(), line, verified.serial(), params.keyId(),
+				verified.validAfter(), verified.validBefore());
 	}
 
 	@Override
 	public EcdsaSignatures.RS rawSign(byte[] toBeSigned) {
 		throw new UnsupportedOperationException(
 				"Vault SSH engine returns a signed certificate directly; it exposes no raw-sign primitive");
+	}
+
+	private void requireSameCurve(ECPublicKey subject) {
+		int subjectBytes = (subject.getParams().getCurve().getField().getFieldSize() + 7) / 8;
+		if (subjectBytes != keyType.coordinateBytes()) {
+			throw new IllegalArgumentException("subject key curve width " + subjectBytes + " != CA "
+					+ keyType.algorithmId() + " (" + keyType.coordinateBytes() + ")");
+		}
+	}
+
+	/**
+	 * Vault was reached and did not produce a certificate this Control Plane will
+	 * hand out: it refused, was sealed or unreachable, or returned one that failed
+	 * a check. The message names the key reference and a fixed reason; Vault's own
+	 * error text, scrubbed of credentials, stays in the cause for the log.
+	 */
+	public static final class VaultSigningException extends CaSigningFailedException {
+
+		VaultSigningException(VaultSshKeyReference reference, String reason) {
+			super("Vault signing failed for '" + reference.canonical() + "': " + reason);
+		}
+
+		VaultSigningException(VaultSshKeyReference reference, VaultSshException cause) {
+			super("Vault signing failed for '" + reference.canonical() + "': " + describe(cause), cause);
+		}
+
+		private static String describe(VaultSshException cause) {
+			return switch (cause.kind()) {
+				case UNREACHABLE -> "Vault could not be reached";
+				case TIMEOUT -> "Vault did not answer within sessionlayer.ca.vault.timeout";
+				case TLS -> "the TLS handshake with Vault failed";
+				case UNAVAILABLE -> "Vault is sealed or unavailable (HTTP 503)";
+				case PERMISSION_DENIED -> "Vault denied the request: check the token and its policy";
+				case REJECTED -> "Vault refused the request (HTTP " + cause.status() + ")";
+				case SERVER_ERROR -> "Vault failed the request (HTTP " + cause.status() + ")";
+				case REDIRECTED -> "Vault answered with a redirect, which is not followed";
+				case MALFORMED_RESPONSE -> "Vault's response was not a signed certificate";
+				case CREDENTIALS_UNAVAILABLE -> "the Vault credential could not be read";
+			};
+		}
 	}
 }

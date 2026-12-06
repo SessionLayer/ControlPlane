@@ -34,6 +34,15 @@ public final class TestImages {
 	 */
 	public static final String PROMETHEUS = "prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06";
 
+	/**
+	 * {@code hashicorp/vault:2.2.2}: one of the two SSH secrets engines the
+	 * {@code vault} CA backend is tested against.
+	 */
+	public static final String VAULT = "hashicorp/vault@sha256:dfa48c2fa2b0099ccb47681ec5c4804bf5aec9d6879ecfee07ad4b92a5427ad6";
+
+	/** {@code openbao/openbao:2.7.3}: the other. */
+	public static final String OPENBAO = "openbao/openbao@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9";
+
 	private TestImages() {
 	}
 }

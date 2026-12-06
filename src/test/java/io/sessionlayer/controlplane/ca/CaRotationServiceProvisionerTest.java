@@ -20,6 +20,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
 import org.springframework.transaction.reactive.TransactionalOperator;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 class CaRotationServiceProvisionerTest {
@@ -46,6 +47,7 @@ class CaRotationServiceProvisionerTest {
 		when(caConfigs.save(any(CaConfig.class))).thenAnswer(call -> Mono.just(call.<CaConfig>getArgument(0)));
 		when(caKeyMaterials.save(any(CaKeyMaterial.class)))
 				.thenAnswer(call -> Mono.just(call.<CaKeyMaterial>getArgument(0)));
+		when(caConfigs.findAll()).thenReturn(Flux.empty());
 		CaRotationService service = serviceWith(List.of(fakeProvisioner("fake-backend")), caConfigs, caKeyMaterials);
 
 		CaConfig result = service.beginRotation(KIND, "session-fake", "fake-backend", "fake:handle", "ecdsa-p256")
@@ -93,6 +95,61 @@ class CaRotationServiceProvisionerTest {
 		// there - and a key service's reference carries an account identifier.
 		assertThat(error.getMessage()).contains("slow-backend").contains(KIND).doesNotContain("slow:handle");
 		verifyNoInteractions(caConfigs, caKeyMaterials);
+	}
+
+	/**
+	 * Nodes trust only the session CA. A key that already backs the user-facing CA
+	 * - for Vault, the same mount named for both kinds - would let any certificate
+	 * a user can obtain log in to nodes directly, so it is refused before anything
+	 * is written.
+	 */
+	@Test
+	void aKeyAlreadyTrustedForAnotherKindIsRefusedAndNothingIsWritten() {
+		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
+		CaKeyMaterialRepository caKeyMaterials = mock(CaKeyMaterialRepository.class);
+		CaConfig userCa = existing("user", "active");
+		when(caConfigs.findAll()).thenReturn(Flux.just(userCa));
+		when(caKeyMaterials.findByCaConfigId(userCa.id())).thenReturn(Mono.just(material(userCa, FAKE_KEY)));
+		CaRotationService service = serviceWith(List.of(fakeProvisioner("fake-backend")), caConfigs, caKeyMaterials);
+
+		CaRotationService.KeyBacksAnotherKind error = catchThrowableOfType(CaRotationService.KeyBacksAnotherKind.class,
+				() -> service.beginRotation(KIND, "session-shared", "fake-backend", "fake:handle", "ecdsa-p256")
+						.block());
+
+		assertThat(error).isNotNull();
+		assertThat(error.getMessage()).contains("'session' CA").contains("'user' CA's key");
+		verify(caConfigs, never()).save(any());
+		verify(caKeyMaterials, never()).save(any());
+	}
+
+	@Test
+	void theSameKeyForTheSameKindOrForAnExpiredCaOfAnotherKindIsAccepted() {
+		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
+		CaKeyMaterialRepository caKeyMaterials = mock(CaKeyMaterialRepository.class);
+		CaConfig sameKind = existing(KIND, "active");
+		CaConfig expiredUser = existing("user", "expired");
+		when(caConfigs.findAll()).thenReturn(Flux.just(sameKind, expiredUser));
+		when(caKeyMaterials.findByCaConfigId(any())).thenAnswer(call -> Mono
+				.just(material(call.getArgument(0).equals(sameKind.id()) ? sameKind : expiredUser, FAKE_KEY)));
+		when(caConfigs.save(any(CaConfig.class))).thenAnswer(call -> Mono.just(call.<CaConfig>getArgument(0)));
+		when(caKeyMaterials.save(any(CaKeyMaterial.class)))
+				.thenAnswer(call -> Mono.just(call.<CaKeyMaterial>getArgument(0)));
+		CaRotationService service = serviceWith(List.of(fakeProvisioner("fake-backend")), caConfigs, caKeyMaterials);
+
+		assertThat(service.beginRotation(KIND, "session-again", "fake-backend", "fake:handle", "ecdsa-p256").block())
+				.isNotNull();
+		verify(caKeyMaterials).save(any(CaKeyMaterial.class));
+	}
+
+	private static final byte[] FAKE_KEY = "fake-public-key".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+
+	private static CaConfig existing(String kind, String state) {
+		return new CaConfig(Uuids.v7(), kind + "-" + state, kind, "fake-backend", "fake:other", "ecdsa-p256", state,
+				"default", 0L, null, null);
+	}
+
+	private static CaKeyMaterial material(CaConfig config, byte[] publicKey) {
+		return CaKeyMaterial.createExternal(config.id(), config.name(), publicKey, "ecdsa-sha2-nistp256", null);
 	}
 
 	private static CaKeyProvisioner neverReturningProvisioner(String backend) {

@@ -1,10 +1,12 @@
 package io.sessionlayer.controlplane.ca;
 
 import io.sessionlayer.controlplane.ca.backend.SignerBackend;
+import io.sessionlayer.controlplane.ca.cert.CertificateParameters;
 import io.sessionlayer.controlplane.ca.cert.OpenSshCertificateAssembler;
 import io.sessionlayer.controlplane.ca.key.SshEcdsaPublicKeys;
 import io.sessionlayer.controlplane.ca.sign.EcdsaSignatures;
 import java.security.interfaces.ECPublicKey;
+import java.time.Instant;
 
 public final class RawSignerCertSigner implements SshCertSigner {
 
@@ -52,7 +54,10 @@ public final class RawSignerCertSigner implements SshCertSigner {
 		byte[] signatureField = EcdsaSignatures.encodeSignatureBlob(keyType, rs);
 		byte[] blob = assembler.assembleSigned(toBeSigned, signatureField);
 		String line = assembler.toCertificateLine(keyType, blob, request.parameters().keyId());
-		return new OpenSshCertificate(keyType, blob, line, request.parameters().serial(), request.parameters().keyId());
+		CertificateParameters params = request.parameters();
+		return new OpenSshCertificate(keyType, blob, line, params.serial(), params.keyId(),
+				Instant.ofEpochSecond(params.validAfter().getEpochSecond()),
+				Instant.ofEpochSecond(params.validBefore().getEpochSecond()));
 	}
 
 	@Override

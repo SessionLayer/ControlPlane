@@ -76,7 +76,7 @@ public class GatewayHostCertificateService {
 							Schedulers.boundedElastic())
 					.flatMap(cert -> audit.record(identity.name(), identity.name(), "gateway.host_cert.sign", "success",
 							null, null, Map.of("principals", String.join(",", principals), "not_after",
-									Long.toString(notAfter.getEpochSecond())))
+									Long.toString(cert.validBeforeEpochSeconds())))
 							.thenReturn(cert));
 		}).onErrorResume(CaSignerService.NoSignerAvailable.class,
 				unavailable -> audit.record(identity.name(), identity.name(), "gateway.host_cert.sign", "denied", null,
@@ -95,8 +95,8 @@ public class GatewayHostCertificateService {
 		CertificateParameters params = CertificateProfiles.gatewayHostCert(gatewayName, principals, notBefore, notAfter,
 				serial());
 		OpenSshCertificate cert = signer.signCertificate(new CertificateRequest(hostKey, params));
-		return new IssuedHostCertificate(cert.certificateLine(), cert.blob(), notBefore.getEpochSecond(),
-				notAfter.getEpochSecond());
+		return new IssuedHostCertificate(cert.certificateLine(), cert.blob(), cert.validAfter().getEpochSecond(),
+				cert.validBefore().getEpochSecond());
 	}
 
 	private static List<String> validatePrincipals(List<String> principals) {

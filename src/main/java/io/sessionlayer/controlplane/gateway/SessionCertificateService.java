@@ -107,8 +107,10 @@ public class SessionCertificateService {
 		CertificateParameters params = CertificateProfiles.innerLegSessionCert(token.sessionId().toString(), principal,
 				principal, null, capabilities, serial(token.id()), Instant.now());
 		OpenSshCertificate cert = signer.signCertificate(new CertificateRequest(subjectKey, params));
+		// The certificate's own bounds, not the requested ones: a backend that
+		// assembles the certificate remotely (Vault) sets them from its own clock.
 		return new SignedInnerCert(cert.certificateLine(), cert.blob(), cert.keyId(),
-				params.validAfter().getEpochSecond(), params.validBefore().getEpochSecond());
+				cert.validAfter().getEpochSecond(), cert.validBefore().getEpochSecond());
 	}
 
 	private static long serial(UUID id) {
