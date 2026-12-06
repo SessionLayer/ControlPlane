@@ -10,7 +10,10 @@ data:
   SPRING_FLYWAY_URL: {{ .Values.database.flywayUrl | quote }}
   SPRING_FLYWAY_USER: {{ .Values.database.flywayUsername | quote }}
 
+  {{- /* 9443 is the application's own default; only another port needs passing. */}}
+  {{- if ne (int .Values.mtls.port) 9443 }}
   SESSIONLAYER_MTLS_SERVER_PORT: {{ .Values.mtls.port | quote }}
+  {{- end }}
   SESSIONLAYER_MTLS_SERVER_HOSTNAMES: {{ include "sessionlayer-controlplane.mtlsHostnames" . | quote }}
 
   {{- /*

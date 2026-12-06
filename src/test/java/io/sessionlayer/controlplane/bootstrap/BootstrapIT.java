@@ -8,9 +8,12 @@ import io.sessionlayer.controlplane.data.config.PlatformRole;
 import io.sessionlayer.controlplane.data.config.PlatformRoleRepository;
 import io.sessionlayer.controlplane.data.config.RoleBinding;
 import io.sessionlayer.controlplane.data.config.RoleBindingRepository;
+import io.sessionlayer.controlplane.data.runtime.AuditEvent;
+import io.sessionlayer.controlplane.data.runtime.AuditEventRepository;
 import io.sessionlayer.controlplane.platform.PlatformPermissions;
 import io.sessionlayer.controlplane.support.AbstractAuthIT;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,6 +29,8 @@ class BootstrapIT extends AbstractAuthIT {
 	RoleBindingRepository bindings;
 	@Autowired
 	DatabaseClient db;
+	@Autowired
+	AuditEventRepository auditEvents;
 
 	@BeforeEach
 	void resetBootstrap() {
@@ -37,27 +42,43 @@ class BootstrapIT extends AbstractAuthIT {
 	@Test
 	void claimProvisionsTheAdminAndSelfDisables() {
 		arm("secret-cred-1");
+		String admin = "admin-" + UUID.randomUUID() + "@corp.example";
 
-		assertThat(bootstrapService.claim("secret-cred-1", "admin@corp.example").block())
-				.isEqualTo(ClaimOutcome.PROVISIONED);
+		assertThat(bootstrapService.claim("secret-cred-1", admin).block()).isEqualTo(ClaimOutcome.PROVISIONED);
+
+		assertThat(events(admin, "bootstrap.provision")).singleElement().satisfies(event -> {
+			assertThat(event.outcome()).isEqualTo("success");
+			assertThat(event.subject()).isEqualTo(admin);
+			assertThat(event.detail().get("via").asString()).isEqualTo("printed_credential");
+			assertThat(event.detail().get("role").asString()).isEqualTo("platform-admin");
+			assertThat(event.detail().get("subject_kind").asString()).isEqualTo("user");
+		});
 
 		PlatformRole role = roles.findByName("platform-admin").block();
 		assertThat(role).isNotNull();
 		assertThat(role.permissions()).contains(PlatformPermissions.USER_MANAGE, PlatformPermissions.RBAC_WRITE);
 		List<RoleBinding> adminBindings = bindings.findByRoleId(role.id()).collectList().block();
-		assertThat(adminBindings).anyMatch(b -> "admin@corp.example".equals(b.subject()));
+		assertThat(adminBindings).anyMatch(b -> admin.equals(b.subject()));
 		assertThat(completed()).isTrue();
 
-		assertThat(bootstrapService.claim("secret-cred-1", "attacker@corp.example").block())
-				.isEqualTo(ClaimOutcome.ALREADY_COMPLETED);
+		String attacker = "attacker-" + UUID.randomUUID() + "@corp.example";
+		assertThat(bootstrapService.claim("secret-cred-1", attacker).block()).isEqualTo(ClaimOutcome.ALREADY_COMPLETED);
+		assertThat(events(attacker, "bootstrap.provision")).isEmpty();
 	}
 
 	@Test
 	void wrongCredentialIsRejected() {
 		arm("the-real-cred");
-		assertThat(bootstrapService.claim("wrong-cred", "admin@corp.example").block())
-				.isEqualTo(ClaimOutcome.INVALID_CREDENTIAL);
+		String claimant = "claimant-" + UUID.randomUUID() + "@corp.example";
+
+		assertThat(bootstrapService.claim("wrong-cred", claimant).block()).isEqualTo(ClaimOutcome.INVALID_CREDENTIAL);
+
 		assertThat(completed()).isFalse();
+		assertThat(events(claimant, "bootstrap.claim")).singleElement().satisfies(event -> {
+			assertThat(event.outcome()).isEqualTo("denied");
+			assertThat(event.detail().get("reason").asString()).isEqualTo("invalid_credential");
+		});
+		assertThat(events(claimant, "bootstrap.provision")).isEmpty();
 	}
 
 	@Test
@@ -72,6 +93,10 @@ class BootstrapIT extends AbstractAuthIT {
 
 		assertThat(completed()).isTrue();
 		assertThat(bootstrapService.hasPlatformAdmin().block()).isTrue();
+	}
+
+	private List<AuditEvent> events(String actor, String action) {
+		return auditEvents.findByActor(actor).filter(event -> action.equals(event.action())).collectList().block();
 	}
 
 	private void arm(String credential) {

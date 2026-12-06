@@ -7,10 +7,15 @@ import io.sessionlayer.controlplane.ca.backend.local.LocalCaKeyStore;
 import io.sessionlayer.controlplane.ca.cert.OpenSshCertificateAssembler;
 import io.sessionlayer.controlplane.data.Uuids;
 import io.sessionlayer.controlplane.data.config.CaConfig;
+import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterial;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -21,11 +26,32 @@ public class LocalCaFactory implements CaKeyProvisioner {
 	private final KekProvider kekProvider;
 	private final LocalCaKeyStore keyStore;
 	private final OpenSshCertificateAssembler assembler;
+	private final CaConfigRepository caConfigs;
+	// The CAs this process has already warned about. load() runs on every
+	// signature, so warning there unconditionally repeated the line per signed
+	// certificate and buried it.
+	private final Set<UUID> warnedCas = ConcurrentHashMap.newKeySet();
 
-	public LocalCaFactory(KekProvider kekProvider, LocalCaKeyStore keyStore, OpenSshCertificateAssembler assembler) {
+	public LocalCaFactory(KekProvider kekProvider, LocalCaKeyStore keyStore, OpenSshCertificateAssembler assembler,
+			CaConfigRepository caConfigs) {
 		this.kekProvider = kekProvider;
 		this.keyStore = keyStore;
 		this.assembler = assembler;
+		this.caConfigs = caConfigs;
+	}
+
+	/**
+	 * Warns once at startup for every local CA still in use, so the warning is in
+	 * the boot log whether or not anything is signed. Fire-and-forget: a slow or
+	 * failed read must not hold up or abort startup, and the first signature still
+	 * warns for a CA this missed.
+	 */
+	@EventListener(ApplicationReadyEvent.class)
+	public void warnForLocalCasAtStartup() {
+		caConfigs.findAll().filter(config -> "local".equals(config.backend()))
+				.filter(config -> !"expired".equals(config.rotationState()))
+				.subscribe(config -> warnOnce(config.id(), config.caKind()),
+						error -> LOG.warn("could not list local CAs for the startup warning: {}", error.toString()));
 	}
 
 	@Override
@@ -39,9 +65,9 @@ public class LocalCaFactory implements CaKeyProvisioner {
 	}
 
 	public Provisioned create(String kind, String name, String rotationState, String algorithm) {
-		warn(kind);
 		CaKeyType keyType = CaKeyType.fromAlgorithmId(algorithm);
 		UUID configId = Uuids.v7();
+		warnOnce(configId, kind);
 		byte[] aad = aad(configId, keyType.keyTypeName(), kekProvider.reference());
 		Kek kek = kekProvider.newKek();
 		LocalCaKeyStore.GeneratedKey generated;
@@ -80,7 +106,7 @@ public class LocalCaFactory implements CaKeyProvisioner {
 	}
 
 	public SshCertSigner load(CaConfig config, CaKeyMaterial material) {
-		warn(config.caKind());
+		warnOnce(config.id(), config.caKind());
 		CaKeyType keyType = CaKeyType.fromAlgorithmId(config.algorithm());
 		byte[] aad = aad(material.caConfigId(), material.keyType(), material.kekReference());
 		Kek kek = kekProvider.newKek();
@@ -93,10 +119,14 @@ public class LocalCaFactory implements CaKeyProvisioner {
 		}
 	}
 
-	// Warn on both generation and load (a restart only ever loads, so a
-	// generation-only
-	// warning would go silent after first boot).
-	private void warn(String kind) {
+	// Once per CA per process: on generation, at startup, or on the first load of
+	// a CA this process has not seen (one another replica generated), never per
+	// signature. A restart only ever loads; the startup pass keeps the warning in
+	// every boot log.
+	private void warnOnce(UUID caConfigId, String kind) {
+		if (!warnedCas.add(caConfigId)) {
+			return;
+		}
 		if (kekProvider.isDevDefault()) {
 			LOG.warn("SECURITY: the local CA KEK is the built-in DEV default (public constant) - set a real KEK "
 					+ "(sessionlayer.ca.local.kek-base64 / env). This is dev/test ONLY.");

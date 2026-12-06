@@ -86,7 +86,7 @@ public class MtlsProperties {
 
 	public static class Server {
 		private boolean enabled = true;
-		private int port = 9090;
+		private int port = 9443;
 		private String bindAddress = "0.0.0.0";
 		private List<String> hostnames = new ArrayList<>(List.of("localhost", "controlplane"));
 
