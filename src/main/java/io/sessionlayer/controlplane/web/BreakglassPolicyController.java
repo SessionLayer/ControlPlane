@@ -1,12 +1,10 @@
 package io.sessionlayer.controlplane.web;
 
 import io.sessionlayer.controlplane.api.BreakglassPoliciesApi;
-import io.sessionlayer.controlplane.api.model.BreakglassAuthPath;
 import io.sessionlayer.controlplane.api.model.BreakglassPolicyPage;
 import io.sessionlayer.controlplane.api.model.BreakglassPolicyResource;
 import io.sessionlayer.controlplane.api.model.CreateBreakglassPolicyRequest;
 import io.sessionlayer.controlplane.api.model.Origin;
-import io.sessionlayer.controlplane.api.model.UpdateBreakglassPolicyRequest;
 import io.sessionlayer.controlplane.configapi.BreakglassPolicyConfigService;
 import io.sessionlayer.controlplane.configapi.IdempotencyService;
 import io.sessionlayer.controlplane.data.config.BreakglassPolicy;
@@ -47,8 +45,7 @@ public class BreakglassPolicyController implements BreakglassPoliciesApi {
 		return createBreakglassPolicyRequest
 				.flatMap(req -> access.withPermission(PlatformPermissions.BREAKGLASS_MANAGE, subject -> {
 					Mono<ResponseEntity<BreakglassPolicyResource>> action = policies
-							.create(subject.identity(), req.getName(), orTrue(req.getRecordingStrict()),
-									req.getAlertTarget(), orTrue(req.getReviewRequired()), authPath(req.getAuthPath()))
+							.create(subject.identity(), req.getName())
 							.map(policy -> ResponseEntity.status(HttpStatus.CREATED).body(toResource(policy)));
 					return idempotency.execute(idempotencyKey, subject.identity(), ApiConversions.method(exchange),
 							ApiConversions.path(exchange), req, BreakglassPolicyResource.class, action);
@@ -63,15 +60,6 @@ public class BreakglassPolicyController implements BreakglassPoliciesApi {
 	}
 
 	@Override
-	public Mono<ResponseEntity<BreakglassPolicyResource>> updateBreakglassPolicy(UUID breakglassPolicyId,
-			Mono<UpdateBreakglassPolicyRequest> updateBreakglassPolicyRequest, ServerWebExchange exchange) {
-		return updateBreakglassPolicyRequest.flatMap(req -> access.withPermission(PlatformPermissions.BREAKGLASS_MANAGE,
-				subject -> policies.update(breakglassPolicyId, subject.identity(), req.getVersion(),
-						orTrue(req.getRecordingStrict()), req.getAlertTarget(), orTrue(req.getReviewRequired()),
-						authPath(req.getAuthPath())).map(policy -> ResponseEntity.ok(toResource(policy)))));
-	}
-
-	@Override
 	public Mono<ResponseEntity<Void>> deleteBreakglassPolicy(UUID breakglassPolicyId, ServerWebExchange exchange) {
 		return access.withPermission(PlatformPermissions.BREAKGLASS_MANAGE, subject -> policies
 				.delete(breakglassPolicyId, subject.identity()).thenReturn(ResponseEntity.noContent().build()));
@@ -79,20 +67,9 @@ public class BreakglassPolicyController implements BreakglassPoliciesApi {
 
 	private BreakglassPolicyResource toResource(BreakglassPolicy policy) {
 		BreakglassPolicyResource resource = new BreakglassPolicyResource(policy.id(), policy.name(),
-				policy.recordingStrict(), policy.alertTarget(), policy.reviewRequired(),
-				BreakglassAuthPath.fromValue(policy.authPath()), Origin.fromValue(policy.origin()), policy.version());
+				Origin.fromValue(policy.origin()), policy.version());
 		resource.setCreatedAt(ApiConversions.toOffset(policy.createdAt()));
 		resource.setUpdatedAt(ApiConversions.toOffset(policy.updatedAt()));
 		return resource;
-	}
-
-	// Omitted safety toggles default ON; the auth path defaults to fido2 (matching
-	// the column default) so the entity's primitive/non-null fields never see null.
-	private static boolean orTrue(Boolean flag) {
-		return flag == null || flag;
-	}
-
-	private static String authPath(BreakglassAuthPath authPath) {
-		return (authPath == null ? BreakglassAuthPath.FIDO2 : authPath).getValue();
 	}
 }

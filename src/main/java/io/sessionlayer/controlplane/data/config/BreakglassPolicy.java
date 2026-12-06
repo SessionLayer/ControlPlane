@@ -10,13 +10,10 @@ import org.springframework.data.annotation.Version;
 import org.springframework.data.relational.core.mapping.Table;
 
 @Table(schema = "config", name = "breakglass_policy")
-public record BreakglassPolicy(@Id UUID id, String name, boolean recordingStrict, String alertTarget,
-		boolean reviewRequired, String authPath, String origin, @Version Long version, @CreatedDate Instant createdAt,
-		@LastModifiedDate Instant updatedAt) {
+public record BreakglassPolicy(@Id UUID id, String name, String origin, @Version Long version,
+		@CreatedDate Instant createdAt, @LastModifiedDate Instant updatedAt) {
 
-	public static BreakglassPolicy create(String name, boolean recordingStrict, String alertTarget,
-			boolean reviewRequired, String authPath, String origin) {
-		return new BreakglassPolicy(Uuids.v7(), name, recordingStrict, alertTarget, reviewRequired, authPath, origin,
-				null, null, null);
+	public static BreakglassPolicy create(String name, String origin) {
+		return new BreakglassPolicy(Uuids.v7(), name, origin, null, null, null);
 	}
 }

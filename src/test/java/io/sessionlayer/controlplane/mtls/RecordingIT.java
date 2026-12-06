@@ -236,8 +236,8 @@ class RecordingIT extends AbstractMtlsIT {
 	}
 
 	@Test
-	void finalizeCommitsIntegrityAndCorrelatesSftpAudit() {
-		configureCustomerKey("kms://customer-1", "governance");
+	void finalizeCommitsIntegrityAndCorrelatesSftpAudit() throws Exception {
+		byte[] customerKey = configureCustomerKey("kms://customer-1", "governance");
 		String identity = "erin-" + unique();
 		UUID nodeId = seedProdNode();
 		seedAllow(identity, List.of("deploy"), List.of("shell", "sftp"));
@@ -262,6 +262,11 @@ class RecordingIT extends AbstractMtlsIT {
 		assertThat(ref.hashChainHead()).isEqualTo(head);
 		assertThat(ref.contentDigest()).isEqualTo(digest);
 		assertThat(ref.sizeBytes()).isEqualTo(4096L);
+		// W-27: stamped at BeginRecording - the SLREC2 kid of the key handed out,
+		// which for a canonical key is the SHA-256 of its encoding.
+		assertThat(ref.containerFormat()).isEqualTo("slrec2");
+		assertThat(ref.kid()).isEqualTo(java.util.HexFormat.of()
+				.formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(customerKey)));
 
 		List<AuditEvent> events = audits.findBySessionId(sessionId).collectList().block();
 		List<String> actions = events.stream().map(AuditEvent::action).toList();

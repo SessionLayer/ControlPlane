@@ -58,7 +58,7 @@ class RecordingStoreSeamTest {
 
 	private RecordingRef governanceRef(UUID id, UUID sessionId, String objectKey) {
 		return RecordingRef.begin(id, sessionId, objectKey, "kms://customer-1", "governance",
-				Instant.now().plusSeconds(86_400));
+				Instant.now().plusSeconds(86_400), null);
 	}
 
 	private RecordingRef finalizedRef(UUID id, UUID sessionId, String objectKey) {
@@ -253,7 +253,7 @@ class RecordingStoreSeamTest {
 		String objectKey = "recordings/" + sessionId + "/" + id + ".cast.enc";
 		store.seed(objectKey);
 		RecordingRef compliance = RecordingRef.begin(id, sessionId, objectKey, "kms://customer-1", "compliance",
-				Instant.now().plusSeconds(86_400));
+				Instant.now().plusSeconds(86_400), null);
 		when(recordings.findById(id)).thenReturn(Mono.just(compliance));
 
 		StepVerifier.create(retention.governanceDelete("custodian", id))

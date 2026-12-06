@@ -58,29 +58,31 @@ class RestSecurityIT extends AbstractAuthIT {
 				.expectStatus().isCreated().expectBody().jsonPath("$.otp").isNotEmpty();
 	}
 
+	/**
+	 * The REST device flow needed a client certificate that never reaches the
+	 * Control Plane (Q-5=a); the Gateway runs device flows over gRPC. Neither path
+	 * exists, and the former public poll endpoint is no longer public.
+	 */
 	@Test
-	void beginDeviceFlowRequiresMtlsNotJustAnyCredential() {
-		client.post().uri("/v1/auth/device").contentType(MediaType.APPLICATION_JSON)
-				.bodyValue(Map.of("sourceIp", "203.0.113.40")).exchange().expectStatus().isUnauthorized();
-
+	void restDeviceFlowEndpointsAreGone() {
+		for (String path : List.of("/v1/auth/device", "/v1/auth/device/poll")) {
+			client.post().uri(path).contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of("deviceCode", "x"))
+					.exchange().expectStatus().isUnauthorized();
+		}
 		String token = machineTokenFor("svc-dev-" + UUID.randomUUID());
-		client.post().uri("/v1/auth/device").header("Authorization", "Bearer " + token)
-				.contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of("sourceIp", "203.0.113.40")).exchange()
-				.expectStatus().isForbidden();
-	}
-
-	@Test
-	void devicePollRemainsPublic() {
-		client.post().uri("/v1/auth/device/poll").contentType(MediaType.APPLICATION_JSON)
-				.bodyValue(Map.of("deviceCode", "nope")).exchange().expectStatus().isBadRequest();
+		for (String path : List.of("/v1/auth/device", "/v1/auth/device/poll")) {
+			client.post().uri(path).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+					.bodyValue(Map.of("deviceCode", "x")).exchange().expectStatus().isNotFound();
+		}
 	}
 
 	private String machineTokenFor(String saName) {
-		ServiceAccount sa = serviceAccounts
-				.save(ServiceAccount.create(saName, "test", "client_secret", null, null, "api")).block();
-		var issued = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, null, null, "admin").block();
+		ServiceAccount sa = serviceAccounts.save(ServiceAccount.create(saName, "test", "client_secret", null, "api"))
+				.block();
+		var issued = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, null, false, "admin")
+				.block();
 		var token = machineIdentity.issueToken(new MachineIdentityService.TokenRequest("client_credentials", saName,
-				null, null, issued.clientSecret(), null), null, "203.0.113.30").block();
+				null, null, issued.clientSecret(), null), "203.0.113.30").block();
 		return token.accessToken();
 	}
 }

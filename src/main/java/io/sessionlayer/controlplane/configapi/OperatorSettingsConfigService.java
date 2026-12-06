@@ -128,6 +128,13 @@ public class OperatorSettingsConfigService {
 						+ " (secp256k1 and brainpoolP256r1 share its 256-bit field but the data plane cannot seal"
 						+ " to them)");
 			}
+			// Refused, not re-encoded: the stored text stays the submitted text, and its
+			// fingerprint is the SLREC2 kid every recording sealed to it carries.
+			if (!CustomerPublicKeys.isCanonical(der)) {
+				throw ApiProblemException.validation("the submitted key is not in canonical form: send the 91-byte"
+						+ " SubjectPublicKeyInfo with the named curve secp256r1 and an uncompressed point"
+						+ " (contracts/recording/slrec-v2.md section 4.2)");
+			}
 		} else {
 			throw ApiProblemException.validation("sealAlgorithm '" + sealAlgorithm
 					+ "' is not implemented by the data plane: the Gateway seals with ECIES on P-256 only, so a key"

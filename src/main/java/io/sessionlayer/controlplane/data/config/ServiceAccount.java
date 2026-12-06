@@ -11,12 +11,10 @@ import org.springframework.data.relational.core.mapping.Table;
 
 @Table(schema = "config", name = "service_account")
 public record ServiceAccount(@Id UUID id, String name, String description, String authMethod, String keyReference,
-		Integer tokenTtlSeconds, String origin, @Version Long version, @CreatedDate Instant createdAt,
-		@LastModifiedDate Instant updatedAt) {
+		String origin, @Version Long version, @CreatedDate Instant createdAt, @LastModifiedDate Instant updatedAt) {
 
 	public static ServiceAccount create(String name, String description, String authMethod, String keyReference,
-			Integer tokenTtlSeconds, String origin) {
-		return new ServiceAccount(Uuids.v7(), name, description, authMethod, keyReference, tokenTtlSeconds, origin,
-				null, null, null);
+			String origin) {
+		return new ServiceAccount(Uuids.v7(), name, description, authMethod, keyReference, origin, null, null, null);
 	}
 }

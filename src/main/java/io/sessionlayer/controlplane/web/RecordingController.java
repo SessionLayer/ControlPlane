@@ -2,8 +2,10 @@ package io.sessionlayer.controlplane.web;
 
 import io.sessionlayer.controlplane.api.RecordingsApi;
 import io.sessionlayer.controlplane.api.model.LegalHoldRequest;
+import io.sessionlayer.controlplane.api.model.RecordingContainerFormat;
 import io.sessionlayer.controlplane.api.model.RecordingPage;
 import io.sessionlayer.controlplane.api.model.RecordingResource;
+import io.sessionlayer.controlplane.api.model.RecordingStatus;
 import io.sessionlayer.controlplane.api.model.SignedUrl;
 import io.sessionlayer.controlplane.configapi.IdempotencyService;
 import io.sessionlayer.controlplane.platform.PlatformPermissions;
@@ -123,10 +125,16 @@ public class RecordingController implements RecordingsApi {
 		resource.setIdentity(summary.identity());
 		resource.setNodeId(summary.nodeId());
 		resource.setFormat(summary.format());
-		resource.setStatus(summary.status());
+		resource.setContainerFormat(summary.containerFormat() == null
+				? null
+				: RecordingContainerFormat.fromValue(summary.containerFormat()));
+		resource.setKid(summary.kid());
+		resource.setStatus(summary.status() == null ? null : RecordingStatus.fromValue(summary.status()));
 		resource.setWormMode(summary.wormMode());
 		resource.setSizeBytes(summary.sizeBytes());
 		resource.setHashChainHead(summary.hashChainHead());
+		resource.setContentDigest(summary.contentDigest());
+		resource.setObjectVersionId(summary.objectVersionId());
 		resource.setEncryptionKeyRef(summary.encryptionKeyRef());
 		resource.setLegalHold(summary.legalHold());
 		resource.setRetentionUntil(ApiConversions.toOffset(summary.retentionUntil()));
