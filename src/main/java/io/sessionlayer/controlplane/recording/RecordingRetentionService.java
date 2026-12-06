@@ -87,7 +87,7 @@ public class RecordingRetentionService {
 			if (held && reason != null && !reason.isBlank()) {
 				detail.put("reason", reason);
 			}
-			return storageHold.then(recordings.save(ref.withLegalHold(held, reason)))
+			return storageHold.then(Mono.defer(() -> recordings.save(ref.withLegalHold(held, reason))))
 					.flatMap(saved -> audit.record(actor, saved.id().toString(), "recording.legal_hold", "success",
 							saved.sessionId(), null, detail).then(summaryOf(saved)));
 		});
