@@ -24,10 +24,11 @@ contracts/
 │   ├── sessionlayer/controlplane/v1/   #   CP <-> Gateway/Agent plane
 │   ├── sessionlayer/agent/v1/          #   Agent <-> Gateway payloads
 │   └── sessionlayer/gateway/v1/        #   Gateway <-> Gateway coordination
+├── conformance/             # gRPC vectors: negotiation, the signed DecisionContext golden + its generator
 ├── wire/
 │   ├── agent-gateway-v1.md  # Agent <-> Gateway wire-protocol SPECIFICATION
-│   ├── gateway-relay-v1.md  # Gateway <-> Gateway peer-relay SPECIFICATION
-│   └── conformance/         # golden frames + provenance, and the generator
+│   ├── gateway-relay-v1.md  # Gateway <-> Gateway peer-relay SPECIFICATION (EXPERIMENTAL)
+│   └── conformance/         # wire vectors: golden frames + their generator, negotiation
 ├── recording/
 │   └── slrec-v2.md          # session-recording container (SLREC2) SPECIFICATION
 ├── redocly.yaml             # OpenAPI linter config (Redocly CLI)
@@ -42,7 +43,7 @@ contracts/
 |---|---|---|
 | **ControlPlane** (Java) | `proto/` (server), `openapi/` (server interfaces), `recording/` (customer-key canonical form; the anchors it records) | `protobuf-maven-plugin` + `protoc-gen-grpc-java`; `openapi-generator-maven-plugin` (spring/webflux) - build fails on drift |
 | **Gateway** (Rust) | `proto/` (client + the agent/gateway payloads), `recording/` (writes SLREC2) | `tonic-prost-build` in `build.rs` against a vendored copy of `proto/` |
-| **Agent** (Rust) | `proto/` (`common`/`agent` types, the wire payloads), `wire/` (spec) | `tonic-prost-build` in `build.rs` |
+| **Agent** (Rust) | `proto/` (`common`/`handshake`/`agent` types, the wire payloads), `wire/` (spec) | `tonic-prost-build` in `build.rs` |
 | **Dashboard** (TS) | `openapi/`, `recording/` (reads SLREC2 in the browser) | `openapi-typescript` + `openapi-fetch`; CI fails if the checked-in client drifts |
 
 Each consumer vendors a committed copy rather than referencing this repo by

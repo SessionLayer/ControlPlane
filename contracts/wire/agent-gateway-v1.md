@@ -71,16 +71,61 @@ One frame per WebSocket **binary** message (a text message is a protocol error):
 ```
 
 - `VER` - the protocol major **negotiated** in the connection preface. A frame
-  whose `VER` does not match is a protocol error → `ERROR` + close.
+  whose `VER` does not match is a protocol error (§2.2).
 - `TYPE` - a message type from the catalogue below.
-- `LENGTH` - big-endian `u32`. Both peers MUST enforce `max_frame_bytes`
-  (negotiated in `HELLO_ACK`) and reject an oversized frame **without
-  buffering it** (DoS guard). `LENGTH` MUST equal the remaining message bytes;
-  a short or trailing-garbage frame is a protocol error.
+- `LENGTH` - big-endian `u32`, the length of `PAYLOAD` alone. It MUST equal
+  the remaining message bytes; a short or trailing-garbage frame is a
+  protocol error. A `LENGTH` above the frame bound (§2.1) is a protocol error
+  too, and MUST be rejected **without buffering the frame** (DoS guard).
 - `PAYLOAD` - for every type except `0x31`, the protobuf message named in the
   catalogue. For `0x31 STREAM_DATA` the payload is **raw opaque bytes** (no
   protobuf): the session hot path pays no encoding cost, and the Agent has no
   decoder for what it carries.
+
+### 2.1 The frame bound
+
+`max_frame_bytes` bounds `LENGTH`, so a frame occupies at most
+`6 + max_frame_bytes` bytes. The bound a peer applies to the frames it
+**receives**:
+
+| Peer | Preface frames (§3) | Every frame after the preface |
+|---|---|---|
+| Gateway | its configured `max_frame_bytes`, the value it proposes in `HELLO_ACK` | the same value |
+| Agent | the ceiling, 1048576: it does not know the Gateway's value yet | the negotiated `max_frame_bytes`, from the frame after the `HELLO_ACK` it accepted |
+
+A peer never sends a frame above the negotiated bound.
+
+"Without buffering" means the bound is enforced where the bytes arrive, at a
+header and before the payload behind it is read: a WebSocket frame header
+whose payload length would take the message past `6 +` the bound in force, or
+this protocol's `LENGTH` field. A peer whose WebSocket library hands over whole
+messages gets this by setting the library's message and frame size limits to
+`6 +` the bound in force. Checking `LENGTH` only after the whole message has
+arrived is not enough: by then the peer has buffered whatever the sender chose
+to send, up to the larger transport limit.
+
+### 2.2 Protocol errors
+
+Any of the following is a protocol error, and is fatal to the connection:
+
+- a frame that breaks §2 or §2.1 (short, length mismatch, above the bound,
+  wrong `VER`), or a WebSocket text message;
+- an unknown or reserved `TYPE`, or a type that is not legal in this role,
+  in this state, or in this direction;
+- a payload that does not decode as its catalogued message;
+- a preface that breaks §3, such as a `HELLO_ACK` with a parameter outside
+  its bounds, or a `selected` version that is not the one §3 resolves.
+
+The peer that detects one MUST send `ERROR` with code `PROTOCOL` and then
+close the WebSocket. Sending it is best effort: when the transport itself has
+failed, the peer just closes. The `ERROR` frame carries the negotiated `VER`,
+or `protocol_max.major` of the sender before negotiation has finished. Its
+`message` is fixed text chosen by the sender; it never echoes bytes the peer
+sent. A peer that **receives** `ERROR` closes without answering it, so two
+peers can never trade errors.
+
+The Gateway's dial-back refusals (§6) are also `ERROR` + close, with code
+`UNAUTHORIZED` or `UNAVAILABLE` instead of `PROTOCOL`.
 
 ## 3. Version negotiation (connection preface)
 
@@ -95,6 +140,15 @@ Immediately after the TLS handshake, before any other frame, on **both** roles:
 3. If no common version exists, the Gateway sends `VERSION_REJECT` (`0x03`) with
    its own range and closes - **fail closed**. The Agent MUST NOT
    retry with a guessed version.
+
+A range whose `protocol_min` and `protocol_max` have different majors, or
+whose `protocol_min` is above its `protocol_max`, has no common version with
+anything. So does a range that is not set: its bounds read as `0.0`.
+
+The Agent checks the `HELLO_ACK` it receives. `selected` MUST be the version
+that the resolution rule picks from the Agent's own range and the range in
+`HELLO_ACK.component`. A `HELLO_ACK` that fails this check, or that has no
+`component` or no `selected`, is a protocol error (§2.2).
 
 **Bounds on the negotiated parameters.** Both values in `HELLO_ACK` are
 normatively bounded, and **both peers MUST enforce the same range**:
@@ -117,7 +171,10 @@ subsequent frame carries the **negotiated** major.
 
 **Baseline: protocol 1.0.** Both components ship `protocol_min = protocol_max =
 1.0`, so the N-1 window is trivially satisfied today; it becomes load-bearing at
-1.1.
+1.1. This range is independent of the CP's gRPC protocol version: a component
+takes it from its own wire-version constant, never from the gRPC one.
+`conformance/negotiation-vectors.json` pins both the advertised range and the
+resolution, and the Gateway and the Agent each run it in CI.
 
 ## 4. Message catalogue
 

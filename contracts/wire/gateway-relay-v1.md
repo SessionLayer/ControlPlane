@@ -1,6 +1,8 @@
 # Gateway ↔ Gateway HA Relay & Coordination - v1 (specification)
 
-**Status:** **FROZEN at protocol 1.0.** Introduced with the High-Availability
+**Status:** **EXPERIMENTAL** (protocol 1.0). Outside the compatibility promise
+of `contracts/VERSIONING.md`: it may change incompatibly, or be removed, in any
+minor release, with no deprecation cycle. Introduced with the High-Availability
 work. Reuses the Agent↔Gateway framing, preface and `ProtocolVersion`
 negotiation verbatim; it is a distinct *profile* of the same framed binary
 transport, exchanged **Gateway-to-Gateway**.

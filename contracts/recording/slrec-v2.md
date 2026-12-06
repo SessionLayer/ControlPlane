@@ -1151,6 +1151,25 @@ Notes on the algorithm:
 - **Digest first.** A reader that holds the whole object and a record with a
   `contentDigest` MUST compute step 0 before it decrypts anything. A forged or
   corrupted object then costs a hash and not a decryption.
+- **The header record in step 6.** It is the bytes of `P` before the first LF. It
+  carries a recording ID only if it is one JSON text [RFC8259] in UTF-8 whose
+  top-level object has an object member `sessionlayer` with a string member
+  `recording_id`. Otherwise the recording ID is missing, and the verdict is
+  `MISMATCH(recording_id)`. In particular:
+  - a byte-order mark, bytes that are not UTF-8, or another encoding such as
+    UTF-16 (R1; [RFC8259] Section 8.1). A reader MUST NOT use the latitude of
+    [RFC8259] to ignore a byte-order mark;
+  - anything outside the [RFC8259] grammar, including `NaN`, `Infinity` and
+    `-Infinity`. A reader MUST NOT accept the extensions [RFC8259] Section 9 permits;
+  - a member name repeated in any object of the record (R3).
+
+  Numbers are checked against the grammar only. A value beyond a double's range,
+  such as `1e400`, is valid JSON, and "A JSON parser MUST accept all texts that
+  conform to the JSON grammar" ([RFC8259] Section 9). Member names and the recording
+  ID are compared after unescaping, code unit by code unit, so `\u` escapes and an
+  escaped unpaired surrogate are ordinary text. The check is skipped only when the
+  first record is incomplete; no value of `recording_id`, such as `"<n/a>"`, means
+  "not applicable". The `record-header-*` vectors pin each case.
 
 ### 10.4 Key selection
 
@@ -1902,6 +1921,27 @@ The manifest is a JSON object [RFC8259]:
    "shared_secret_hex", "hpke_key_hex", "hpke_base_nonce_hex",
    "first_data_nonce_hex", "final_nonce_hex", "final_aad_hex"}
   ```
+
+- **Vectors without an object.** A case that checks a derivation rather than a
+  reader outcome has no `object_b64` or `object_file`, no `reader_keys` and no
+  `cp_record`. It has a `kind` and, except for `writer-only`, a `data` member:
+
+  | `kind` | Cases | `data` |
+  |---|---|---|
+  | `hpke` | `hpke-rfc-keys` | `key` (a `keys` entry), `enc_hex`, `ct_hex`, `info_hex`, `pt_hex`, `shared_secret_hex`, `key_hex`, `base_nonce_hex` |
+  | `nonce-table` | `frame-nonces` | an array of `{index, type, nonce_hex, aad_hex}` |
+  | `kid` | `kid-compressed-spki` | `key` (a public-only `keys` entry) and the `kid_hex` it maps to |
+  | `hedge-tag1` | `writer-hedge-tag1` | `gateway_id`, `sk_hedge_seed_hex` (the 32-byte Ed25519 seed), `tag1_hex`, `signature_hex`, `hedge_secret_hex` |
+  | `writer-only` | `writer-unreadable` | none: the vector has `inputs`, and `expected` is `{"object": null, "record": {...}}`, the values the writer reports |
+
+  A vector without `kind` has an object.
+- **Cases with more than one object or key set** become one vector each:
+  - `writer-hedge` is `complete-basic` with `writer-hedge-counter` (`counter = 1`)
+    and `writer-hedge-recording-id` (another `recording_id`);
+  - `kid-dual-wrap` is the `["A", "B"]` case, and `kid-dual-wrap-only-b` the
+    `["B"]` case.
+- **`A-explicit-tag` and `kid-noncanonical-der`** are absent while the generator's
+  DER encoder produces only canonical encodings.
 
 ### 16.3 Obligations
 

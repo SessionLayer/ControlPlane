@@ -1,0 +1,19 @@
+[package]
+name = "decision-context-conformance-gen"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+p256 = { version = "0.13", features = ["ecdsa", "pkcs8", "alloc"] }
+prost = "0.14"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[build-dependencies]
+prost-build = "0.14"
+
+[[bin]]
+name = "decision-context-conformance-gen"
+path = "src/main.rs"
