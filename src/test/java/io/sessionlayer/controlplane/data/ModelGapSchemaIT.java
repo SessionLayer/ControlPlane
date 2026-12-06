@@ -126,10 +126,12 @@ class ModelGapSchemaIT extends AbstractDataIT {
 	void deviceFlowRoundTrips() {
 		var reread = deviceFlows
 				.save(DeviceFlow.create("dh", "uh", "conn-1", "203.0.113.4", 5,
-						Instant.now().plus(10, ChronoUnit.MINUTES)))
+						Instant.now().plus(10, ChronoUnit.MINUTES), "deploy", "web-01"))
 				.flatMap(s -> deviceFlows.findByDeviceCodeHash("dh")).block();
 		assertThat(reread.status()).isEqualTo("pending");
 		assertThat(reread.connectionBinding()).isEqualTo("conn-1");
+		assertThat(reread.requestedLogin()).isEqualTo("deploy");
+		assertThat(reread.requestedNode()).isEqualTo("web-01");
 	}
 
 	@Test

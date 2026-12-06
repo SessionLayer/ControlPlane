@@ -10,6 +10,7 @@ import io.sessionlayer.controlplane.authz.Cidrs;
 import io.sessionlayer.controlplane.data.runtime.DeviceFlow;
 import io.sessionlayer.controlplane.data.runtime.DeviceFlowRepository;
 import io.sessionlayer.controlplane.oidc.OidcProperties;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
@@ -21,6 +22,8 @@ import tools.jackson.databind.node.ObjectNode;
 
 @Service
 public class DeviceFlowService {
+
+	static final int MAX_DISPLAY_BYTES = 255;
 
 	private final DeviceFlowRepository deviceFlows;
 	private final OidcProperties oidcProperties;
@@ -47,12 +50,25 @@ public class DeviceFlowService {
 	}
 
 	public Mono<Begun> begin(String sshSourceIp, String connectionBinding) {
+		return begin(sshSourceIp, connectionBinding, null, null);
+	}
+
+	/**
+	 * @param requestedLogin
+	 *            display-only: the login the Gateway parsed from the SSH user name
+	 * @param requestedNode
+	 *            display-only: the node it parsed; both are kept only if
+	 *            {@link #displayable} and never used to authorize
+	 */
+	public Mono<Begun> begin(String sshSourceIp, String connectionBinding, String requestedLogin,
+			String requestedNode) {
 		String deviceCode = Secrets.randomToken(32);
 		String userCode = Secrets.randomUserCode();
 		int interval = (int) oidcProperties.getDevice().getPollInterval().toSeconds();
 		Instant expiresAt = Instant.now().plus(oidcProperties.getDevice().getExpiry());
 		DeviceFlow flow = DeviceFlow.create(Secrets.sha256Hex(deviceCode), Secrets.sha256Hex(userCode),
-				connectionBinding, sshSourceIp, interval, expiresAt);
+				connectionBinding, sshSourceIp, interval, expiresAt, displayable(requestedLogin),
+				displayable(requestedNode));
 		return deviceFlows.save(flow)
 				.flatMap(saved -> audit
 						.record("gateway", null, "device.begin", "success", null, null,
@@ -91,6 +107,30 @@ public class DeviceFlowService {
 			code.append(c);
 		}
 		return code.length() == 8 ? code.insert(4, '-').toString() : null;
+	}
+
+	/**
+	 * A Gateway-reported target value fit to show a person, or {@code null}: at
+	 * most {@value #MAX_DISPLAY_BYTES} UTF-8 bytes, with no control or format
+	 * character. Format characters include the bidirectional overrides and
+	 * zero-width marks that would let a crafted user name make one target read as
+	 * another.
+	 */
+	public static String displayable(String value) {
+		if (value == null || value.isBlank() || value.getBytes(StandardCharsets.UTF_8).length > MAX_DISPLAY_BYTES) {
+			return null;
+		}
+		for (int i = 0; i < value.length();) {
+			int cp = value.codePointAt(i);
+			int type = Character.getType(cp);
+			if (type == Character.CONTROL || type == Character.FORMAT || type == Character.LINE_SEPARATOR
+					|| type == Character.PARAGRAPH_SEPARATOR || type == Character.SURROGATE
+					|| type == Character.UNASSIGNED || type == Character.PRIVATE_USE) {
+				return null;
+			}
+			i += Character.charCount(cp);
+		}
+		return value;
 	}
 
 	/** A flow the user can still approve or deny: pending and unexpired. */

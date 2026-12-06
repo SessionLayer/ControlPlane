@@ -192,6 +192,32 @@ class OuterLegAuthIT extends AbstractMtlsIT {
 		assertThat(response.getExpiresInSeconds()).isPositive();
 	}
 
+	/**
+	 * The Gateway reports the login and node it parsed from the SSH user name; the
+	 * flow keeps them for the confirmation page, and drops a value that could make
+	 * one target read as another (here a right-to-left override).
+	 */
+	@Test
+	void beginDeviceFlowKeepsTheReportedTargetForDisplay() {
+		BeginDeviceFlowResponse named = authed().beginDeviceFlow(BeginDeviceFlowRequest.newBuilder()
+				.setSourceIp("10.70.0.2").setRequestedLogin("deploy").setRequestedNode("web-01").build());
+		BeginDeviceFlowResponse disguised = authed().beginDeviceFlow(BeginDeviceFlowRequest.newBuilder()
+				.setSourceIp("10.70.0.3").setRequestedLogin("deploy").setRequestedNode("web-\u202E10-bew").build());
+		BeginDeviceFlowResponse unreported = authed()
+				.beginDeviceFlow(BeginDeviceFlowRequest.newBuilder().setSourceIp("10.70.0.4").build());
+
+		DeviceFlow namedFlow = flowOf(named);
+		assertThat(namedFlow.requestedLogin()).isEqualTo("deploy");
+		assertThat(namedFlow.requestedNode()).isEqualTo("web-01");
+		assertThat(flowOf(disguised).requestedNode()).isNull();
+		assertThat(flowOf(unreported).requestedLogin()).isNull();
+		assertThat(flowOf(unreported).requestedNode()).isNull();
+	}
+
+	private DeviceFlow flowOf(BeginDeviceFlowResponse begun) {
+		return deviceFlowRepository.findByUserCodeHash(Secrets.sha256Hex(begun.getUserCode())).block();
+	}
+
 	@Test
 	void deviceFlowLifecyclePendingThenApproved() {
 		DeviceFlowService.Begun begun = deviceFlowService.begin("10.71.0.1", "test-binding").block();
@@ -213,7 +239,7 @@ class OuterLegAuthIT extends AbstractMtlsIT {
 		String rawDeviceCode = Secrets.randomToken(32);
 		String rawUserCode = Secrets.randomUserCode();
 		deviceFlowRepository.save(DeviceFlow.create(Secrets.sha256Hex(rawDeviceCode), Secrets.sha256Hex(rawUserCode),
-				"binding-x", "10.72.0.1", 5, Instant.now().minusSeconds(60))).block();
+				"binding-x", "10.72.0.1", 5, Instant.now().minusSeconds(60), null, null)).block();
 		assertThat(authed().pollDeviceFlow(pollRequest(rawDeviceCode)).getStatus())
 				.isEqualTo(DeviceFlowStatus.DEVICE_FLOW_STATUS_EXPIRED);
 

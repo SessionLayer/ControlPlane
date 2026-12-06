@@ -94,7 +94,8 @@ public class OuterLegAuthService extends OuterLegAuthGrpc.OuterLegAuthImplBase {
 		// hashed at rest, never logged). Minted for schema parity, not relied on.
 		String connectionBinding = Secrets.randomToken(32);
 		Mono<BeginDeviceFlowResponse> result = deviceFlowService
-				.begin(blankToNull(request.getSourceIp()), connectionBinding)
+				.begin(blankToNull(request.getSourceIp()), connectionBinding, request.getRequestedLogin(),
+						request.getRequestedNode())
 				.map(begun -> BeginDeviceFlowResponse.newBuilder().setDeviceCode(begun.deviceCode())
 						.setUserCode(begun.userCode()).setVerificationUri(verificationUri)
 						.setIntervalSeconds(begun.intervalSeconds())

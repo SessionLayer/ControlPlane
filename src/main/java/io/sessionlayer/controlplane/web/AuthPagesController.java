@@ -176,7 +176,8 @@ public class AuthPagesController {
 		body.append("<p>You are signed in as <strong>").append(AuthPages.escape(result.identity()))
 				.append("</strong>. Approving lets that SSH connection log in as you.</p>");
 		body.append("<dl><dt>Code</dt><dd><code>").append(AuthPages.escape(userCode))
-				.append("</code></dd><dt>SSH connection from</dt><dd>").append(AuthPages.escape(sshIp))
+				.append("</code></dd><dt>Target</dt><dd>").append(AuthPages.escape(targetOf(flow)))
+				.append("</dd><dt>SSH connection from</dt><dd>").append(AuthPages.escape(sshIp))
 				.append("</dd><dt>This browser</dt><dd>")
 				.append(AuthPages.escape(browserIp == null ? "an unknown address" : browserIp)).append("</dd></dl>");
 		if (Boolean.FALSE.equals(sameNetwork)) {
@@ -194,6 +195,23 @@ public class AuthPagesController {
 				.append("\"><button type=\"submit\" name=\"decision\" value=\"approve\">Approve</button>")
 				.append("<button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button></form>");
 		return AuthPages.page(HttpStatus.OK.value(), "Approve SSH login?", body.toString(), null);
+	}
+
+	/**
+	 * What the SSH connection asked for, as the Gateway parsed it: on a shared NAT
+	 * the source address is the user's own, and this is what tells their login from
+	 * someone else's. Display-only.
+	 */
+	static String targetOf(DeviceFlow flow) {
+		String login = flow.requestedLogin();
+		String node = flow.requestedNode();
+		if (login != null && node != null) {
+			return "log in as " + login + " on " + node;
+		}
+		if (login != null) {
+			return "log in as " + login + " (node not reported)";
+		}
+		return "not reported by the Gateway";
 	}
 
 	@PostMapping(CONFIRM_PATH)
