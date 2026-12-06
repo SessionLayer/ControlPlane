@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -182,8 +183,10 @@ public class RecordingRegistrationService {
 		// field, or a non-versioned store).
 		String versionId = (objectVersionId == null || objectVersionId.isBlank()) ? null : objectVersionId;
 		Long size = byteLen > 0 ? byteLen : null;
+		AtomicReference<RecordingRef> heldOnFinalize = new AtomicReference<>();
 		Mono<String> body = recordings.findById(recordingId).switchIfEmpty(Mono.error(refused())).flatMap(
 				ref -> sshSessions.findById(ref.sessionId()).switchIfEmpty(Mono.error(refused())).flatMap(session -> {
+					heldOnFinalize.set(null);
 					if (!callerGatewayId.equals(session.gatewayId())) {
 						return Mono.error(refused());
 					}
@@ -194,6 +197,7 @@ public class RecordingRegistrationService {
 										"recording already finalized"));
 					}
 					RecordingRef finalized = ref.finalized(head, digest, versionId, size, status);
+					heldOnFinalize.set(finalized.legalHold() ? finalized : null);
 					return nodeLabels(session.nodeId()).flatMap(labels -> recordings.save(finalized)
 							.then(endSession(session, status)).then(writeTransferAudit(session, labels, sftpAudit))
 							.then(writeTunnelAudit(session, labels, tunnelAudit))
@@ -209,7 +213,25 @@ public class RecordingRegistrationService {
 		// Gateway-side retry, leaving the recording permanently non-terminal. Retry
 		// once: the re-read sees the session already ended and no-ops the stamp.
 		return tx.transactional(body)
-				.retryWhen(Retry.max(1).filter(OptimisticLockingFailureException.class::isInstance));
+				.retryWhen(Retry.max(1).filter(OptimisticLockingFailureException.class::isInstance))
+				.flatMap(finalStatus -> holdAtStorage(heldOnFinalize.get()).thenReturn(finalStatus));
+	}
+
+	// A legal hold placed while the session was still recording could only hold
+	// the versions stored by then; the version finalize pins is held here, after
+	// the commit (no object-store I/O inside the transaction). The metadata is
+	// committed either way, so a failure is logged rather than failing the
+	// Gateway's finalize; the database flag still refuses every delete, and
+	// re-placing the hold holds the version.
+	private Mono<Void> holdAtStorage(RecordingRef held) {
+		if (held == null) {
+			return Mono.empty();
+		}
+		return worm.setLegalHold(held.objectKey(), held.objectVersionId(), true).onErrorResume(error -> {
+			LOG.warn("legal hold on finalized recording {} not applied in the object store (the database hold "
+					+ "still refuses deletion; re-place the hold to retry): {}", held.id(), error.toString());
+			return Mono.empty();
+		});
 	}
 
 	// The first terminal finalize closes the owning session: it stamps

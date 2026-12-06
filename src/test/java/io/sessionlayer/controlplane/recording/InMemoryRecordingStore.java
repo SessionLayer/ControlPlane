@@ -12,6 +12,7 @@ public class InMemoryRecordingStore implements RecordingStore {
 	static final String BASE_URL = "https://in-memory.test/";
 
 	private final Set<String> objects = ConcurrentHashMap.newKeySet();
+	private final Set<String> held = ConcurrentHashMap.newKeySet();
 
 	void seed(String objectKey) {
 		objects.add(objectKey);
@@ -19,6 +20,10 @@ public class InMemoryRecordingStore implements RecordingStore {
 
 	boolean contains(String objectKey) {
 		return objects.contains(objectKey);
+	}
+
+	boolean isHeld(String objectKey) {
+		return held.contains(objectKey);
 	}
 
 	@Override
@@ -45,8 +50,22 @@ public class InMemoryRecordingStore implements RecordingStore {
 		if ("compliance".equals(wormMode)) {
 			return Mono.error(new UnsupportedOperationException("compliance-mode recordings are un-deletable"));
 		}
+		if (held.contains(objectKey)) {
+			return Mono.error(new IllegalStateException("object is under legal hold"));
+		}
 		objects.remove(objectKey);
 		return Mono.empty();
+	}
+
+	@Override
+	public Mono<Void> setLegalHold(String objectKey, String objectVersionId, boolean hold) {
+		return Mono.fromRunnable(() -> {
+			if (hold) {
+				held.add(objectKey);
+			} else {
+				held.remove(objectKey);
+			}
+		});
 	}
 
 	@Override

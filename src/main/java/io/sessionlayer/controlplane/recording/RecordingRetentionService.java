@@ -68,17 +68,26 @@ public class RecordingRetentionService {
 		this.db = db;
 	}
 
+	// The hold is the object store's own (S3 Object Lock legal hold), so a held
+	// version refuses deletion whoever asks. The store is set FIRST and on every
+	// call, the database flag second: a failure between the two leaves the store
+	// holding while the flag lags, which a retry converges (the store call is
+	// idempotent and is never skipped because the flag already matches). A pruned
+	// recording has no object left to hold, so only its flag changes.
 	public Mono<RecordingSummary> setLegalHold(String actor, UUID recordingId, boolean held, String reason) {
 		return loadRef(recordingId).flatMap(ref -> {
+			Mono<Void> storageHold = ref.prunedAt() != null
+					? Mono.empty()
+					: recordingStore.setLegalHold(ref.objectKey(), ref.objectVersionId(), held);
 			if (ref.legalHold() == held) {
-				return summaryOf(ref);
+				return storageHold.then(summaryOf(ref));
 			}
 			Map<String, String> detail = new LinkedHashMap<>();
 			detail.put("held", Boolean.toString(held));
 			if (held && reason != null && !reason.isBlank()) {
 				detail.put("reason", reason);
 			}
-			return recordings.save(ref.withLegalHold(held, reason))
+			return storageHold.then(Mono.defer(() -> recordings.save(ref.withLegalHold(held, reason))))
 					.flatMap(saved -> audit.record(actor, saved.id().toString(), "recording.legal_hold", "success",
 							saved.sessionId(), null, detail).then(summaryOf(saved)));
 		});
