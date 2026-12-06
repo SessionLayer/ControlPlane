@@ -13,6 +13,7 @@ import io.sessionlayer.controlplane.support.TestImages;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
@@ -24,9 +25,11 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
  * against an empty database with {@code sessionlayer.bootstrap.admin-subject}
  * set binds that subject to the platform-admin role, audits it, completes
  * bootstrap and never arms a printed credential. A database of its own, so the
- * boot is a genuine first one.
+ * boot is a genuine first one; the context is closed with the class, since
+ * nothing else can reuse a context whose database is gone.
  */
 @Testcontainers
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE, properties = {
 		"sessionlayer.bootstrap.admin-subject=" + BootstrapConfigSubjectIT.ADMIN_GROUP,
 		"sessionlayer.bootstrap.admin-subject-kind=group", "sessionlayer.coldstart.enabled=false",
