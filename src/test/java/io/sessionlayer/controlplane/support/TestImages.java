@@ -43,6 +43,18 @@ public final class TestImages {
 	/** {@code openbao/openbao:2.7.3}: the other. */
 	public static final String OPENBAO = "openbao/openbao@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9";
 
+	/**
+	 * {@code nagyesta/lowkey-vault:7.4.30}: the Key Vault the
+	 * {@code azure_keyvault} tests run against. Published for linux/amd64 only.
+	 */
+	public static final String LOWKEY_VAULT = "nagyesta/lowkey-vault@sha256:21a8e84303082a26054c4b82b0fb86621b5c77e8363709d5f3741c2176e1c9bf";
+
+	/**
+	 * {@code nagyesta/assumed-identity:2.2.105}: the managed-identity token
+	 * endpoint those tests take their tokens from.
+	 */
+	public static final String ASSUMED_IDENTITY = "nagyesta/assumed-identity@sha256:e30bc0c9edbf89dae7faf2be00d08c87990b86b728b809937137a720586e6cda";
+
 	private TestImages() {
 	}
 }
