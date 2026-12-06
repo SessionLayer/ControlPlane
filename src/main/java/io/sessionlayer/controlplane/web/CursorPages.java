@@ -1,5 +1,7 @@
 package io.sessionlayer.controlplane.web;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -65,5 +67,35 @@ public class CursorPages {
 
 	public static String encodeCursor(UUID id) {
 		return Base64.getUrlEncoder().withoutPadding().encodeToString(id.toString().getBytes(StandardCharsets.UTF_8));
+	}
+
+	/**
+	 * A cursor for a listing ordered by a text key rather than by id: the last key
+	 * of the page, opaque to the client. The contract bounds a cursor at 512
+	 * characters, which carries a key of up to 384 UTF-8 bytes.
+	 */
+	public static String encodeKeyCursor(String key) {
+		return Base64.getUrlEncoder().withoutPadding().encodeToString(key.getBytes(StandardCharsets.UTF_8));
+	}
+
+	/**
+	 * The key a {@link #encodeKeyCursor} cursor carries, or null for no cursor.
+	 * Bytes that are not UTF-8, and a NUL that PostgreSQL text cannot hold, are a
+	 * malformed cursor rather than a server error.
+	 */
+	public static String decodeKeyCursor(String cursor) {
+		if (cursor == null || cursor.isBlank()) {
+			return null;
+		}
+		try {
+			String key = StandardCharsets.UTF_8.newDecoder()
+					.decode(ByteBuffer.wrap(Base64.getUrlDecoder().decode(cursor))).toString();
+			if (key.isEmpty() || key.indexOf('\0') >= 0) {
+				throw ApiProblemException.malformed("invalid pagination cursor");
+			}
+			return key;
+		} catch (IllegalArgumentException | CharacterCodingException bad) {
+			throw ApiProblemException.malformed("invalid pagination cursor");
+		}
 	}
 }

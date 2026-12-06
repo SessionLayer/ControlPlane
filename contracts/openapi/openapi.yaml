@@ -16,7 +16,8 @@ info:
     `service-accounts`, `session-limit-policies`, `operator-settings`), the
     runtime resources (`nodes`, `gateways`, `sessions`, `session-leases`,
     `locks`, `jit-requests`, `join-tokens`, `otp`, `pins`,
-    `breakglass`, `recordings`, `audit-events`), and the operational probes.
+    `breakglass`, `recordings`, `audit-events`), the operational probes, and
+    the OIDC sign-in endpoints a browser or an identity provider calls.
 
     **Config vs runtime.** Config resources carry an `origin` provenance label
     (`api|ui|default`) and an optimistic-concurrency `version`; runtime resources
@@ -30,17 +31,20 @@ info:
 
     **Errors.** Every error response is an RFC 9457 problem document
     (`application/problem+json`), `401`, `403`, `404` and `504` included. There
-    are two exceptions, each fixed by another specification or documented on
+    are three exceptions, each fixed by another specification or documented on
     its operation: the `400` and `401` answers of `POST /v1/oauth2/token` are
-    the RFC 6749 §5.2 error object, and `POST /v1/bootstrap/claim` answers with
-    its own status object. A problem's `type` is `about:blank` unless the status
+    the RFC 6749 §5.2 error object, `POST /v1/bootstrap/claim` answers with
+    its own status object, and the sign-in pages under `/v1/auth/verify` and
+    `/v1/auth/callback` answer a person's browser with an HTML page, errors
+    included. A problem's `type` is `about:blank` unless the status
     code alone is ambiguous; the two custom types are listed under
     `ProblemDetails` and in `contracts/openapi/problems.md`. Match on `type` and
     `status`; `title` and `detail` are for people.
 
     **Stability.** An operation or property marked `x-stability-level: alpha`
     is EXPERIMENTAL: it ships, but may change or disappear in any minor
-    release. Everything unmarked is stable under `contracts/VERSIONING.md`.
+    release. Everything unmarked is stable under `contracts/VERSIONING.md`;
+    `x-stability-level: stable` says the same explicitly.
   license:
     name: GPL-3.0-only
     identifier: GPL-3.0-only
@@ -73,6 +77,15 @@ tags:
       authenticates to the token endpoint with its own credential, as OAuth
       defines. The SSH device flow is not on this surface; the Gateway runs it
       over the gRPC `OuterLegAuth` service.
+  - name: oidc-sign-in
+    description: >-
+      The OIDC relying-party endpoints: the device sign-in pages a person's
+      browser opens, the redirect URI the identity provider returns the browser
+      to, and the back-channel logout the identity provider calls. Public: the
+      person has not signed in yet, and the identity provider authenticates
+      with signed tokens. The pages are HTML for people; their paths and
+      parameters are the contract, their markup is not. `404` on every one of
+      them when OIDC sign-in is not configured.
   - name: nodes
     description: >-
       Node lifecycle - agentless enrollment, listing, host-anchor repair,
@@ -463,6 +476,207 @@ paths:
               schema:
                 $ref: '#/components/schemas/AuthorizationServerMetadata'
         '404':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v1/auth/verify:
+    get:
+      operationId: getDeviceVerificationPage
+      summary: The device sign-in page, where a person enters the code their SSH client shows.
+      description: |
+        The verification URI of the SSH device flow (RFC 8628 §3.3), as the
+        Gateway prints it. An HTML form for the user code. A `user_code`
+        parameter only fills the form in (the `verification_uri_complete`
+        form): nothing happens until the person submits it.
+      x-stability-level: stable
+      tags:
+        - oidc-sign-in
+      security: []
+      parameters:
+        - name: user_code
+          in: query
+          required: false
+          description: Fills in the code field. Never acted on by itself.
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/HtmlPage'
+        '404':
+          $ref: '#/components/responses/HtmlPage'
+    post:
+      operationId: submitDeviceUserCode
+      summary: Submit a user code and start the sign-in at the identity provider.
+      description: |
+        Posted by the page's own form. A code that names a pending device flow
+        starts an OIDC sign-in and answers `303` to the identity provider, and
+        sets a ten-minute, `HttpOnly`, `SameSite=Lax` cookie (`__Host-` prefixed
+        and `Secure` over `https`) that binds the sign-in to this browser: the
+        callback and the confirmation are honoured only in the browser that
+        holds it. `400` when the code is malformed, unknown or expired; `403`
+        when the form was posted from another site (`Sec-Fetch-Site` or
+        `Origin`); `429` when this client address has entered too many codes,
+        a limit far below the Gateway's polling limit because every try is a
+        guess at a code.
+      x-stability-level: alpha
+      tags:
+        - oidc-sign-in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                user_code:
+                  type: string
+                  description: The code the SSH client shows, such as `ABCD-EFGH`. Case and separators are ignored.
+      responses:
+        '303':
+          description: The sign-in started; the browser continues at the identity provider.
+          headers:
+            Location:
+              description: The identity provider's authorization endpoint, with this sign-in's request.
+              schema:
+                type: string
+                format: uri
+            Set-Cookie:
+              description: The cookie that binds the sign-in to this browser.
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/HtmlPage'
+        '403':
+          $ref: '#/components/responses/HtmlPage'
+        '404':
+          $ref: '#/components/responses/HtmlPage'
+        '429':
+          $ref: '#/components/responses/HtmlPage'
+  /v1/auth/verify/confirm:
+    post:
+      operationId: confirmDeviceSignIn
+      summary: Approve or deny the SSH login a device sign-in is for.
+      description: |
+        Posted by the confirmation page the callback shows after a device
+        sign-in, which names the SSH client's address and, when the Gateway
+        sent them, the requested login and node. Nothing is approved until the
+        person chooses. The confirmation is single-use and honoured only with
+        its token and in the browser that holds the binding cookie, which the
+        answer clears. `200` once approved or denied; `400` when no decision
+        was sent or the login was already decided or expired; `403` when the
+        form was posted from another site, the confirmation is not valid in
+        this browser, or the approval was refused.
+      x-stability-level: alpha
+      tags:
+        - oidc-sign-in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                login:
+                  type: string
+                  format: uuid
+                  description: The sign-in being confirmed.
+                confirm_token:
+                  type: string
+                  description: The single-use token the confirmation page carries.
+                decision:
+                  type: string
+                  enum:
+                    - approve
+                    - deny
+      responses:
+        '200':
+          $ref: '#/components/responses/HtmlPage'
+        '400':
+          $ref: '#/components/responses/HtmlPage'
+        '403':
+          $ref: '#/components/responses/HtmlPage'
+        '404':
+          $ref: '#/components/responses/HtmlPage'
+  /v1/auth/callback:
+    get:
+      operationId: completeOidcSignIn
+      summary: The OIDC redirect URI, where the identity provider returns the browser.
+      description: |
+        The `redirect_uri` an operator registers at the identity provider. The
+        Control Plane redeems `code`, validates the ID token, and matches
+        `state` to a sign-in it started and has not completed, in the browser
+        that started it. A device sign-in then shows the confirmation page
+        (see `POST /v1/auth/verify/confirm`); any other sign-in shows the
+        signed-in identity. `400` when the identity provider returned `error`,
+        `code` or `state` is missing, `state` is unknown, expired or replayed,
+        the browser is not the one that started the sign-in, or the ID token
+        does not identify the person.
+      x-stability-level: stable
+      tags:
+        - oidc-sign-in
+      security: []
+      parameters:
+        - name: code
+          in: query
+          required: false
+          description: The authorization code (OIDC Core §3.1.2.5).
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          description: The state the Control Plane sent with the authorization request.
+          schema:
+            type: string
+        - name: error
+          in: query
+          required: false
+          description: The identity provider's error code (OIDC Core §3.1.2.6).
+          schema:
+            type: string
+      responses:
+        '200':
+          $ref: '#/components/responses/HtmlPage'
+        '400':
+          $ref: '#/components/responses/HtmlPage'
+        '404':
+          $ref: '#/components/responses/HtmlPage'
+  /v1/auth/backchannel-logout:
+    post:
+      operationId: receiveBackchannelLogout
+      summary: OIDC Back-Channel Logout receiver.
+      description: |
+        The identity provider posts a `logout_token` (OpenID Connect
+        Back-Channel Logout 1.0 §2.5); the Control Plane validates it as a
+        logout token (§2.6) and revokes every pin of the identity it names.
+        The identity is named by the same rule as a sign-in: never by `sub`,
+        and by an email only when the identity provider vouches for it. Most
+        identity providers put only `sub` and `sid` in a logout token, so under
+        the default email identity claim a logout usually names no one, and is
+        refused with `400` so the identity provider records a failed logout
+        rather than a `200` that revoked nothing. EXPERIMENTAL in 1.0.
+      x-stability-level: alpha
+      tags:
+        - oidc-sign-in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                logout_token:
+                  type: string
+                  description: The logout token, a JWT signed by the identity provider.
+      responses:
+        '200':
+          description: The token was valid and the identity's pins are revoked. No body.
+        '400':
+          $ref: '#/components/responses/Problem'
+        '429':
           $ref: '#/components/responses/Problem'
         default:
           $ref: '#/components/responses/Problem'
@@ -4184,6 +4398,14 @@ components:
         type: string
         format: uuid
   responses:
+    HtmlPage:
+      description: >-
+        An HTML page for a person, errors included. The status code is the
+        outcome; the markup is not part of the contract.
+      content:
+        text/html:
+          schema:
+            type: string
     Problem:
       description: >-
         An error occurred. The body is an RFC 9457 problem document; see

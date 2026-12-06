@@ -10,13 +10,18 @@ import io.sessionlayer.controlplane.data.config.ServiceAccountRepository;
 import io.sessionlayer.controlplane.data.runtime.AccessLockRepository;
 import io.sessionlayer.controlplane.grpc.LockFeedHub;
 import io.sessionlayer.controlplane.oidc.GroupsClaim;
+import io.sessionlayer.controlplane.web.ApiProblemException;
+import io.sessionlayer.controlplane.web.CursorPages;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -111,6 +116,12 @@ public class GroupSnapshotService implements GroupMembershipSource {
 			    (SELECT groups FROM prev) AS previous, (SELECT subject FROM prev) AS previous_subject,
 			    (SELECT asserted_at FROM prev) AS previous_asserted_at""";
 
+	private static final String LIST_COLUMNS = "identity, groups, asserted_at, captured_at, source, invalidated_at";
+
+	// The freshness rule of classify, as SQL over the same columns.
+	private static final String FRESH_ONLY = "invalidated_at IS NULL AND asserted_at > :staleBefore";
+	private static final String STALE_ONLY = "(invalidated_at IS NOT NULL OR asserted_at <= :staleBefore)";
+
 	private static final String INVALIDATE = """
 			UPDATE runtime.identity_group_snapshot
 			SET invalidated_at = :now, invalid_reason = :reason, version = version + 1, updated_at = :now
@@ -180,9 +191,81 @@ public class GroupSnapshotService implements GroupMembershipSource {
 					: new GroupMembership(GroupMembership.Status.MISSING, Set.of(), null, null, restrictUnknown);
 		}
 		Set<String> groups = setOf(snapshot.groups());
-		boolean fresh = !snapshot.invalidated() && snapshot.assertedAt().plus(properties.getSnapshotTtl()).isAfter(now);
+		boolean fresh = fresh(snapshot.assertedAt(), snapshot.invalidated(), now);
 		return new GroupMembership(fresh ? GroupMembership.Status.FRESH : GroupMembership.Status.STALE, groups,
 				snapshot.assertedAt(), snapshot.source(), restrictUnknown);
+	}
+
+	private boolean fresh(Instant assertedAt, boolean invalidated, Instant now) {
+		return !invalidated && assertedAt.plus(properties.getSnapshotTtl()).isAfter(now);
+	}
+
+	/**
+	 * One identity's snapshot as the operator listing shows it, judged at one
+	 * instant. {@code staleAt} is when the entry became or becomes stale: the
+	 * assertion plus the TTL, or the invalidation when that came first.
+	 */
+	public record Listed(String identity, List<String> groups, Instant assertedAt, Instant capturedAt, String source,
+			boolean fresh, Instant staleAt) {
+	}
+
+	/**
+	 * The operator listing ({@code GET /v1/group-snapshots}), ordered by identity.
+	 * {@code fresh} keeps only fresh (true) or only stale (false) entries, by the
+	 * rule {@link #classify} applies; null keeps both.
+	 */
+	public Mono<CursorPages.Page<Listed>> list(String cursor, Integer limit, String identity, Boolean fresh,
+			Instant now) {
+		int pageSize = CursorPages.clamp(limit);
+		String after = CursorPages.decodeKeyCursor(cursor);
+		boolean byIdentity = identity != null && !identity.isEmpty();
+		if (byIdentity && identity.indexOf('\0') >= 0) {
+			// PostgreSQL text cannot hold a NUL, so binding one is a server error.
+			return Mono.error(ApiProblemException.malformed("identity must not contain NUL"));
+		}
+		// Microseconds, as PostgreSQL stores them, so the filter and the state each
+		// entry reports judge the same instant.
+		Instant at = now.truncatedTo(ChronoUnit.MICROS);
+		List<String> where = new ArrayList<>();
+		if (after != null) {
+			where.add("identity > :after");
+		}
+		if (byIdentity) {
+			where.add("identity = :identity");
+		}
+		if (fresh != null) {
+			where.add(fresh ? FRESH_ONLY : STALE_ONLY);
+		}
+		String sql = "SELECT " + LIST_COLUMNS + " FROM runtime.identity_group_snapshot"
+				+ (where.isEmpty() ? "" : " WHERE " + String.join(" AND ", where)) + " ORDER BY identity ASC LIMIT "
+				+ (pageSize + 1);
+		DatabaseClient.GenericExecuteSpec spec = db.sql(sql);
+		if (after != null) {
+			spec = spec.bind("after", after);
+		}
+		if (byIdentity) {
+			spec = spec.bind("identity", identity);
+		}
+		if (fresh != null) {
+			spec = spec.bind("staleBefore", at.minus(properties.getSnapshotTtl()));
+		}
+		return spec.map((row, meta) -> listed(row.get("identity", String.class), row.get("groups", String[].class),
+				instant(row.get("asserted_at", OffsetDateTime.class)),
+				instant(row.get("captured_at", OffsetDateTime.class)), row.get("source", String.class),
+				instant(row.get("invalidated_at", OffsetDateTime.class)), at)).all().collectList().map(rows -> {
+					boolean more = rows.size() > pageSize;
+					List<Listed> items = more ? List.copyOf(rows.subList(0, pageSize)) : rows;
+					String next = more ? CursorPages.encodeKeyCursor(items.get(items.size() - 1).identity()) : null;
+					return new CursorPages.Page<>(items, next);
+				});
+	}
+
+	private Listed listed(String identity, String[] groups, Instant assertedAt, Instant capturedAt, String source,
+			Instant invalidatedAt, Instant at) {
+		Instant expiresAt = assertedAt.plus(properties.getSnapshotTtl());
+		Instant staleAt = invalidatedAt != null && invalidatedAt.isBefore(expiresAt) ? invalidatedAt : expiresAt;
+		return new Listed(identity, List.copyOf(normalize(setOf(groups))), assertedAt, capturedAt, source,
+				fresh(assertedAt, invalidatedAt != null, at), staleAt);
 	}
 
 	/**
