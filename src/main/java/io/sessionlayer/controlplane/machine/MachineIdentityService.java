@@ -117,7 +117,7 @@ public class MachineIdentityService {
 	 * most 365, or forever only on an explicit, audited request.
 	 */
 	public Mono<IssuedCredential> issueCredential(UUID serviceAccountId, String credentialType, String publicKeyPem,
-			String jwksUri, Long ttlSeconds, boolean nonExpiring, String actor) {
+			Long ttlSeconds, boolean nonExpiring, String actor) {
 		Duration lifetime;
 		try {
 			lifetime = credentialLifetime(credentialType, ttlSeconds, nonExpiring);
@@ -126,7 +126,7 @@ public class MachineIdentityService {
 		}
 		return serviceAccounts.findById(serviceAccountId)
 				.switchIfEmpty(Mono.error(ApiProblemException.notFound("service account", serviceAccountId)))
-				.flatMap(sa -> buildCredential(sa, credentialType, publicKeyPem, jwksUri, lifetime))
+				.flatMap(sa -> buildCredential(sa, credentialType, publicKeyPem, lifetime))
 				.flatMap(pending -> credentials.save(pending.credential())
 						.flatMap(saved -> audit
 								.record(actor, pending.credential().serviceAccountName(), "machine.credential.issue",
@@ -189,7 +189,7 @@ public class MachineIdentityService {
 	}
 
 	private Mono<IssuedCredential> buildCredential(ServiceAccount sa, String credentialType, String publicKeyPem,
-			String jwksUri, Duration lifetime) {
+			Duration lifetime) {
 		Instant now = Instant.now();
 		Instant notAfter = lifetime == null ? null : now.plus(lifetime);
 		return Mono.fromCallable(() -> {
@@ -198,18 +198,14 @@ public class MachineIdentityService {
 			String clientSecret = null;
 			switch (credentialType) {
 				case "private_key_jwt" -> {
+					// A public key only: the token endpoint verifies assertions against
+					// it, and fetches nothing (no JWKS URI).
 					if (publicKeyPem == null || publicKeyPem.isBlank()) {
-						if (jwksUri == null || jwksUri.isBlank()) {
-							throw new IllegalArgumentException("private_key_jwt requires publicKeyPem or jwksUri");
-						}
-						secretHash = "jwks:" + jwksUri;
-						fingerprint = null;
-					} else {
-						byte[] der = decodePublicKeyDer(publicKeyPem);
-						secretHash = Base64.getEncoder().encodeToString(der); // public material (no 'BEGIN'/'PRIVATE
-																				// KEY')
-						fingerprint = Secrets.sha256Hex(secretHash);
+						throw new IllegalArgumentException("private_key_jwt requires publicKeyPem");
 					}
+					byte[] der = decodePublicKeyDer(publicKeyPem);
+					secretHash = Base64.getEncoder().encodeToString(der); // public material (no 'BEGIN'/'PRIVATE KEY')
+					fingerprint = Secrets.sha256Hex(secretHash);
 				}
 				case "client_secret" -> {
 					clientSecret = Secrets.randomToken(24);

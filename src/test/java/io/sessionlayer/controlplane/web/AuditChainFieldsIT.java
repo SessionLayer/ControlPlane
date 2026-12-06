@@ -170,8 +170,7 @@ class AuditChainFieldsIT extends AbstractConfigApiIT {
 	private String scopedToken(String saName, JsonNode scope) {
 		ServiceAccount sa = serviceAccounts.save(ServiceAccount.create(saName, "test", "client_secret", null, "api"))
 				.block();
-		var issued = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, null, false, "admin")
-				.block();
+		var issued = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, false, "admin").block();
 		PlatformRole role = roles.save(PlatformRole.create("role-" + UUID.randomUUID(),
 				List.of(PlatformPermissions.AUDIT_READ), "test", "default")).block();
 		bindings.save(RoleBinding.create(role.id(), "user", saName, scope, "default")).block();

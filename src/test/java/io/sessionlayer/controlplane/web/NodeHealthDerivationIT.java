@@ -169,8 +169,7 @@ class NodeHealthDerivationIT extends AbstractAuthIT {
 	private String tokenWith(String saName, String... permissions) {
 		ServiceAccount sa = serviceAccounts.save(ServiceAccount.create(saName, "test", "client_secret", null, "api"))
 				.block();
-		var issued = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, null, false, "admin")
-				.block();
+		var issued = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, false, "admin").block();
 		PlatformRole role = roles.save(
 				PlatformRole.create("node-health-role-" + UUID.randomUUID(), List.of(permissions), "test", "default"))
 				.block();
