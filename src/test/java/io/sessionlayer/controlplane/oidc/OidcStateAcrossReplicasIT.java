@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.sessionlayer.controlplane.ControlplaneApplication;
 import io.sessionlayer.controlplane.support.AbstractAuthIT;
 import io.sessionlayer.controlplane.support.StubIdp;
+import io.sessionlayer.controlplane.support.TestConnectionBudget;
 import java.net.URI;
 import java.time.Instant;
 import java.util.List;
@@ -62,6 +63,7 @@ class OidcStateAcrossReplicasIT extends AbstractAuthIT {
 				"--spring.r2dbc.url=" + String.format("r2dbc:postgresql://%s:%d/%s", POSTGRES.getHost(),
 						POSTGRES.getMappedPort(PostgreSQLContainer.POSTGRESQL_PORT), POSTGRES.getDatabaseName()),
 				"--spring.r2dbc.username=cp_runtime", "--spring.r2dbc.password=cp_runtime",
+				"--spring.r2dbc.pool.max-size=" + TestConnectionBudget.POOL_MAX_SIZE,
 				"--spring.flyway.url=" + POSTGRES.getJdbcUrl(), "--spring.flyway.user=" + POSTGRES.getUsername(),
 				"--spring.flyway.password=" + POSTGRES.getPassword(),
 				"--spring.flyway.placeholders.cpRuntimePassword=cp_runtime", "--sessionlayer.coldstart.enabled=false",
