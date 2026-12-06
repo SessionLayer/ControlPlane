@@ -13,6 +13,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTestClient;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -114,6 +115,23 @@ class BackchannelLogoutIT extends AbstractAuthIT {
 		client.post().uri("/v1/auth/backchannel-logout").contentType(MediaType.APPLICATION_FORM_URLENCODED)
 				.body(BodyInserters.fromFormData("other", "x")).exchange().expectStatus().isBadRequest();
 		post("not.a.jwt").expectStatus().isBadRequest();
+	}
+
+	/**
+	 * §2.8: the response SHOULD carry {@code Cache-Control: no-store}, so that no
+	 * cached answer stands in for a later logout. The security headers supply it on
+	 * every answer; an acceptance and a refusal are both checked so that it is not
+	 * lost if those headers are ever customized.
+	 */
+	@Test
+	void everyAnswerIsMarkedNoStore() {
+		expectNoStore(post(logoutToken(pinned(), UUID.randomUUID().toString(), true)).expectStatus().isOk());
+		expectNoStore(post("not.a.jwt").expectStatus().isBadRequest());
+	}
+
+	private static void expectNoStore(WebTestClient.ResponseSpec response) {
+		response.expectHeader().value(HttpHeaders.CACHE_CONTROL,
+				value -> assertThat(value.split(",")).extracting(String::trim).contains("no-store"));
 	}
 
 	private String pinned() {
