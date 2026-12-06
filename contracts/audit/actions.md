@@ -1,0 +1,230 @@
+# Audit action catalog
+
+This is the closed list of `action` values the Control Plane writes to its audit
+stream: the `action` field of `AuditEventResource` in the OpenAPI contract, and the
+value an audit search filters on. It is part of the contract.
+
+- **Closed.** The Control Plane writes no action that is not listed here. Its CI
+  checks that every action in its source is in this file, and that every action
+  listed outside "Reserved" is still written somewhere.
+- **Stable names.** A listed name is never renamed or given a new meaning, because
+  SIEM rules match on it. A new action is a MINOR change; removing one follows the
+  deprecation procedure in `contracts/VERSIONING.md`.
+- **Exact match.** An audit search matches `action` exactly and does not validate
+  it, so a misspelled name returns an empty page, not an error. Copy names from
+  here.
+
+Every event also carries an `outcome`, from the closed set `success`, `denied`,
+`failure` and `error`. A refusal is `denied`, never `deny`.
+
+Rows are machine-read: the first cell of every table row below is one action.
+
+## Enrollment and component identity
+
+| Action | Emitted when |
+|---|---|
+| `gateway.enroll` | A Gateway enrolled with an enrollment token and received its mTLS identity. |
+| `gateway.renew` | A Gateway renewed its identity certificate. A denial carries its reason in the detail; `fingerprint_mismatch` is the one to alert on. |
+| `gateway.renew.generation_mismatch` | A Gateway renewal presented a stale generation counter: a clone signal. |
+| `gateway.server_cert.issue` | A Gateway's agent-facing TLS server certificate was issued. |
+| `gateway.host_cert.sign` | A Gateway's outer SSH host certificate was signed (ProxyJump). |
+| `gateway.remove` | An operator removed an enrolled Gateway that owned no node presence and had no open sessions, freeing its name. |
+| `gateway.remove_forced` | An operator removed a Gateway that still owned node presence or open sessions. Kept apart from `gateway.remove` so that "who took a live Gateway down" is one search. |
+| `gateway_enrollment_token.issue` | A Gateway enrollment token was issued. |
+| `gateway_enrollment_token.revoke` | An unconsumed Gateway enrollment token was revoked. |
+| `agent.enroll` | An Agent joined and received its mTLS identity. |
+| `agent.renew` | An Agent renewed its identity certificate. A denial carries its reason in the detail. |
+| `agent.renew.generation_mismatch` | An Agent renewal presented a stale generation counter: a clone signal. |
+| `agent.identity.clone_detected` | Clone detection fired and the Agent identity was locked. Not cleared automatically. |
+| `agent.revoke` | An Agent credential was revoked (node removal). |
+| `join_token.issue` | An Agent join token was issued. |
+| `join_token.revoke` | An unconsumed join token was revoked. |
+| `bootstrap.provision` | The config-named first admin was provisioned at startup. |
+| `bootstrap.claim` | Someone presented the printed-once bootstrap credential; the outcome says whether the claim succeeded. |
+
+## Authentication
+
+| Action | Emitted when |
+|---|---|
+| `oidc.login` | A browser OIDC login completed (Dashboard, or a device-flow approval). |
+| `device.begin` | An SSH device flow started. |
+| `device.approve` | A user approved a device flow at the verification page. |
+| `otp.issue` | An admin issued a single-use OTP. |
+| `otp.verify` | An OTP was presented at SSH authentication. |
+| `pin.create` | An admin pinned a key fingerprint to an identity. |
+| `pin.resolve` | A pinned key authenticated an SSH connection. |
+| `pin.revoke` | A pin was revoked. |
+| `usercert.resolve` | A user SSH certificate was presented and resolved. |
+| `groups.snapshot.capture` | The Control Plane recorded the IdP groups a validated token asserted for an identity (a device-flow approval, a sign-in on its login page, or an IdP REST bearer). Written only when the stored snapshot changes. The detail carries the source, the groups and when the IdP asserted them. |
+| `machine.token.issue` | A machine consumer asked the token endpoint for a bearer token. |
+| `machine.credential.issue` | A service-account credential was issued. The detail records the credential type, its expiry, and whether it was issued non-expiring. |
+| `machine.credential.revoke` | A service-account credential was revoked. |
+
+## Authorization and sessions
+
+| Action | Emitted when |
+|---|---|
+| `authz.decision` | A connect-time data-plane decision was made: `success` on allow, `denied` on deny. An allow carries the full snapshot: node, labels, capabilities, access model, source IP and correlation id. The detail's `group_membership` says how current the identity's IdP groups were (`fresh`, `stale`, `missing` or `machine`), and `group_membership_unknown_deny` is `true` on a deny that only unknown membership caused. |
+| `platform.authz` | A platform-RBAC permission check ran; the permission is the subject. |
+| `session.sign` | A session certificate was signed for an allowed connection. |
+| `session.end` | A session ended; the end reason is in the detail. |
+| `session.terminate` | An operator terminated a session. |
+| `session_lease.release` | An operator released a session-concurrency lease, freeing the slot it held. |
+
+## JIT access
+
+`jit.approve` and `jit.approved` are different events: the first is one approver's
+decision at one level, the second is the request becoming approved.
+
+| Action | Emitted when |
+|---|---|
+| `jit.requested` | A request was submitted (`denied` when no policy matches). |
+| `jit.pending` | The request entered the approval chain. |
+| `jit.approve` | One approval level was recorded (`denied` for a refused attempt, such as self-approval). |
+| `jit.approved` | Every level approved; the grant clock started. |
+| `jit.denied` | The request was denied. Terminal. |
+| `jit.expired` | The request expired unapproved. |
+| `jit.activated` | The grant was first used to connect. |
+| `jit.revoked` | An active grant was revoked; a teardown lock is pushed too. |
+
+## Break-glass
+
+`breakglass.authenticated` is the high-priority alert event: it fires when the
+emergency path is used, not after review. `breakglass.activation` is the record a
+connect creates, and the one the mandatory review refers to.
+
+| Action | Emitted when |
+|---|---|
+| `breakglass.credential.register` | A FIDO2 break-glass key was registered. |
+| `breakglass.credential.revoke` | A break-glass credential was revoked. |
+| `breakglass.offline_code.issue` | A batch of offline codes was issued. |
+| `breakglass.resolve` | A break-glass credential was presented at SSH authentication. |
+| `breakglass.authenticated` | Break-glass authentication succeeded. |
+| `breakglass.activation` | The activation record was created on connect, with strict recording forced. |
+| `breakglass.review` | The mandatory post-hoc review was recorded. |
+
+## Locks and nodes
+
+| Action | Emitted when |
+|---|---|
+| `lock.create` | A lock was created and pushed to every Gateway. |
+| `lock.release` | A lock was released. |
+| `node.register` | An agentless node was registered. |
+| `node.activate` | A pending node was activated. |
+| `node.quarantine` | A node was quarantined (a lock; deny wins). |
+| `node.quarantine.release` | A quarantine was lifted. |
+| `node.remove` | A node was deregistered and its Agent credential revoked. |
+| `node.host_anchors.replace` | An operator replaced the host keys or host CA the Gateway trusts for a node. An alert candidate: it changes what host identity is accepted. |
+
+## Recordings
+
+| Action | Emitted when |
+|---|---|
+| `recording.begin` | A Gateway registered a session recording. |
+| `recording.upload` | An upload credential was issued at session end. |
+| `recording.finalize` | The recording was finalized; the detail carries the content digest and hash-chain head. |
+| `recording.replay` | A replay signed URL was issued. Access to recordings is itself audited. |
+| `recording.export` | An export signed URL was issued. |
+| `recording.legal_hold` | A legal hold was placed or released. |
+| `recording.delete` | A governance delete erased the encrypted object. |
+| `recording.prune` | Retention pruned an expired recording. |
+
+## In-session channel activity
+
+The Gateway reports these with the recording finalization, so they land when the
+session ends: `occurredAt` is the batch's arrival, not the moment of the operation.
+They carry metadata only, never content.
+
+One `sftp.<operation>` event per decoded file-transfer operation, with path,
+direction, size and a content SHA-256 in the detail. The set of operations is
+closed: an operation outside it is stored as `sftp.unknown`.
+
+| Action | Emitted when |
+|---|---|
+| `sftp.open` | A file was opened and closed with no data transferred. |
+| `sftp.opendir` | A directory was opened. |
+| `sftp.read` | File content was downloaded. |
+| `sftp.write` | File content was uploaded. |
+| `sftp.close` | A handle was closed. |
+| `sftp.rename` | A path was renamed. |
+| `sftp.remove` | A file was removed. |
+| `sftp.mkdir` | A directory was created. |
+| `sftp.rmdir` | A directory was removed. |
+| `sftp.setstat` | Attributes were set by path. |
+| `sftp.fsetstat` | Attributes were set by handle. |
+| `sftp.realpath` | A path was resolved. |
+| `sftp.stat` | A path was examined. |
+| `sftp.lstat` | A path was examined without following a symlink. |
+| `sftp.readdir` | A directory was listed. |
+| `sftp.symlink` | A symlink was created. |
+| `sftp.put` | A file was uploaded over scp. |
+| `sftp.get` | A file was downloaded over scp. |
+| `sftp.audit_incomplete` | The Gateway lost track of the SFTP stream on a channel, so operations after this point on that channel are not in the audit stream. The recording still has the bytes. |
+| `sftp.unknown` | The Gateway reported an operation outside this list. |
+
+One `.closed` event per admitted tunnel, deliberately not an opened/closed pair:
+the batch arrives at finalize, and an "opened" event stamped with its arrival time
+would present a batch fact as a live signal.
+
+| Action | Emitted when |
+|---|---|
+| `port_forward.closed` | A port-forward tunnel closed; the detail has `capability`, `direction`, `target`, `bytes_in`, `bytes_out` and `duration_seconds`. |
+| `x11_forward.closed` | An X11 tunnel closed; the same detail without `target`. |
+| `tunnel.unknown` | The Gateway reported a tunnel with an unrecognised capability. |
+
+## Configuration changes
+
+Every config write carries before and after state in the detail. Every prefix is
+underscored, however its URL path is spelled.
+
+| Action | Emitted when |
+|---|---|
+| `rule.create` | A data-plane rule was created. |
+| `rule.update` | A data-plane rule was updated. |
+| `rule.delete` | A data-plane rule was deleted. |
+| `role.create` | A platform role was created. |
+| `role.update` | A platform role was updated. |
+| `role.delete` | A platform role was deleted. |
+| `role_binding.create` | A platform role binding was created. |
+| `role_binding.update` | A platform role binding was updated. |
+| `role_binding.delete` | A platform role binding was deleted. |
+| `ca.create` | A CA configuration was created. |
+| `ca.update` | A CA configuration was updated. |
+| `ca.delete` | A CA configuration was deleted. |
+| `ca.rotate` | A CA was rotated. |
+| `service_account.create` | A service account was created. |
+| `service_account.update` | A service account was updated. |
+| `service_account.delete` | A service account was deleted. |
+| `node_policy.create` | A node policy was created. |
+| `node_policy.update` | A node policy was updated. |
+| `node_policy.delete` | A node policy was deleted. |
+| `capability_def.create` | A capability definition was created. |
+| `capability_def.update` | A capability definition was updated. |
+| `capability_def.delete` | A capability definition was deleted. |
+| `jit_policy.create` | A JIT policy was created. |
+| `jit_policy.update` | A JIT policy was updated. |
+| `jit_policy.delete` | A JIT policy was deleted. |
+| `breakglass_policy.create` | A break-glass policy was created. |
+| `breakglass_policy.delete` | A break-glass policy was deleted. |
+| `session_limit_policy.create` | A session-limit policy was created. |
+| `session_limit_policy.update` | A session-limit policy was updated. |
+| `session_limit_policy.delete` | A session-limit policy was deleted. |
+| `operator_settings.update` | The operator settings were updated (retention, WORM mode, OTP lifetime, session-limit defaults). |
+| `operator_settings.recording_key.provision` | The customer recording key was set for the first time. |
+| `operator_settings.recording_key.rotate` | The customer recording key was replaced. Recordings sealed under the old key stay readable only with the old private key. |
+
+## Audit access
+
+| Action | Emitted when |
+|---|---|
+| `audit.search` | Someone searched the audit stream; the query dimensions are in the detail. |
+| `audit.get` | Someone read one audit event. |
+
+## Reserved
+
+Names set aside for a planned event. The Control Plane does not write them yet; a
+later release may, with the meaning given here.
+
+| Action | Meaning |
+|---|---|
+| `audit.checkpoint` | A signed checkpoint `{seq, record_hash, ts}` of the audit chain was written to external storage, anchoring the chain from that row on. |

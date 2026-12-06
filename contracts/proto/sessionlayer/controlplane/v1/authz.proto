@@ -90,6 +90,9 @@ enum AccessModel {
 message AuthorizeRequest {
   string identity = 1;
 
+  // Ignored. The Control Plane resolves the identity's groups from its own
+  // snapshot of what the IdP asserted, so a Gateway can neither claim a group nor
+  // omit one. Kept so the field number is never reused.
   repeated string identity_groups = 2;
 
   // The fixed target node id (UUID). The CP resolves its labels from inventory;
@@ -326,6 +329,10 @@ message DecisionContext {
   // (it can never be told an identity it did not authorize under).
   string identity = 13;
 
+  // The identity's IdP groups as the Control Plane last saw them asserted, for
+  // group-targeted lock matching. Unknown membership (a stale or missing
+  // assertion) needs no Gateway rule: the Control Plane names each live identity
+  // a group lock covers in that lock's `identities` when it pushes the lock.
   repeated string identity_groups = 14;
 
   // The fixed node's inventory labels ("key=value"), for node-label-targeted

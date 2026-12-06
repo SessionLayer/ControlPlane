@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SessionLayer Control Plane API
-  version: 0.1.0
+  version: 1.0.0
   summary: Contract-first REST surface for the SessionLayer Control Plane.
   description: |
     The **SessionLayer Control Plane API** is the contract-first source of truth
@@ -15,7 +15,7 @@ info:
     `capability-defs`, `jit-policies`, `breakglass-policies`,
     `service-accounts`, `session-limit-policies`, `operator-settings`), the
     runtime resources (`nodes`, `gateways`, `sessions`, `session-leases`,
-    `locks`, `jit-requests`, `join-tokens`, `otp`, device-flow, `pins`,
+    `locks`, `jit-requests`, `join-tokens`, `otp`, `pins`,
     `breakglass`, `recordings`, `audit-events`), and the operational probes.
 
     **Config vs runtime.** Config resources carry an `origin` provenance label
@@ -27,6 +27,20 @@ info:
     `Idempotency-Key` on mutating operations; RFC 9457 `application/problem+json`
     errors. See `contracts/VERSIONING.md` for the URI-versioning and N-1
     compatibility policy.
+
+    **Errors.** Every error response is an RFC 9457 problem document
+    (`application/problem+json`), `401`, `403`, `404` and `504` included. There
+    are two exceptions, each fixed by another specification or documented on
+    its operation: the `400` and `401` answers of `POST /v1/oauth2/token` are
+    the RFC 6749 §5.2 error object, and `POST /v1/bootstrap/claim` answers with
+    its own status object. A problem's `type` is `about:blank` unless the status
+    code alone is ambiguous; the two custom types are listed under
+    `ProblemDetails` and in `contracts/openapi/problems.md`. Match on `type` and
+    `status`; `title` and `detail` are for people.
+
+    **Stability.** An operation or property marked `x-stability-level: alpha`
+    is EXPERIMENTAL: it ships, but may change or disappear in any minor
+    release. Everything unmarked is stable under `contracts/VERSIONING.md`.
   license:
     name: GPL-3.0-only
     identifier: GPL-3.0-only
@@ -47,18 +61,18 @@ tags:
     description: >-
       First-admin bootstrap. Single-use claim of a
       printed-once credential, seeding the initial `platform-admin`
-      role-binding; self-disables once a platform admin exists. Public - like
-      the device-flow poll endpoint, the credential itself is the
-      authenticator, not a bearer/mTLS scheme.
+      role-binding; self-disables once a platform admin exists. Public: the
+      credential itself is the authenticator, not a bearer scheme.
   - name: auth
     description: >-
-      Runtime credential issuance and revocation -
-      machine tokens, OTPs, public-key pins, service-account credentials, and the
-      OIDC device flow. These are the ISSUED credentials; the definitions they
-      belong to live under `service-accounts`. Gating varies by operation and is
-      stated on each: `POST /v1/oauth2/token` and `POST /v1/auth/device` carry
-      their own security schemes, and `POST /v1/auth/device/poll` is public
-      because the device code is itself the authenticator.
+      Runtime credential issuance and revocation - machine tokens, OTPs,
+      public-key pins and service-account credentials. These are the ISSUED
+      credentials; the definitions they belong to live under
+      `service-accounts`. Gating varies by operation and is stated on each. The
+      OAuth 2.0 token endpoint and its RFC 8414 metadata are public: a client
+      authenticates to the token endpoint with its own credential, as OAuth
+      defines. The SSH device flow is not on this surface; the Gateway runs it
+      over the gRPC `OuterLegAuth` service.
   - name: nodes
     description: >-
       Node lifecycle - agentless enrollment, listing, host-anchor repair,
@@ -177,6 +191,11 @@ tags:
       look for is one that still counts with no live session behind it. Read
       gated (`audit:read`) like `sessions`; release gated (`lock:write`) +
       audited, one lease at a time and never in bulk.
+  - name: group-snapshots
+    description: >-
+      The Control Plane's record of each identity's IdP groups: the only group
+      membership SSH authorization reads. Read-only and gated (`rbac:read`), like
+      the rules whose group selectors it feeds.
   - name: recordings
     description: >-
       Session-recording admin surface.
@@ -191,7 +210,6 @@ tags:
 security:
   - oidcBearer: []
   - clientCredentials: []
-  - mtls: []
 paths:
   /v1/healthz:
     get:
@@ -267,8 +285,7 @@ paths:
         Surrenders the credential printed once to the CP's own log at cold
         start, binding `subject` as the initial `platform-admin`.
         Public and unauthenticated by scheme - the credential
-        itself is the authenticator, matching `POST /v1/auth/device/poll`'s
-        opaque-device-code model. Single-use: the underlying
+        itself is the authenticator. Single-use: the underlying
         `operator_settings.bootstrap_completed` flip is a single
         conditional-UPDATE row lock, so a concurrent second claim (whether or
         not it knows the correct credential) always observes
@@ -325,36 +342,127 @@ paths:
   /v1/oauth2/token:
     post:
       operationId: issueMachineToken
-      summary: OAuth 2.0 client-credentials token endpoint (machine identity).
+      summary: OAuth 2.0 token endpoint (client-credentials grant).
       description: |
-        Machine consumers exchange a client credential - a `private_key_jwt`
-        client assertion (RFC 7523) or a mutual-TLS client certificate,
-        preferred over a static secret - for a short-lived CP-signed bearer
-        token. The token resolves to a first-class
-        RBAC principal. The client authenticates itself here, so the endpoint is
-        not behind the bearer/mTLS API gate; the `clientCredentials`/`mtls`
-        schemes below document the accepted client-authentication methods.
+        Issues a short-lived Control Plane bearer token to a service account
+        (RFC 6749 §4.4). The token resolves to a first-class platform-RBAC
+        principal. `client_credentials` is the only grant type.
+
+        The body is `application/x-www-form-urlencoded` (RFC 6749 §4.4.2).
+        Parameters this endpoint does not define are ignored (§3.2), and a
+        parameter it defines that is sent more than once is `invalid_request`.
+        A parameter sent with an empty value counts as omitted.
+
+        **Client authentication** uses exactly one of these methods (§2.3):
+
+        - `private_key_jwt` (RFC 7523 §2.2), preferred: `client_assertion_type`
+          `urn:ietf:params:oauth:client-assertion-type:jwt-bearer` and a
+          `client_assertion` signed with the key of one of the service account's
+          active credentials. Its `iss` and `sub` are the service account name.
+          Its `aud` is this server's issuer identifier (`issuer` in
+          `/.well-known/oauth-authorization-server`) and nothing else, as a
+          string or a one-element array (RFC 7523 §3 as updated by RFC 10070).
+          `exp` is required and may be at most the configured maximum assertion
+          age away (five minutes by default). This server also requires a
+          `jti` and accepts each one once, a stricter profile than RFC 7523.
+          Send the header `typ: client-authentication+jwt`; an untyped
+          assertion is accepted. A Control Plane without an `https` issuer
+          identifier does not offer this method, and refuses an assertion as
+          `invalid_client`.
+        - `client_secret_basic` (RFC 6749 §2.3.1): HTTP Basic with the
+          form-urlencoded service account name and secret.
+        - `client_secret_post` (RFC 6749 §2.3.1): `client_id` and
+          `client_secret` in the body. Discouraged, as `client_secret` itself is.
+
+        No client authentication is `invalid_client`. A `client_assertion` sent
+        together with Basic or a `client_secret` is `invalid_client` (RFC 7521
+        §4.2.1); Basic together with a `client_secret` in the body is
+        `invalid_request` (RFC 6749 §5.2). A `client_id` parameter that does not
+        name the client the credential authenticates is `invalid_client` (RFC
+        7521 §4.2). This server defines no scopes, so a non-empty `scope` is
+        `invalid_scope`.
+
+        Errors are the RFC 6749 §5.2 JSON object, not a problem document: `400`
+        for `invalid_request`, `unsupported_grant_type` and `invalid_scope`;
+        `401` with a `Basic` challenge for every `invalid_client`, whichever
+        method failed. Branch on `error`, not on the status. A rate-limited
+        caller gets a `429` problem document. Every response carries
+        `Cache-Control: no-store`.
       tags:
         - auth
-      security:
-        - clientCredentials: []
-        - mtls: []
+      security: []
       requestBody:
         required: true
         content:
-          application/json:
+          application/x-www-form-urlencoded:
             schema:
               $ref: '#/components/schemas/TokenRequest'
       responses:
         '200':
           description: An access token was issued.
+          headers:
+            Cache-Control:
+              description: Always `no-store` (RFC 6749 §5.1).
+              schema:
+                type: string
+            Pragma:
+              description: Always `no-cache` (RFC 6749 §5.1).
+              schema:
+                type: string
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/TokenResponse'
         '400':
-          $ref: '#/components/responses/Problem'
+          description: >-
+            The request is malformed (`invalid_request`), names another grant
+            type (`unsupported_grant_type`), or asks for a scope
+            (`invalid_scope`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
         '401':
+          description: Client authentication failed (`invalid_client`).
+          headers:
+            WWW-Authenticate:
+              description: >-
+                A `Basic` challenge with a `realm` (RFC 7617 §2), the one
+                authentication scheme this endpoint accepts in a header. Sent on
+                every `invalid_client`, including a failed `private_key_jwt`.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+        '429':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /.well-known/oauth-authorization-server:
+    get:
+      operationId: getAuthorizationServerMetadata
+      summary: OAuth 2.0 authorization server metadata (RFC 8414).
+      description: |
+        Describes the token endpoint for OAuth client libraries: the issuer
+        identifier a `private_key_jwt` assertion must name as its audience, the
+        endpoint URL, the grant type, and the client-authentication methods and
+        assertion algorithms it accepts. Public and unauthenticated. Served only
+        when the Control Plane's issuer identifier is an `https` URL, as RFC 8414
+        requires; otherwise `404`, and `private_key_jwt` is not offered. The
+        issuer has no path, so this is the only location of the document.
+      tags:
+        - auth
+      security: []
+      responses:
+        '200':
+          description: The authorization server metadata.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthorizationServerMetadata'
+        '404':
           $ref: '#/components/responses/Problem'
         default:
           $ref: '#/components/responses/Problem'
@@ -478,15 +586,56 @@ paths:
         default:
           $ref: '#/components/responses/Problem'
   /v1/service-accounts/{serviceAccountId}/credentials:
+    get:
+      operationId: listServiceAccountCredentials
+      summary: List a service account's credentials (admin).
+      description: |
+        Lists every credential issued to the service account, revoked and
+        expired ones included, so a rotation's history stays visible. Metadata
+        only: never a secret, a secret hash or key material. `expiringSoon`
+        marks an active credential that stops authenticating within 14 days.
+        Platform-RBAC gated (`user:manage`).
+      tags:
+        - auth
+      parameters:
+        - name: serviceAccountId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The service account's credentials.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceAccountCredentialList'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
     post:
       operationId: issueServiceAccountCredential
       summary: Issue a machine-consumer credential (admin).
       description: |
-        Issues a rotatable, revocable credential for a service account:
-        a `private_key_jwt` public-key/JWKS reference, an mTLS
-        certificate fingerprint, or (discouraged) a generated `client_secret`
-        returned once. Stored hashed / by reference. Platform-RBAC gated
-        (`user:manage`) + audited.
+        Issues a rotatable, revocable credential for a service account: a
+        `private_key_jwt` public key or JWKS reference (preferred), or a
+        generated `client_secret` returned once (discouraged). Stored hashed or
+        by reference.
+
+        Every credential expires unless the request explicitly says otherwise.
+        A `client_secret` lives 90 days by default and at most 365 days, and can
+        never be non-expiring. A `private_key_jwt` credential lives 365 days by
+        default and at most 365 days; it is non-expiring only with
+        `nonExpiring: true`, which its audit event records. A `ttlSeconds`
+        outside 1..31536000, `nonExpiring` on a `client_secret`, or
+        `nonExpiring` together with `ttlSeconds` is a `422`.
+
+        Rotate by overlap: issue the new credential, deploy it, then revoke the
+        old one. Platform-RBAC gated (`user:manage`) + audited.
       tags:
         - auth
       parameters:
@@ -512,6 +661,10 @@ paths:
         '400':
           $ref: '#/components/responses/Problem'
         '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '422':
           $ref: '#/components/responses/Problem'
         default:
           $ref: '#/components/responses/Problem'
@@ -545,67 +698,6 @@ paths:
         '403':
           $ref: '#/components/responses/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
-        default:
-          $ref: '#/components/responses/Problem'
-  /v1/auth/device:
-    post:
-      operationId: beginDeviceFlow
-      summary: Begin an OIDC device-authorization flow (RFC 8628).
-      description: |
-        Starts a device flow bound to the SSH source context.
-        Returns the user code + CP verification URI to present to the
-        user, and the device code the caller polls with. Fallback-only. The
-        caller is the Gateway (mTLS).
-      tags:
-        - auth
-      security:
-        - mtls: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/BeginDeviceFlowRequest'
-      responses:
-        '201':
-          description: A device flow was started.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DeviceFlowResource'
-        '400':
-          $ref: '#/components/responses/Problem'
-        default:
-          $ref: '#/components/responses/Problem'
-  /v1/auth/device/poll:
-    post:
-      operationId: pollDeviceFlow
-      summary: Poll a device flow for completion (RFC 8628).
-      description: |
-        Polls with the opaque device code (its own credential). Returns
-        `pending` until the user approves at the verification page, then
-        `authorized` with the resolved identity, or `denied`/`expired`. Public
-        (the device code is the authenticator); rate-limited.
-      tags:
-        - auth
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PollDeviceFlowRequest'
-      responses:
-        '200':
-          description: The current device-flow status.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DeviceFlowStatus'
-        '400':
-          $ref: '#/components/responses/Problem'
-        '429':
           $ref: '#/components/responses/Problem'
         default:
           $ref: '#/components/responses/Problem'
@@ -1847,7 +1939,7 @@ paths:
       summary: Create a CA configuration (admin).
       description: |
         Registers a CA configuration. An algorithm/backend mismatch (e.g.
-        `ed25519` on `azure_keyvault`, which has no Ed25519) or a
+        `ecdsa-p384` on `azure_keyvault`, which signs with P-256 only) or a
         `keyReference` that looks like private material is rejected pre-commit
         (`422`). The response NEVER contains private key material.
         Platform-RBAC gated (`ca:manage`) + audited.
@@ -2068,11 +2160,11 @@ paths:
         not an accepted value (`400`). Platform-RBAC gated (`node:enroll`), the
         permission installing a node already requires.
 
-        If the active CA of that kind carries an algorithm that has no OpenSSH
-        key type - a row predating the create-time check, or one written directly
-        to the database - the export REFUSES with `409` rather than emitting a
-        line it cannot honestly label. Guessing would put a wrong
-        `ecdsa-sha2-nistp256` line into `TrustedUserCAKeys` on every node, and
+        Every `CaAlgorithm` has an OpenSSH key type. Should the active CA of that
+        kind still carry an algorithm without one, the export REFUSES with
+        `409` rather than emitting a line it cannot honestly label. Guessing
+        would put a wrong `ecdsa-sha2-nistp256` line into `TrustedUserCAKeys` on
+        every node, and
         that failure surfaces at session time, everywhere at once, with nothing
         pointing back to the export. `404` would be untrue, since the CA exists,
         and `400` would blame a caller who did nothing wrong.
@@ -2333,9 +2425,10 @@ paths:
       summary: Create a service account (admin).
       description: |
         Creates a machine-consumer definition. A `keyReference` that looks like
-        private material, or a non-positive `tokenTtlSeconds`, is a `422`. The
-        response NEVER contains a secret. Platform-RBAC gated (`user:manage`) +
-        audited.
+        private material is a `422`. The response NEVER contains a secret.
+        Machine tokens all share the Control Plane's token lifetime
+        (`expires_in` on the token response). Platform-RBAC gated
+        (`user:manage`) + audited.
       tags:
         - service-accounts
       parameters:
@@ -2390,7 +2483,7 @@ paths:
       summary: Update a service account (admin).
       description: |
         Replaces a service account's mutable fields (the `name` is immutable). A bad
-        `keyReference`/`tokenTtlSeconds` is a `422`; a stale `version` is a `409`.
+        `keyReference` is a `422`; a stale `version` is a `409`.
         Platform-RBAC gated (`user:manage`) + audited.
       tags:
         - service-accounts
@@ -2823,9 +2916,11 @@ paths:
       operationId: listBreakglassPolicies
       summary: List break-glass policies (admin).
       description: |
-        Lists break-glass policies (`config.breakglass_policy`) -
-        recording-strict, alert target, review-required, and the IdP-independent
-        auth path. Cursor-paginated. Platform-RBAC gated (`breakglass:manage`).
+        Lists break-glass policies (`config.breakglass_policy`). A policy is a
+        named record that each break-glass activation references; it has no
+        settings, because break-glass behaviour is fixed (see
+        `BreakglassPolicyResource`). Cursor-paginated. Platform-RBAC gated
+        (`breakglass:manage`).
       tags:
         - breakglass-policies
       parameters:
@@ -2848,9 +2943,8 @@ paths:
       operationId: createBreakglassPolicy
       summary: Create a break-glass policy (admin).
       description: |
-        Creates a break-glass policy. An empty `alertTarget` or a bad `authPath`
-        (not fido2|offline_code) is a `422`. Platform-RBAC gated (`breakglass:manage`)
-        + audited.
+        Creates a break-glass policy. A duplicate `name` is a `409`.
+        Platform-RBAC gated (`breakglass:manage`) + audited.
       tags:
         - breakglass-policies
       parameters:
@@ -2897,40 +2991,6 @@ paths:
         '403':
           $ref: '#/components/responses/Problem'
         '404':
-          $ref: '#/components/responses/Problem'
-        default:
-          $ref: '#/components/responses/Problem'
-    put:
-      operationId: updateBreakglassPolicy
-      summary: Update a break-glass policy (admin).
-      description: |
-        Replaces a break-glass policy's mutable fields (the `name` is immutable). A
-        bad `authPath`/empty `alertTarget` is a `422`; a stale `version` is a `409`.
-        Platform-RBAC gated (`breakglass:manage`) + audited.
-      tags:
-        - breakglass-policies
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateBreakglassPolicyRequest'
-      responses:
-        '200':
-          description: The updated break-glass policy.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/BreakglassPolicyResource'
-        '400':
-          $ref: '#/components/responses/Problem'
-        '403':
-          $ref: '#/components/responses/Problem'
-        '404':
-          $ref: '#/components/responses/Problem'
-        '409':
-          $ref: '#/components/responses/Problem'
-        '422':
           $ref: '#/components/responses/Problem'
         default:
           $ref: '#/components/responses/Problem'
@@ -3232,11 +3292,15 @@ paths:
         it writes anything: the submission must base64-decode to a non-empty DER
         SubjectPublicKeyInfo of at most 8 KiB, must not be private key material
         in any encoding (PKCS#8 `PrivateKeyInfo`, SEC1 `ECPrivateKey`, or PEM
-        text of any kind), and must match `sealAlgorithm` - EC on P-256 for
-        `ecies_p256`, RSA for `rsa_oaep_sha256`. Each failure is a `422` that
-        says which, so a curve mismatch surfaces here rather than as a
-        fail-closed session at the worst possible moment. `keyRef` is a reference
-        only and is refused the same way if it carries key material.
+        text of any kind), and must match `sealAlgorithm` - an EC key on P-256
+        for `ecies_p256`, in the canonical 91-byte encoding (named curve,
+        uncompressed point) that `contracts/recording/slrec-v2.md` §4.2 defines.
+        A compressed point or any other valid but non-canonical encoding is
+        refused rather than re-encoded, so the stored text stays the submitted
+        text and its `fingerprintSha256` is the SLREC2 `kid`. Each failure is a
+        `422` that says which, so a curve mismatch surfaces here rather than as
+        a fail-closed session at the worst possible moment. `keyRef` is a
+        reference only and is refused the same way if it carries key material.
 
         **Rotation is allowed and it is not quiet.** Every recording sealed under
         the outgoing key remains readable only by the outgoing private key; the
@@ -3513,6 +3577,67 @@ paths:
         '403':
           $ref: '#/components/responses/Problem'
         '404':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v1/group-snapshots:
+    get:
+      operationId: listGroupSnapshots
+      summary: List identities' IdP group snapshots.
+      description: |
+        One entry per identity the Control Plane holds IdP groups for: the groups
+        the IdP asserted in the newest validated token the Control Plane has seen
+        for that identity, when the IdP asserted them, where the token was
+        captured, and whether the assertion is still fresh. SSH authorization
+        reads group membership from here and never from a Gateway, so this is what
+        every group selector in a data-plane rule, lock or session-limit policy is
+        matched against.
+
+        A snapshot is captured at each OIDC sign-in the Control Plane sees: the
+        sign-in that approves an SSH device-flow login, a sign-in on the Control
+        Plane's own login page, and a REST bearer from the configured IdP (the
+        Dashboard's sign-in). A token older than the stored assertion never
+        replaces it. A group change made at the IdP therefore reaches SSH at the
+        identity's next sign-in, or when the snapshot goes stale; a Lock is the
+        way to deny at once.
+
+        Membership is unknown for a `stale` entry and for an identity with no
+        entry. A group allow never matches unknown membership; group-targeted deny
+        rules, locks and session limits apply to it under the default stale
+        policy. A registered service account has no IdP groups by definition: it
+        has no entry, and its membership is known to be empty.
+
+        Cursor-paginated, ordered by identity. Platform-RBAC gated (`rbac:read`).
+      tags:
+        - group-snapshots
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: identity
+          in: query
+          required: false
+          description: >-
+            Filter to one identity, matched exactly as the identity claim
+            resolves it. An identity with no snapshot returns an empty page.
+          schema:
+            type: string
+            maxLength: 512
+        - name: state
+          in: query
+          required: false
+          description: Filter by freshness at the time of the request.
+          schema:
+            $ref: '#/components/schemas/GroupSnapshotState'
+      responses:
+        '200':
+          description: A page of group snapshots.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupSnapshotPage'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
           $ref: '#/components/responses/Problem'
         default:
           $ref: '#/components/responses/Problem'
@@ -3866,18 +3991,14 @@ components:
     clientCredentials:
       type: oauth2
       description: |
-        OAuth 2.0 client-credentials for machine consumers.
-        `private_key_jwt`/mTLS client authentication is preferred
-        over static secrets.
+        OAuth 2.0 client credentials for machine consumers: a bearer token from
+        `POST /v1/oauth2/token`, presented like any other bearer token.
+        `private_key_jwt` client authentication is preferred over a static
+        `client_secret`.
       flows:
         clientCredentials:
-          tokenUrl: https://controlplane.sessionlayer.example/oauth2/token
+          tokenUrl: /v1/oauth2/token
           scopes: {}
-    mtls:
-      type: mutualTLS
-      description: |
-        Mutual TLS client-certificate authentication, also used by the internal
-        CP<->Gateway plane.
   parameters:
     Cursor:
       name: cursor
@@ -4029,7 +4150,9 @@ components:
         format: uuid
   responses:
     Problem:
-      description: An error occurred. The body is an RFC 9457 problem document.
+      description: >-
+        An error occurred. The body is an RFC 9457 problem document; see
+        `ProblemDetails` for the `type` values.
       content:
         application/problem+json:
           schema:
@@ -4046,7 +4169,26 @@ components:
           type: string
           format: uri-reference
           default: about:blank
-          description: A URI reference identifying the problem type.
+          description: |
+            Identifies the problem type; match on it together with `status`.
+            `about:blank` (RFC 9457 §4.2.1) means the status code says
+            everything there is to say, and its `title` is the status code's
+            reason phrase. It is the type of every error except two kinds of
+            `422`, which a client must be able to tell apart:
+
+            - `https://sessionlayer.github.io/problems/validation-error`: the
+              request is well-formed but breaks a rule of the resource; `detail`
+              names the field.
+            - `https://sessionlayer.github.io/problems/idempotency-key-conflict`:
+              the `Idempotency-Key` was already used with a different request.
+
+            Both URIs resolve to their documentation, and
+            `contracts/openapi/problems.md` is the catalog. New types may be
+            added in a minor release; treat an unrecognised `type` as
+            `about:blank`.
+          examples:
+            - about:blank
+            - https://sessionlayer.github.io/problems/validation-error
         title:
           type: string
           description: A short, human-readable summary of the problem type.
@@ -4165,30 +4307,34 @@ components:
       type: object
       title: OAuth Token Request
       description: |
-        Client-credentials token request. Sent as
-        `application/x-www-form-urlencoded`. Client authentication is by
-        `client_assertion` (private_key_jwt) or by the mTLS client certificate;
-        a static `client_secret` is accepted but discouraged.
+        A client-credentials token request (RFC 6749 §4.4.2), sent as
+        `application/x-www-form-urlencoded`. Unrecognised parameters are
+        ignored (§3.2). The operation describes how the client authenticates.
       required:
         - grant_type
       properties:
         grant_type:
           type: string
-          description: Must be `client_credentials`.
+          description: Must be `client_credentials`; any other value is `unsupported_grant_type`.
         client_id:
           type: string
+          description: >-
+            The service account name. Required with `client_secret_post`.
+            Optional with the other methods; when present it must name the
+            client the credential authenticates.
         client_assertion_type:
           type: string
-          description: 'For private_key_jwt: urn:ietf:params:oauth:client-assertion-type:jwt-bearer.'
+          description: 'For `private_key_jwt`: `urn:ietf:params:oauth:client-assertion-type:jwt-bearer`.'
         client_assertion:
           type: string
           description: The signed JWT client assertion (RFC 7523).
         client_secret:
           type: string
-          description: Discouraged static secret (only if the SA uses client_secret).
+          description: For `client_secret_post` only. Discouraged.
         scope:
           type: string
-      additionalProperties: false
+          description: This server defines no scopes; a non-empty value is `invalid_scope`.
+      additionalProperties: true
     TokenResponse:
       type: object
       title: OAuth Token Response
@@ -4207,9 +4353,70 @@ components:
           type: integer
           format: int64
           description: Token lifetime in seconds.
-        scope:
+      additionalProperties: true
+    OAuthError:
+      type: object
+      title: OAuth 2.0 Error Response
+      description: |
+        The token endpoint's error body (RFC 6749 §5.2). It is not a problem
+        document: OAuth client libraries parse this shape.
+      required:
+        - error
+      properties:
+        error:
           type: string
-      additionalProperties: false
+          description: |
+            `invalid_request`, `invalid_client`, `unsupported_grant_type` or
+            `invalid_scope`. Accept any other RFC 6749 error code as well.
+        error_description:
+          type: string
+          description: >-
+            Text for the developer. For `invalid_client` it never says which
+            check failed, so it cannot be used to probe for client names.
+      additionalProperties: true
+    AuthorizationServerMetadata:
+      type: object
+      title: OAuth 2.0 Authorization Server Metadata
+      description: |
+        RFC 8414 metadata for the token endpoint. Ignore members you do not
+        recognise (RFC 8414 §3.2). `response_types_supported` is omitted: this
+        server has no authorization endpoint, and §3.2 forbids an empty array
+        (RFC 8414 erratum 7793 describes the conflict with §2). Do not require it.
+      required:
+        - issuer
+        - token_endpoint
+        - grant_types_supported
+        - token_endpoint_auth_methods_supported
+        - token_endpoint_auth_signing_alg_values_supported
+      properties:
+        issuer:
+          type: string
+          format: uri
+          description: >-
+            The issuer identifier: an `https` URL with no path, query or
+            fragment, the origin this document is served from. A
+            `private_key_jwt` assertion must carry exactly this value as its
+            `aud`.
+        token_endpoint:
+          type: string
+          format: uri
+          description: The absolute URL of `POST /v1/oauth2/token`.
+        grant_types_supported:
+          type: array
+          items:
+            type: string
+          description: '`["client_credentials"]`.'
+        token_endpoint_auth_methods_supported:
+          type: array
+          items:
+            type: string
+          description: '`private_key_jwt`, `client_secret_basic` and `client_secret_post`.'
+        token_endpoint_auth_signing_alg_values_supported:
+          type: array
+          items:
+            type: string
+          description: The JWS algorithms a `private_key_jwt` assertion may be signed with. Never `none`.
+      additionalProperties: true
     IssueOtpRequest:
       type: object
       title: Issue OTP Request
@@ -4327,7 +4534,6 @@ components:
           type: string
           enum:
             - private_key_jwt
-            - mtls
             - client_secret
         publicKeyPem:
           type: string
@@ -4335,13 +4541,20 @@ components:
         jwksUri:
           type: string
           description: For private_key_jwt - a JWKS URI reference (alternative to publicKeyPem).
-        certificateFingerprint:
-          type: string
-          description: For mtls - the client certificate SHA-256 fingerprint.
         ttlSeconds:
           type: integer
           format: int64
-          description: Credential validity; null = non-expiring until revoked.
+          description: >-
+            Credential lifetime in seconds, 1 to 31536000 (365 days). Omitted:
+            7776000 (90 days) for a `client_secret`, 31536000 (365 days) for
+            `private_key_jwt`. Out of range is a `422`.
+        nonExpiring:
+          type: boolean
+          description: >-
+            `private_key_jwt` only: issue the credential with no expiry. The
+            only way to get a non-expiring credential, and recorded in the
+            issuance audit event. A `422` for a `client_secret` or together with
+            `ttlSeconds`.
       additionalProperties: false
     ServiceAccountCredentialResource:
       type: object
@@ -4352,6 +4565,7 @@ components:
         - credentialType
         - status
         - issuedAt
+        - expiringSoon
       properties:
         id:
           type: string
@@ -4361,94 +4575,42 @@ components:
           format: uuid
         credentialType:
           type: string
+          description: '`private_key_jwt` or `client_secret`.'
         fingerprint:
           type: string
         clientSecret:
           type: string
-          description: For client_secret - the raw secret, returned ONCE; only its hash is stored.
+          description: >-
+            For client_secret - the raw secret, returned ONCE in the issuance
+            response and never again; only its hash is stored.
         status:
           type: string
+          description: '`active` or `revoked`. An active credential past `notAfter` no longer authenticates.'
         issuedAt:
           type: string
           format: date-time
         notAfter:
           type: string
           format: date-time
-      additionalProperties: false
-    BeginDeviceFlowRequest:
-      type: object
-      title: Begin Device Flow Request
-      properties:
-        sourceIp:
-          type: string
-          description: The SSH source IP to bind for anti-phishing correlation.
-        connectionBinding:
-          type: string
-          description: An opaque 1:1 device-code↔connection binding value.
-      additionalProperties: false
-    DeviceFlowResource:
-      type: object
-      title: Device Flow
-      required:
-        - deviceFlowId
-        - userCode
-        - verificationUri
-        - deviceCode
-        - interval
-        - expiresIn
-      properties:
-        deviceFlowId:
-          type: string
-          format: uuid
-        userCode:
-          type: string
-          description: The short code the user enters at the verification page.
-        verificationUri:
-          type: string
-          description: The CP-hosted verification page URL.
-        verificationUriComplete:
-          type: string
-          description: Verification URI with the user code embedded (convenience).
-        deviceCode:
-          type: string
-          description: The opaque device code the caller polls with (its own credential).
-        interval:
-          type: integer
-          format: int32
-          description: Minimum poll interval in seconds.
-        expiresIn:
-          type: integer
-          format: int64
-          description: Seconds until the flow expires.
-      additionalProperties: false
-    PollDeviceFlowRequest:
-      type: object
-      title: Poll Device Flow Request
-      required:
-        - deviceCode
-      properties:
-        deviceCode:
-          type: string
-      additionalProperties: false
-    DeviceFlowStatus:
-      type: object
-      title: Device Flow Status
-      required:
-        - status
-      properties:
-        status:
-          type: string
-          enum:
-            - pending
-            - authorized
-            - denied
-            - expired
-        identity:
-          type: string
-          description: The resolved identity, present when status=authorized.
-        sourceContextMatch:
+          description: >-
+            When the credential stops authenticating. Absent only for a
+            `private_key_jwt` credential issued with `nonExpiring: true`.
+        expiringSoon:
           type: boolean
-          description: Whether the approving browser source correlated with the SSH source.
+          description: >-
+            True when the credential is active and `notAfter` is less than 14
+            days away: rotate it now.
+      additionalProperties: false
+    ServiceAccountCredentialList:
+      type: object
+      title: Service-Account Credential List
+      required:
+        - credentials
+      properties:
+        credentials:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServiceAccountCredentialResource'
       additionalProperties: false
     LockMode:
       type: string
@@ -4833,10 +4995,9 @@ components:
             generation is a stale clone and is refused.
         joinMethod:
           type: string
+          description: How the Gateway enrolled. Always `token`, the one Gateway enrollment method.
           enum:
             - token
-            - oidc
-            - mtls
         status:
           type: string
           enum:
@@ -5499,7 +5660,11 @@ components:
     Capability:
       type: string
       title: SSH Capability
-      description: A policy-gated SSH channel capability.
+      description: |
+        A policy-gated SSH channel capability. `scp` admits the SFTP subsystem
+        (modern scp); legacy scp over `exec` needs `exec`. `agent_forward` is
+        reserved: a rule may carry it, but the Gateway always refuses agent
+        forwarding.
       enum:
         - shell
         - exec
@@ -5600,24 +5765,15 @@ components:
       type: string
       title: CA Algorithm
       description: |
-        The algorithms a CA row may carry. This set is deliberately EXACTLY the
-        set the `ca_config.algorithm` CHECK admits, so no stored row can hold a
-        value this enum cannot map - the read paths deserialize the stored
-        algorithm through this enum, and a value outside it would fail the read
-        rather than the write.
-
-        The set is therefore wider than what can be created. Only the three
-        ECDSA curves can actually be assembled into a signer; a create naming
-        one of the others is rejected with a `422` that says so. They remain
-        members because a deployment may already hold such a row from before
-        that check existed, and `GET /v1/cas` has to be able to show it.
+        A CA key algorithm. Every member can sign, and the set is exactly what
+        the `ca_config.algorithm` CHECK admits. Which members a CA can use
+        depends on its backend: `local` signs with all three curves, while a
+        key-service backend may support fewer. A combination the backend
+        cannot produce is a `422`.
       enum:
         - ecdsa-p256
         - ecdsa-p384
         - ecdsa-p521
-        - ed25519
-        - rsa-2048
-        - rsa-4096
     CaRotationState:
       type: string
       title: CA Rotation State
@@ -5632,14 +5788,7 @@ components:
       title: Service-Account Auth Method
       enum:
         - private_key_jwt
-        - mtls
         - client_secret
-    BreakglassAuthPath:
-      type: string
-      title: Break-glass Auth Path
-      enum:
-        - fido2
-        - offline_code
     AccessModel:
       type: string
       title: Access Model
@@ -5663,12 +5812,10 @@ components:
       title: Recording Key Seal Algorithm
       description: >-
         How the Gateway seals a per-recording data key to the customer's public
-        key. `ecies_p256` (the portable default) requires an EC key on P-256;
-        `rsa_oaep_sha256` requires an RSA key. A submitted key that does not
-        match is rejected (`422`).
+        key. `ecies_p256`, the only algorithm, requires an EC key on P-256; a
+        submitted key that does not match is rejected (`422`).
       enum:
         - ecies_p256
-        - rsa_oaep_sha256
     DeploymentManagedField:
       type: string
       title: Deployment-Managed Setting
@@ -6201,9 +6348,6 @@ components:
         keyReference:
           type: string
           description: A public key / JWKS reference only - NEVER a secret.
-        tokenTtlSeconds:
-          type: integer
-          format: int32
         origin:
           $ref: '#/components/schemas/Origin'
         version:
@@ -6232,9 +6376,6 @@ components:
         keyReference:
           type: string
           description: A public key / JWKS reference only - private material is rejected (422).
-        tokenTtlSeconds:
-          type: integer
-          format: int32
       additionalProperties: false
     UpdateServiceAccountRequest:
       type: object
@@ -6248,9 +6389,6 @@ components:
           $ref: '#/components/schemas/ServiceAccountAuthMethod'
         keyReference:
           type: string
-        tokenTtlSeconds:
-          type: integer
-          format: int32
         version:
           type: integer
           format: int64
@@ -6531,13 +6669,16 @@ components:
     BreakglassPolicyResource:
       type: object
       title: Break-glass Policy
+      description: |
+        A named record that each break-glass activation references. It carries
+        no settings, because break-glass behaviour is fixed: the session is
+        always recorded in strict mode, every use raises the
+        `breakglass.authenticated` audit event, every activation awaits a
+        review, and both the FIDO2 key and the offline-code paths are always
+        available.
       required:
         - id
         - name
-        - recordingStrict
-        - alertTarget
-        - reviewRequired
-        - authPath
         - origin
         - version
       properties:
@@ -6546,14 +6687,6 @@ components:
           format: uuid
         name:
           type: string
-        recordingStrict:
-          type: boolean
-        alertTarget:
-          type: string
-        reviewRequired:
-          type: boolean
-        authPath:
-          $ref: '#/components/schemas/BreakglassAuthPath'
         origin:
           $ref: '#/components/schemas/Origin'
         version:
@@ -6571,40 +6704,10 @@ components:
       title: Create Break-glass Policy Request
       required:
         - name
-        - alertTarget
       properties:
         name:
           type: string
           minLength: 1
-        recordingStrict:
-          type: boolean
-        alertTarget:
-          type: string
-          minLength: 1
-        reviewRequired:
-          type: boolean
-        authPath:
-          $ref: '#/components/schemas/BreakglassAuthPath'
-      additionalProperties: false
-    UpdateBreakglassPolicyRequest:
-      type: object
-      title: Update Break-glass Policy Request
-      required:
-        - alertTarget
-        - version
-      properties:
-        recordingStrict:
-          type: boolean
-        alertTarget:
-          type: string
-          minLength: 1
-        reviewRequired:
-          type: boolean
-        authPath:
-          $ref: '#/components/schemas/BreakglassAuthPath'
-        version:
-          type: integer
-          format: int64
       additionalProperties: false
     BreakglassPolicyPage:
       type: object
@@ -6929,7 +7032,8 @@ components:
           description: >-
             Lowercase hex SHA-256 over the DER SubjectPublicKeyInfo. This is the
             value a rotation must echo, and the only form of the key that audit
-            records carry.
+            records carry. Because only the canonical encoding is accepted, it is
+            also the SLREC2 `kid` of every recording sealed to this key.
         updatedAt:
           type: string
           format: date-time
@@ -6963,9 +7067,10 @@ components:
           maxLength: 12288
           description: >-
             The customer's PUBLIC key as base64-encoded DER SubjectPublicKeyInfo,
-            at most 8 KiB decoded. Private key material - PKCS#8, SEC1, or PEM
-            text of any kind - is rejected (`422`); only the public half is ever
-            stored.
+            at most 8 KiB decoded, in the canonical form of
+            `contracts/recording/slrec-v2.md` §4.2; any other encoding is a
+            `422`. Private key material - PKCS#8, SEC1, or PEM text of any
+            kind - is rejected (`422`); only the public half is ever stored.
         sealAlgorithm:
           $ref: '#/components/schemas/RecordingKeySealAlgorithm'
         keyRef:
@@ -7162,10 +7267,101 @@ components:
           type: string
           description: Cursor for the next page; absent on the last page.
       additionalProperties: false
+    GroupSnapshotState:
+      type: string
+      title: Group Snapshot State
+      description: >-
+        `fresh`: the IdP asserted these groups less than the configured snapshot
+        TTL ago, so group allows match them. `stale`: the assertion is older;
+        membership is unknown until the identity signs in again.
+      enum:
+        - fresh
+        - stale
+    GroupSnapshotSource:
+      type: string
+      title: Group Snapshot Source
+      description: >-
+        Where the asserting token was captured. `device_flow`: the sign-in that
+        approved an SSH device-flow login. `web_login`: a sign-in on the Control
+        Plane's own login page. `rest_bearer`: a REST bearer from the configured
+        IdP, as the Dashboard sends after its sign-in.
+      enum:
+        - device_flow
+        - web_login
+        - rest_bearer
+    GroupSnapshotResource:
+      type: object
+      title: Group Snapshot
+      description: >-
+        The IdP groups of one identity as the Control Plane last saw them asserted.
+      required:
+        - identity
+        - groups
+        - assertedAt
+        - capturedAt
+        - source
+        - state
+        - staleAt
+      properties:
+        identity:
+          type: string
+          description: The identity, as the configured identity claim resolves it.
+        groups:
+          type: array
+          description: >-
+            The groups the IdP asserted, sorted and de-duplicated. Empty when the
+            token carried none.
+          items:
+            type: string
+        assertedAt:
+          type: string
+          format: date-time
+          description: >-
+            When the IdP asserted the groups: the token's `iat`, never later than
+            `capturedAt`. Freshness is measured from here.
+        capturedAt:
+          type: string
+          format: date-time
+          description: When the Control Plane stored the assertion.
+        source:
+          $ref: '#/components/schemas/GroupSnapshotSource'
+        state:
+          $ref: '#/components/schemas/GroupSnapshotState'
+        staleAt:
+          type: string
+          format: date-time
+          description: >-
+            `assertedAt` plus the configured snapshot TTL. From this instant the
+            entry is `stale`.
+      additionalProperties: false
+    GroupSnapshotPage:
+      type: object
+      title: Group Snapshot Page
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/GroupSnapshotResource'
+        nextCursor:
+          type: string
+          description: Cursor for the next page; absent on the last page.
+      additionalProperties: false
     RecordingResource:
       type: object
       title: Recording
-      description: Session recording metadata. NEVER carries recording bytes.
+      description: |
+        Session recording metadata. NEVER carries recording bytes.
+
+        `containerFormat`, `kid`, `status`, `sizeBytes`, `contentDigest` and
+        `hashChainHead` are what a reader needs to check a downloaded object
+        against the Control Plane's record (`contracts/recording/slrec-v2.md`
+        §10): `kid` picks the customer key, and `contentDigest` is the
+        object's authenticity anchor, because anyone holding the customer
+        PUBLIC key can build a well-formed object. They are write-once: the
+        Control Plane fixes `containerFormat` and `kid` when the recording
+        begins, and the rest when it is finalized.
       required:
         - id
         - sessionId
@@ -7184,19 +7380,44 @@ components:
           format: uuid
         format:
           type: string
-          description: Capture format (e.g. `asciicast-v2`).
-        status:
+          description: >-
+            The payload format inside the container (`asciicast-v2`). The
+            container itself is `containerFormat`.
+        containerFormat:
+          $ref: '#/components/schemas/RecordingContainerFormat'
+        kid:
           type: string
-          description: Lifecycle status (`recording|finalized|truncated|failed`).
+          pattern: '^[0-9a-f]{64}$'
+          description: >-
+            The SLREC2 key identifier of the customer key the recording is
+            sealed to: lowercase hex SHA-256 of that key's canonical
+            SubjectPublicKeyInfo. It equals the key's `fingerprintSha256` on
+            `/v1/operator-settings/recording-customer-key`, so after a key
+            rotation it names which private key opens this recording.
+        status:
+          $ref: '#/components/schemas/RecordingStatus'
         wormMode:
           type: string
           description: WORM object-lock mode (`compliance|governance`).
         sizeBytes:
           type: integer
           format: int64
+          description: The stored object's length in bytes, as uploaded.
         hashChainHead:
           type: string
-          description: The tamper-evidence hash-chain head (hex).
+          description: The tamper-evidence hash-chain head (`sha256:` followed by 64 lowercase hex digits).
+        contentDigest:
+          type: string
+          pattern: '^sha256:[0-9a-f]{64}$'
+          description: >-
+            `sha256:` followed by the lowercase hex SHA-256 of the stored object,
+            over exactly the bytes the Gateway uploaded. Absent while recording,
+            and for a failed capture that left no object.
+        objectVersionId:
+          type: string
+          description: >-
+            The object store's version id for the stored object, when the store
+            reported one. Replay and export URLs address this version.
         encryptionKeyRef:
           type: string
           description: A reference to the customer-held encryption key - NEVER key material.
@@ -7219,6 +7440,28 @@ components:
           type: string
           format: date-time
       additionalProperties: false
+    RecordingContainerFormat:
+      type: string
+      title: Recording Container Format
+      description: >-
+        The container a recording object is sealed in. `slrec2` is the 1.0
+        format (`contracts/recording/slrec-v2.md`); a new container gets a new
+        value.
+      enum:
+        - slrec2
+    RecordingStatus:
+      type: string
+      title: Recording Status
+      description: >-
+        `recording` until the Gateway finalizes. Then `finalized` (a complete
+        capture), `truncated` (capture stopped early; the object holds an
+        authenticated prefix) or `failed` (no usable object, or the upload did
+        not succeed).
+      enum:
+        - recording
+        - finalized
+        - truncated
+        - failed
     LegalHoldRequest:
       type: object
       title: Legal Hold Request
@@ -7273,9 +7516,9 @@ components:
 
         `seq`, `prevHash` and `recordHash` are the tamper-evidence chain, and
         they are present ONLY for an unscoped `audit:read` binding. A
-        scope-filtered reader gets the row without them, because `seq` is a dense
-        global ordinal: a reader who sees `seq` 1000 then 1007 has learned that
-        six events exist that they are not entitled to see, and the linkage would
+        scope-filtered reader gets the row without them, because `seq` is a
+        global ordinal: a reader who sees `seq` 1000 then 1007 could infer that
+        events exist that they are not entitled to see, and the linkage would
         not resolve for them anyway. Their absence is therefore normal, not an
         error - treat all three as optional.
       required:
@@ -7325,22 +7568,27 @@ components:
           type: integer
           format: int64
           description: >-
-            Dense chain ordinal assigned by the datastore. Gaps across a page
-            mean rows are missing from the stream. Unscoped `audit:read` only.
+            Chain order, assigned by the datastore: strictly increasing, but NOT
+            gapless. An aborted transaction or a database crash consumes values
+            that never become rows, so a gap is not evidence of a missing row;
+            the contiguity check is the `prevHash` linkage. Unscoped
+            `audit:read` only.
         prevHash:
           type: string
           description: >-
-            The preceding row's `recordHash`, or 64 zeroes at the genesis row.
-            Walking `prevHash[n+1] == recordHash[n]` proves the returned rows are
-            contiguous and unreordered. Unscoped `audit:read` only.
+            The preceding row's `recordHash`; 64 zeroes only on the first row
+            ever written. Walking `prevHash[n+1] == recordHash[n]` proves the
+            returned rows are contiguous and unreordered. Retention drops whole
+            old partitions, so the oldest RETAINED row's `prevHash` names a row
+            that no longer exists: start a verification at that row and take its
+            `prevHash` as given. Unscoped `audit:read` only.
         recordHash:
           type: string
           description: >-
             This row's chain hash, lowercase hex. Recomputing it independently
             requires reproducing the server's canonical encoding of the event
             byte-for-byte, which this contract does not specify; over the API the
-            reliable checks are linkage and `seq` density. Unscoped `audit:read`
-            only.
+            reliable check is linkage. Unscoped `audit:read` only.
       additionalProperties: false
     AuditEventPage:
       type: object
