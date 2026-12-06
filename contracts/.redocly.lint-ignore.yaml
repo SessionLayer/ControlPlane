@@ -1,0 +1,6 @@
+# Redocly lint exceptions, each for one location and with its reason.
+openapi/openapi.yaml:
+  # Submitting a device user code succeeds by redirecting the browser to the
+  # identity provider (303); the operation has no 2xx answer by design.
+  operation-2xx-response:
+    - '#/paths/~1v1~1auth~1verify/post/responses'
