@@ -143,6 +143,27 @@ class LockFeedIT extends AbstractMtlsIT {
 		}
 	}
 
+	@Test
+	void deltasPublishedWhileNoStreamWasOpenAreNeverReplayed() {
+		EnrolledGateway gateway = enroll("gw-noreplay-" + unique());
+		awaitSubscribers(0);
+		// Committed and released while nothing streamed from this replica, and a
+		// delta for a lock that was never stored at all.
+		AccessLock released = publishLock(identityTarget("stale-" + unique()), "released-before-connect");
+		removeLock(released.id());
+		AccessLock neverStored = AccessLock.create(identityTarget("phantom-" + unique()), "strict", null, null,
+				"never-stored", "tester");
+		lockFeedHub.publishAdded(neverStored);
+
+		try (LockFeedStream stream = openStream(gateway)) {
+			assertThat(LockFeedStream.lockIds(stream.awaitSnapshot())).doesNotContain(released.id().toString(),
+					neverStored.id().toString());
+			// A replayed delta would follow the opening snapshot at once.
+			assertThat(stream.collectLockIds(Duration.ofSeconds(2))).doesNotContain(released.id().toString(),
+					neverStored.id().toString());
+		}
+	}
+
 	private AccessLock publishLock(ObjectNode selector, String reason) {
 		AccessLock saved = accessLocks.save(AccessLock.create(selector, "strict", null, null, reason, "tester"))
 				.block();

@@ -124,6 +124,47 @@ class LockFeedServiceTest {
 	}
 
 	@Test
+	void deltasEmittedWithNoStreamSubscribedAreNeverReplayedToALaterStream() {
+		AccessLock createdThenReleased = lock("erin");
+		AccessLock stillHeld = lock("frank");
+		// No stream on this replica: the changes are committed and published to nobody.
+		hub.publishAdded(createdThenReleased);
+		hub.publishRemoved(createdThenReleased.id());
+		hub.publishAdded(stillHeld);
+		when(locks.findNotExpiredBefore(any())).thenReturn(Flux.just(stillHeld));
+
+		// A Gateway failing over here gets the database's set, then only what
+		// happens from now on; a replayed stale Added would tear its sessions down.
+		StepVerifier.withVirtualTime(() -> service.lockStream(UUID.randomUUID()))
+				.assertNext(event -> assertThat(snapshotIds(event)).containsExactly(id(stillHeld)))
+				.expectNoEvent(RESYNC.minusSeconds(1)).thenCancel().verify(Duration.ofSeconds(5));
+	}
+
+	@Test
+	void theHubDeliversOnlyWhatIsEmittedWhileSubscribed() {
+		AccessLock before = lock("gina");
+		AccessLock during = lock("hank");
+		hub.publishAdded(before);
+
+		StepVerifier.create(hub.liveEvents()).then(() -> hub.publishAdded(during))
+				.assertNext(event -> assertThat(event.getAdded().getLockId()).isEqualTo(id(during))).thenCancel()
+				.verify(Duration.ofSeconds(5));
+	}
+
+	@Test
+	void everySubscribedStreamStillGetsEachLiveDelta() {
+		AccessLock added = lock("ivan");
+		when(locks.findNotExpiredBefore(any())).thenReturn(Flux.empty());
+
+		StepVerifier.create(Flux.merge(service.lockStream(UUID.randomUUID()), service.lockStream(UUID.randomUUID())))
+				.expectNextMatches(LockEvent::hasSnapshot).expectNextMatches(LockEvent::hasSnapshot)
+				.then(() -> hub.publishAdded(added))
+				.assertNext(event -> assertThat(event.getAdded().getLockId()).isEqualTo(id(added)))
+				.assertNext(event -> assertThat(event.getAdded().getLockId()).isEqualTo(id(added))).thenCancel()
+				.verify(Duration.ofSeconds(5));
+	}
+
+	@Test
 	void theSnapshotKeepsLocksThatExpiredWithinTheRetentionWindow() {
 		properties.setExpiredRetention(Duration.ofSeconds(90));
 		when(locks.findNotExpiredBefore(any())).thenReturn(Flux.empty());
