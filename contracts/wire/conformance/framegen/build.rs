@@ -1,11 +1,11 @@
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // gen/ -> conformance/ -> wire/ -> contracts/ ; the protos live under contracts/proto.
+    // framegen/ -> conformance/ -> wire/ -> contracts/ ; the protos live under contracts/proto.
     let proto_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(|p| p.parent())
         .and_then(|p| p.parent())
         .map(|p| p.join("proto"))
-        .expect("contracts/proto is four levels up from gen/");
+        .expect("contracts/proto is three levels up from framegen/");
 
     let common = proto_root.join("sessionlayer/controlplane/v1/common.proto");
     let wire = proto_root.join("sessionlayer/agent/v1/wire.proto");

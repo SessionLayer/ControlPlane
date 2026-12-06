@@ -3,17 +3,17 @@
 //
 // It runs the frozen golden frames through the repo's OWN codec, so each repo's CI catches
 // wire drift on its own (no peer binary needed). Written concretely against the Gateway's
-// codec; the THREE adaptation points for the Agent are marked `// ADAPT:`.
+// codec (`gateway-core`); the adaptation points for another codec are marked `// ADAPT`.
 //
 // Dev-deps: serde_json (both repos already have it). No new runtime deps.
 
-// ADAPT (1): the repo's wire codec module.
+// ADAPT (1): the repo's wire codec module and its decoder error type.
 use gateway_core::agent::wire::{self, FrameError, MsgType};
 
 const VECTORS: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    // ADAPT (2): the vendored path to frames.json in this repo.
-    "/proto/../contracts-wire-conformance/frames.json"
+    // ADAPT (2): the vendored path to frames.json, from the crate's manifest directory.
+    "/../proto/wire-conformance/frames.json"
 ));
 
 fn unhex(s: &str) -> Vec<u8> {
@@ -67,7 +67,7 @@ fn decoder_rejects_the_negative_vectors() {
         // decode is told to expect the negotiated major 1 in all cases.
         let err = wire::decode(bytes::Bytes::from(bytes), MAX, 1)
             .expect_err(&format!("{name}: must be rejected"));
-        // ADAPT: map this repo's FrameError variants to the canonical names in `expect`.
+        // ADAPT (4): map this repo's decoder error to the vector names in `expect`.
         let got = match err {
             FrameError::Short => "Short",
             FrameError::LengthMismatch => "LengthMismatch",

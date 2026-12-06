@@ -122,7 +122,7 @@ connect creates, and the one the mandatory review refers to.
 |---|---|
 | `recording.begin` | A Gateway registered a session recording. |
 | `recording.upload` | An upload credential was issued at session end. |
-| `recording.finalize` | The recording was finalized; the detail carries the content digest and hash-chain head. |
+| `recording.finalize` | The recording was finalized; the detail carries the content digest and hash-chain head. When the Gateway had to leave file-transfer or tunnel entries out of the finalize, the detail also carries `sftp_audit_omitted` or `tunnel_audit_omitted`: the session's `sftp.*` or tunnel events are then incomplete, though the recording still has a marker for each. |
 | `recording.replay` | A replay signed URL was issued. Access to recordings is itself audited. |
 | `recording.export` | An export signed URL was issued. |
 | `recording.legal_hold` | A legal hold was placed or released. |

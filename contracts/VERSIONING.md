@@ -14,7 +14,7 @@ are versioned and how compatibility is maintained.
 
 | Contract | Location | Versioning mechanism | Negotiated at runtime? |
 |---|---|---|---|
-| **CP ↔ Gateway gRPC** | `contracts/proto/` | `ProtocolVersion{major,minor}` exchanged via the `Handshake` service | **Yes** - `Handshake.Negotiate` at connect |
+| **Control Plane gRPC** (Gateway and Agent clients) | `contracts/proto/` | `ProtocolVersion{major,minor}` exchanged via the `Handshake` service | **Yes** - `Handshake.Negotiate` before the first call; `EnrollAgent` and `RenewAgentIdentity` check the range again |
 | **Agent ↔ Gateway wire** | `contracts/wire/` | `ProtocolVersion{major,minor}` in the connection preface | **Yes** - wire handshake at connect (spec: `wire/agent-gateway-v1.md`) |
 | **REST / OpenAPI** | `contracts/openapi/` | URI path version (`/v1`) | No - client selects the URI major version |
 | **Session recording container** | `contracts/recording/` | Magic string at the start of every object (`SLREC2`) | No - a stored format; readers dispatch on the magic (spec: `recording/slrec-v2.md`) |
@@ -49,6 +49,11 @@ patch never changes the wire contract):
 
 Protobuf field numbers are **never reused or renumbered**. Removed fields are
 `reserved`. This is enforced mechanically by `buf breaking` in CI.
+`contracts/lint.sh` runs it against the release tag pinned in the script (the
+last published bundle), not against `main`, so a change is measured against
+what was released. The pin moves when a new final release is cut. Consumers
+run the same script on their vendored copy, so their gates check the same
+baseline.
 
 ---
 
@@ -62,12 +67,22 @@ traffic:
    `v = min(client.max, server.max)` provided `v >= max(client.min, server.min)`.
 3. If the interval is empty the peers share **no** common version → the
    responder **fails closed** (gRPC `FAILED_PRECONDITION` with a
-   `NoCommonVersion` detail; the wire protocol sends a typed `VersionReject`
-   frame and closes).
+   `NoCommonVersion` binary trailer, see `handshake.proto`; the wire protocol
+   sends a typed `VersionReject` frame and closes).
+4. The initiator checks the answer: a selected version outside its own range
+   (or, on the wire, not the one this rule picks) is refused, fail closed.
+
+A range whose bounds have different majors, or whose minimum is above its
+maximum, shares no version with anything. So does an unset range, whose bounds
+read as `0.0`.
 
 The resolution is a **pure function of the two ranges** - order-independent and
 deterministic - so any CP/Gateway replica answers identically (matches the
 determinism property the RBAC engine also relies on).
+
+Every component runs the same vectors through its own negotiation code in CI:
+`conformance/grpc-negotiation-vectors.json` for the gRPC plane and
+`wire/conformance/negotiation-vectors.json` for the wire.
 
 ---
 
@@ -75,8 +90,13 @@ determinism property the RBAC engine also relies on).
 
 The platform commits to an **N-1 window**: a component supports peers **one
 minor version back** within the same major line. Concretely, a component at
-minor `N` keeps `protocol_min` at `N-1`, so it can still talk to peers that have
-not yet upgraded.
+minor `N` keeps `protocol_min` at `max(baseline, N-1)`, so it can still talk to
+peers that have not yet upgraded. The baseline is the first version of the GA
+line: **gRPC 1.1** and **wire 1.0**. No version below a baseline is supported.
+
+gRPC protocol 1.0 is **retired**. It was the pre-GA surface from before the
+mTLS transport: a 1.0 peer holds no client certificate, so it could negotiate
+1.0 and then call nothing. The number is never reused for anything else.
 
 - Upgrading the CP from `1.N-1` to `1.N` does **not** require upgrading every
   Gateway/Agent the same day: a `1.N` CP still negotiates `1.(N-1)` with older
@@ -148,34 +168,40 @@ or given a new meaning.
 
 | Contract | Version |
 |---|---|
-| CP ↔ Gateway gRPC `ProtocolVersion` | **1.1** (`protocol_min = 1.0`, `protocol_max = 1.1`) |
+| Control Plane gRPC `ProtocolVersion` | **1.1** (`protocol_min = protocol_max = 1.1`; 1.0 retired) |
 | Agent ↔ Gateway wire `ProtocolVersion` | **1.0** |
 | OpenAPI URI major | **v1** (spec `info.version: 1.0.0`) |
 
 Every addition below is additive and `buf breaking`-clean: none of it moves the
 gRPC minor past the 1.1 established by the mTLS transport (the first item
 below) - a new RPC, message, or field within an already-bumped minor does not
-move the number again. The advertised range therefore stays `[1.0, 1.1]`,
-`protocol_min` stays 1.0, throughout, and the protocol stays within **major 1**.
+move the number again. The protocol stays at **1.1**, within **major 1**, and
+the Control Plane, the Gateway and the Agent all advertise `[1.1, 1.1]`.
 
 **The protocol moved from 1.0 to 1.1 with the mTLS transport.** Three
 additive services carry the mTLS-authenticated plane: `GatewayIdentity`
 (`EnrollGateway`, `RenewGatewayIdentity`) and `SessionSigning`
 (`SignSessionCertificate`). Adding an RPC/message is strictly additive and
-therefore a **MINOR** change, so the advertised range is `[1.0, 1.1]`. This is
-the first MINOR bump, so the N-1 window is load-bearing: a 1.1 CP keeps
-`protocol_min = 1.0` and still negotiates `1.0` with a Gateway that has not
-upgraded (and vice-versa).
+therefore a **MINOR** change. The pre-GA releases advertised `[1.0, 1.1]`, but
+that window was nominal (§4): a peer that speaks only 1.0 cannot authenticate
+to anything past `Negotiate`. 1.1 is therefore the baseline of the GA line, and
+the N-1 window first carries weight at 1.2, whose `protocol_min` is 1.1.
 The version number is the compatibility contract, not the wire-shape gate
 (`buf breaking` catches the latter separately).
 
 **`Authorization` (`Authorize`)** is the connect-time data-plane RBAC
 decision. It returns a **signed** decision context: the signature is
-ECDSA-P256/SHA-256 over `{"sessionlayer:decision-context:v1\n" || signed_context}`
-where `signed_context` is the deterministic serialization of `DecisionContext`
-(no maps → stable field-order encoding across Java/prost). The signer's leaf
-certificate (returned in `signer_certificate`) chains to the internal mTLS CA
-the Gateway already pins and carries the URI SAN
+ECDSA-P256/SHA-256 (ASN.1 DER) over
+`{"sessionlayer:decision-context:v1\n" || signed_context}`, where
+`signed_context` is the CP's serialization of `DecisionContext`. The verifier
+checks the signature over **the transmitted bytes** and decodes the context
+from those same bytes; it never re-serializes a decoded context to verify it.
+That rule is what makes a new `DecisionContext` field additive: a verifier
+that does not know the field still verifies the bytes that carry it. The
+golden in `conformance/decision-context.json` pins the encoding across Java
+and prost, and carries a vector with a field no 1.x verifier knows. The
+signer's leaf certificate (returned in `signer_certificate`) chains to the
+internal mTLS CA the Gateway already pins and carries the URI SAN
 `sessionlayer://decision-context-signer`, so the Gateway verifies the context
 with no new trust distribution. The CP produces the signed context; the
 Gateway is responsible for verification, caching, and the per-channel recheck.
@@ -339,7 +365,10 @@ specifically.
    token. A **separate contract with its own 1.0 version line** (like the
    Agent↔Gateway wire); the CP is **not a party** (it lives here as the
    canonical cross-repo home; the CP generates unused Java). **Session bytes
-   never traverse the coordination bus** - the bus is signalling only.
+   never traverse the coordination bus** - the bus is signalling only. It is
+   **EXPERIMENTAL**: outside this policy, it may change or be removed in any
+   minor release. Its wire type numbers stay allocated in the shared registry
+   either way.
 
 **Host addressing and node lifecycle** (gRPC stays `1.1`, OpenAPI stays `v1`,
 wire stays `1.0`) build on the node lifecycle columns
@@ -411,13 +440,11 @@ URI major stays `v1`, `info.version` stays `0.1.0`):
    per-identity idle timeout, SIGNED into the decision context so it reaches
    the Gateway on trusted data (never client-suppliable). The Gateway applies
    it TIGHTEN-ONLY against its static `max_session_idle_secs` (the smaller
-   wins). `0`/absent ⇒ no per-identity idle policy. An N-1 Gateway ignores
-   the field and keeps its static idle bound - safe (the CP-side max-duration
-   ceiling, folded into `grant_expiry`, still holds). The per-identity **max
-   session duration** needed NO wire change: the CP folds
-   `min(policy.max_session_seconds, grant TTL)` into the existing
-   `grant_expiry_epoch_seconds`, which the per-access-model expiry machinery
-   already enforces.
+   wins). `0`/absent ⇒ no per-identity idle policy. The per-identity **max
+   session duration** was at first folded into `grant_expiry_epoch_seconds`.
+   That bounded nothing under the `run_to_ttl` expiry mode, which lets a live
+   session outlive `grant_expiry`, and every re-authorization moved it. It is
+   now `DecisionContext.session_deadline_epoch_seconds` (field 18, below).
 2. **Two `Authorization` RPCs**:
    - **`NotifySessionEnd`** - the Gateway's reliable session-end signal:
      releases the concurrency lease (and stamps the session ended)
@@ -492,6 +519,48 @@ derived from something.
    holds no liveness signal for a node it dials on demand. Descriptions only -
    no property, type or enum member moves.
 
+**The gRPC and wire contracts that 1.0 freezes** (gRPC stays `1.1`, wire stays
+`1.0`, URI major stays `v1`):
+
+1. **Negotiation is real on every side.** Every component advertises gRPC
+   `[1.1, 1.1]` (§4). The Agent now calls `Handshake.Negotiate` before every
+   `EnrollAgent` and `RenewAgentIdentity`, as the Gateway does before its first
+   call, and both refuse a `selected` version outside their own range. The CP
+   also checks the `ComponentInfo` range in `EnrollAgent` and
+   `RenewAgentIdentity`, because those calls change state: no common version
+   is `FAILED_PRECONDITION` with a `NoCommonVersion` trailer, before anything
+   is consumed or written. `handshake.proto` defines that trailer.
+2. **`DecisionContext.session_deadline_epoch_seconds` (field 18)** - the hard
+   end of a session: the moment the CP first allowed the `session_id`, plus
+   the resolved maximum session duration. Every re-authorization of the same
+   session carries the same value, and `grant_expiry` is never later than it.
+   The Gateway ends the session at the deadline under every mid-session-expiry
+   mode, `run_to_ttl` included, and keeps the earliest deadline it has
+   verified for the session. `0` means no maximum duration applies. Signed,
+   like the rest of the context, so it is additive under the
+   verify-the-transmitted-bytes rule above.
+3. **`AgentIdentityRefusal`** - the reason behind a refused `AgentIdentity`
+   call, as a binary trailer. `RenewAgentIdentity` attaches it, with reason
+   `GENERATION_MISMATCH`, to the `FAILED_PRECONDITION` that answers a cloned
+   credential, and to no other refusal. That is how the Agent tells a clone
+   detection (exit status 3) from the refusals that need repair (exit status
+   4).
+4. **`FinalizeRecordingRequest` has a size budget.** The CP accepts request
+   messages of at least 4 MiB on this plane. The Gateway bounds `sftp_audit`
+   (4096 entries, 1 MiB encoded) and `tunnel_audit` (4096 entries, 512 KiB
+   encoded), keeps the first entries captured, and reports what it left out
+   in `sftp_audit_omitted` (field 9) and `tunnel_audit_omitted` (field 10).
+   The CP records a non-zero count with the recording's finalize event, so an
+   incomplete audit stream is visible.
+5. **The Agent↔Gateway wire spec** pins what was ambiguous: `max_frame_bytes`
+   bounds `LENGTH`; each peer's bound before and after `HELLO_ACK`; what
+   "without buffering" requires of a WebSocket implementation; that every
+   protocol error, on either side, is `ERROR` + close; and that the Agent
+   checks `HELLO_ACK.selected` against both advertised ranges. The
+   negotiation vectors are JSON now, and both Rust consumers vendor and run
+   them.
+6. **`gateway-relay-v1` is EXPERIMENTAL** (High Availability, item 3).
+
 ---
 
 ## 7. CP ↔ Gateway mTLS trust model
@@ -511,14 +580,17 @@ the trust model the two repos implement against.
 - **Bootstrap exception (the one asymmetry).** A Gateway that has not yet
   enrolled holds no CP-issued client certificate. `GatewayIdentity.EnrollGateway`
   is therefore reachable over the same TLS transport **without** a client
-  certificate and is authenticated by a **single-use enrollment token** instead;
-  `Handshake.Negotiate` (which carries no secrets) is likewise reachable pre-mTLS
-  so a peer can resolve a common version at connect. **Every other RPC** -
-  `RenewGatewayIdentity` and `SignSessionCertificate` - **requires** a valid
-  client certificate chained to the internal CA that resolves to an active,
-  unlocked `gateway_identity`. Enforcement is per-RPC (a server interceptor
-  independently re-validates the peer chain), so the requirement never depends on
-  a single TLS-layer toggle.
+  certificate and is authenticated by a **single-use enrollment token** instead.
+  `AgentIdentity.EnrollAgent` is the Agent's equivalent, authenticated by its
+  join proof. `Handshake.Negotiate` (which carries no secrets) is likewise
+  reachable without a client certificate, so a peer can resolve a common
+  version before it has enrolled. **Every other RPC** - 21 of the 24 -
+  **requires** a valid client certificate chained to the internal CA:
+  `AgentIdentity.RenewAgentIdentity` one that resolves to an active, unlocked
+  `agent_identity`, and every other one a certificate that resolves to an
+  active, unlocked `gateway_identity`. Enforcement is per-RPC (a server
+  interceptor independently re-validates the peer chain), so the requirement
+  never depends on a single TLS-layer toggle.
 
 - **Layered per-RPC authorization.** mTLS authenticates the
   *channel* (which Gateway). `SignSessionCertificate` additionally requires a
@@ -536,8 +608,9 @@ the trust model the two repos implement against.
   inner-leg) and send only a CSR / public key. The CP returns certificates only
   and never receives or stores a Gateway private key.
 
-- **Versioning interaction.** Version negotiation (`Handshake.Negotiate`) now
-  runs over the secured channel. A version mismatch fails closed with gRPC
-  `FAILED_PRECONDITION` exactly as before; it is independent of the mTLS
-  outcome (a peer that fails mTLS never reaches negotiation on the mTLS-required
-  RPCs).
+- **Versioning interaction.** Version negotiation (`Handshake.Negotiate`) runs
+  over the same TLS 1.3 channel as every other RPC; there is no plaintext mode.
+  A version mismatch fails closed with gRPC `FAILED_PRECONDITION` and a
+  `NoCommonVersion` trailer. It is independent of the mTLS outcome: `Negotiate`
+  needs no client certificate, and a peer that fails mTLS never reaches the
+  mTLS-required RPCs whatever version it negotiated.

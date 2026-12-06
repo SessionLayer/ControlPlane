@@ -47,8 +47,8 @@ struct Frame {
 struct DecodeNegative {
     name: &'static str,
     hex: String,
-    /// The `FrameError` variant a conformant decoder MUST return (matches
-    /// `agent/wire.rs::FrameError`).
+    /// The rejection a conformant decoder MUST report, by its vector name; each
+    /// consumer maps its own decoder error onto these names (README.md).
     expect: &'static str,
     note: &'static str,
 }
@@ -378,7 +378,7 @@ fn main() {
         schema: "sessionlayer.wire.conformance/v1",
         note: "Golden wire frames, generated from a known-correct codec (prost over the frozen \
                proto + the frozen 6-byte framing) and self-checked. DO NOT hand-edit - \
-               regenerate via `cargo run` in gen/ when the contract changes. Consumed by both \
+               regenerate via `cargo run` in framegen/ when the contract changes. Consumed by both \
                Rust repos' CI (see README.md).",
         wire_version: "1.0",
         header: "VER(1) | TYPE(1) | LENGTH(u32 big-endian) | PAYLOAD(LENGTH bytes)",
