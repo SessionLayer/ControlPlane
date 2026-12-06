@@ -23,7 +23,9 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtIssuerReactiveAuthenticationManagerResolver;
 import org.springframework.security.oauth2.server.resource.authentication.JwtReactiveAuthenticationManager;
+import org.springframework.security.oauth2.server.resource.web.server.authentication.ServerBearerTokenAuthenticationConverter;
 import org.springframework.security.web.server.SecurityWebFilterChain;
+import org.springframework.security.web.server.authentication.ServerAuthenticationConverter;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
@@ -34,6 +36,9 @@ import reactor.core.publisher.Mono;
 public class SecurityConfiguration {
 
 	private static final Logger LOG = LoggerFactory.getLogger(SecurityConfiguration.class);
+
+	private static final java.util.Set<String> OAUTH_ENDPOINTS = java.util.Set.of("/v1/oauth2/token",
+			"/.well-known/oauth-authorization-server");
 
 	static final String[] PUBLIC_PATHS = {"/v1/healthz", "/v1/version", "/actuator/health", "/actuator/health/**",
 			"/actuator/info", "/v1/auth/verify", "/v1/auth/callback", "/.well-known/oauth-authorization-server"};
@@ -61,7 +66,8 @@ public class SecurityConfiguration {
 								"/v1/bootstrap/claim")
 						.permitAll().pathMatchers(METRICS_PATHS).access(metricsAuthorization).anyExchange()
 						.authenticated())
-				.oauth2ResourceServer(oauth2 -> oauth2.authenticationManagerResolver(jwtManagerResolver));
+				.oauth2ResourceServer(oauth2 -> oauth2.authenticationManagerResolver(jwtManagerResolver)
+						.bearerTokenConverter(bearerTokensOutsideOAuthEndpoints()));
 
 		SecurityProperties.BasicAuth basic = security.getBasicAuth();
 		basic.validateIfEnabled();
@@ -72,6 +78,19 @@ public class SecurityConfiguration {
 			http.addFilterAt(new BasicEscapeHatchFilter(basic, passwordEncoder), SecurityWebFiltersOrder.HTTP_BASIC);
 		}
 		return http.build();
+	}
+
+	/**
+	 * The token endpoint authenticates clients itself (RFC 6749 §2.3) and answers a
+	 * bad Authorization header with invalid_client; a bearer token is not a client
+	 * credential, so the resource server must not intercept it there with a Bearer
+	 * challenge. Everywhere else bearer tokens are read as usual.
+	 */
+	private static ServerAuthenticationConverter bearerTokensOutsideOAuthEndpoints() {
+		ServerBearerTokenAuthenticationConverter bearer = new ServerBearerTokenAuthenticationConverter();
+		return exchange -> OAUTH_ENDPOINTS.contains(exchange.getRequest().getPath().pathWithinApplication().value())
+				? Mono.empty()
+				: bearer.convert(exchange);
 	}
 
 	/** Unknown issuer → no manager → fail-closed token rejection. */
