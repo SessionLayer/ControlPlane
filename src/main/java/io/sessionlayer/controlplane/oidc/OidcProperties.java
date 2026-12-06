@@ -19,6 +19,7 @@ public class OidcProperties {
 	private Duration jwksCacheTtl = Duration.ofMinutes(5);
 	private String groupsClaim = "groups";
 	private String identityClaim = "email";
+	private boolean requireEmailVerified = true;
 
 	private String stateHmacKey;
 	private final Device device = new Device();
@@ -154,6 +155,21 @@ public class OidcProperties {
 
 	public void setIdentityClaim(String identityClaim) {
 		this.identityClaim = identityClaim;
+	}
+
+	/**
+	 * With {@code identity-claim=email}, a sign-in is refused unless the token
+	 * asserts {@code email_verified=true}: an unverified address is a name anyone
+	 * can register at some IdPs, and RBAC bindings are keyed by it. Set false only
+	 * for an IdP that never sends the claim (Microsoft Entra ID, for one); a token
+	 * that says {@code email_verified=false} is refused either way.
+	 */
+	public boolean isRequireEmailVerified() {
+		return requireEmailVerified;
+	}
+
+	public void setRequireEmailVerified(boolean requireEmailVerified) {
+		this.requireEmailVerified = requireEmailVerified;
 	}
 
 	public String getStateHmacKey() {

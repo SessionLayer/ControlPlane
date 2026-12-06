@@ -113,7 +113,15 @@ public class SecurityConfiguration {
 	private ReactiveAuthenticationManager idpManager(IdpJwtDecoder idpDecoder, IdTokenValidator idTokenValidator) {
 		JwtReactiveAuthenticationManager manager = new JwtReactiveAuthenticationManager(idpDecoder);
 		manager.setJwtAuthenticationConverter(jwt -> {
-			ResolvedIdentity resolved = idTokenValidator.resolve(jwt);
+			ResolvedIdentity resolved;
+			try {
+				resolved = idTokenValidator.resolve(jwt);
+			} catch (IdTokenValidator.InvalidIdToken unusable) {
+				// A token the browser sign-in would refuse (no identity claim, an
+				// unverified email) is an invalid bearer too: 401, never a 500.
+				return Mono.error(new org.springframework.security.oauth2.server.resource.InvalidBearerTokenException(
+						unusable.getMessage()));
+			}
 			return Mono.just(new RestAuthenticationToken(
 					new AuthenticatedPrincipal(resolved.identity(), resolved.groups(), AuthMethod.OIDC_BEARER)));
 		});

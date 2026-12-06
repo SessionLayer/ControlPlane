@@ -167,7 +167,7 @@ public class OidcRpService {
 						.onErrorResume(
 								err -> finish(consumed, null, "failed")
 										.then(audit.record(AuditRecord.builder("unknown", null, "oidc.login", "denied")
-												.detail(Map.of("reason", err.getClass().getSimpleName()))
+												.detail(Map.of("reason", reasonOf(err)))
 												.sourceIp(auditableIp(browserSourceIp)).build()))
 										.then(Mono.error(err))));
 	}
@@ -186,6 +186,12 @@ public class OidcRpService {
 
 	private static String auditableIp(String sourceIp) {
 		return AuditSourceIp.isCanonicalLiteral(sourceIp) ? sourceIp : null;
+	}
+
+	private static String reasonOf(Throwable err) {
+		return err instanceof IdTokenValidator.InvalidIdToken invalid
+				? invalid.reason()
+				: err.getClass().getSimpleName();
 	}
 
 	private Mono<Long> finish(Consumed consumed, String identity, String status) {

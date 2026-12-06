@@ -10,17 +10,47 @@ import reactor.core.publisher.Mono;
 @Component
 public class IdTokenValidator {
 
+	private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(IdTokenValidator.class);
+
+	static final String EMAIL_CLAIM = "email";
+	static final String EMAIL_VERIFIED_CLAIM = "email_verified";
+
 	private final IdpJwtDecoder decoder;
 	private final OidcProperties properties;
 
 	public IdTokenValidator(IdpJwtDecoder decoder, OidcProperties properties) {
 		this.decoder = decoder;
 		this.properties = properties;
+		if (properties.isEnabled() && EMAIL_CLAIM.equals(properties.getIdentityClaim())
+				&& !properties.isRequireEmailVerified()) {
+			LOG.warn("sessionlayer.oidc.require-email-verified=false: an email the IdP does not mark verified is"
+					+ " accepted as an identity. Some IdPs (Microsoft Entra ID among them) let a user or tenant set"
+					+ " that address, so restrict who can sign in, or key identities by an immutable claim"
+					+ " (identity-claim=sub or oid).");
+		}
 	}
 
 	public static final class InvalidIdToken extends RuntimeException {
+
+		/** The identity claim the CP is configured to key principals by is absent. */
+		public static final String IDENTITY_CLAIM_MISSING = "identity_claim_missing";
+		/** {@code identity-claim=email}, and the IdP did not vouch for the address. */
+		public static final String EMAIL_NOT_VERIFIED = "email_not_verified";
+
+		private final String reason;
+
 		public InvalidIdToken(String message) {
+			this(InvalidIdToken.class.getSimpleName(), message);
+		}
+
+		public InvalidIdToken(String reason, String message) {
 			super(message);
+			this.reason = reason;
+		}
+
+		/** A stable code for the audit row; the message is for the log. */
+		public String reason() {
+			return reason;
 		}
 	}
 
@@ -37,15 +67,54 @@ public class IdTokenValidator {
 				});
 	}
 
+	/**
+	 * The principal is the configured identity claim and nothing else. There is no
+	 * fallback to {@code sub}: RBAC bindings, pins and audit rows are keyed by the
+	 * configured claim, and an opaque {@code sub} standing in for a missing email
+	 * would put two namespaces under one name.
+	 */
 	public ResolvedIdentity resolve(Jwt jwt) {
-		String identity = jwt.getClaimAsString(properties.getIdentityClaim());
+		return new ResolvedIdentity(identityOf(jwt), extractGroups(jwt), jwt.getSubject());
+	}
+
+	/**
+	 * The one rule for naming a principal from any IdP-signed token (ID token,
+	 * bearer, logout token): the configured claim, required; with
+	 * {@code identity-claim=email}, vouched for by {@code email_verified} unless
+	 * the opt-out covers its absence.
+	 *
+	 * @throws InvalidIdToken
+	 *             with {@link InvalidIdToken#IDENTITY_CLAIM_MISSING} or
+	 *             {@link InvalidIdToken#EMAIL_NOT_VERIFIED}
+	 */
+	public String identityOf(Jwt jwt) {
+		String claim = properties.getIdentityClaim();
+		String identity = jwt.getClaimAsString(claim);
 		if (identity == null || identity.isBlank()) {
-			identity = jwt.getSubject();
+			throw new InvalidIdToken(InvalidIdToken.IDENTITY_CLAIM_MISSING, "the token has no '" + claim
+					+ "' claim (sessionlayer.oidc.identity-claim); the identity never falls back to 'sub'");
 		}
-		if (identity == null || identity.isBlank()) {
-			throw new InvalidIdToken("no resolvable identity claim");
+		if (EMAIL_CLAIM.equals(claim)) {
+			requireVerifiedEmail(jwt);
 		}
-		return new ResolvedIdentity(identity, extractGroups(jwt), jwt.getSubject());
+		return identity;
+	}
+
+	private void requireVerifiedEmail(Jwt jwt) {
+		Object asserted = jwt.getClaims().get(EMAIL_VERIFIED_CLAIM);
+		if (asserted == null) {
+			if (properties.isRequireEmailVerified()) {
+				throw new InvalidIdToken(InvalidIdToken.EMAIL_NOT_VERIFIED,
+						"the token does not assert email_verified; set sessionlayer.oidc.require-email-verified=false"
+								+ " only for an IdP that never sends it");
+			}
+			return;
+		}
+		// OIDC Core §5.1 defines a JSON boolean; a few IdPs send the string "true".
+		boolean verified = Boolean.TRUE.equals(asserted) || asserted instanceof String s && s.equalsIgnoreCase("true");
+		if (!verified) {
+			throw new InvalidIdToken(InvalidIdToken.EMAIL_NOT_VERIFIED, "the token asserts email_verified=" + asserted);
+		}
 	}
 
 	private List<String> extractGroups(Jwt jwt) {

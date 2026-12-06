@@ -2,45 +2,71 @@ package io.sessionlayer.controlplane.web;
 
 import io.sessionlayer.controlplane.auth.AuthProperties;
 import io.sessionlayer.controlplane.auth.RateLimiter;
+import io.sessionlayer.controlplane.oidc.IdTokenValidator;
 import io.sessionlayer.controlplane.oidc.IdpJwtDecoder;
 import io.sessionlayer.controlplane.oidc.OidcProperties;
 import io.sessionlayer.controlplane.pin.PinService;
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
+/**
+ * OIDC Back-Channel Logout 1.0 receiver: revokes every pin of the identity a
+ * logout token names. EXPERIMENTAL in 1.0. Pins are keyed by the configured
+ * identity claim, and most IdPs put only {@code sub} and {@code sid} in a
+ * logout token, so under the default {@code identity-claim=email} a logout
+ * usually names no one this Control Plane knows. The principal is named by the
+ * same rule as a sign-in ({@link IdTokenValidator#identityOf}): never by
+ * {@code sub}, and an email only when the IdP vouches for it, since revoking
+ * pins by an unverified address would let one IdP user revoke another's. A
+ * token that names no one that way is answered 400, so the IdP records a failed
+ * logout instead of a 200 that revoked nothing.
+ */
 @RestController
 public class BackchannelLogoutController {
+
+	private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(BackchannelLogoutController.class);
 
 	private static final String LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout";
 
 	private final IdpJwtDecoder idpJwtDecoder;
+	private final IdTokenValidator idTokenValidator;
 	private final OidcProperties oidcProperties;
 	private final PinService pinService;
 	private final RateLimiter rateLimiter;
 	private final AuthProperties authProperties;
 
-	public BackchannelLogoutController(IdpJwtDecoder idpJwtDecoder, OidcProperties oidcProperties,
-			PinService pinService, RateLimiter rateLimiter, AuthProperties authProperties) {
+	public BackchannelLogoutController(IdpJwtDecoder idpJwtDecoder, IdTokenValidator idTokenValidator,
+			OidcProperties oidcProperties, PinService pinService, RateLimiter rateLimiter,
+			AuthProperties authProperties) {
 		this.idpJwtDecoder = idpJwtDecoder;
+		this.idTokenValidator = idTokenValidator;
 		this.oidcProperties = oidcProperties;
 		this.pinService = pinService;
 		this.rateLimiter = rateLimiter;
 		this.authProperties = authProperties;
 	}
 
+	/**
+	 * OIDC Back-Channel Logout 1.0 §2.5: the IdP POSTs {@code logout_token} as an
+	 * {@code application/x-www-form-urlencoded} body. It is read from the body: in
+	 * WebFlux {@code @RequestParam} binds only the query string, so a
+	 * spec-conforming IdP's token never arrived and every logout was a 400.
+	 */
 	@PostMapping("/v1/auth/backchannel-logout")
-	public Mono<ResponseEntity<Void>> logout(@RequestParam(name = "logout_token", required = false) String logoutToken,
-			ServerWebExchange exchange) {
-		if (logoutToken == null || logoutToken.isBlank()) {
-			return Mono.just(ResponseEntity.badRequest().build());
-		}
+	public Mono<ResponseEntity<Void>> logout(ServerWebExchange exchange) {
+		return exchange.getFormData().map(form -> Optional.ofNullable(form.getFirst("logout_token")))
+				.flatMap(token -> token.filter(t -> !t.isBlank()).map(logoutToken -> logout(logoutToken, exchange))
+						.orElseGet(() -> Mono.just(ResponseEntity.badRequest().build())));
+	}
+
+	private Mono<ResponseEntity<Void>> logout(String logoutToken, ServerWebExchange exchange) {
 		String ip = ClientAddresses.sourceIp(exchange);
 		String bucket = "bcl:" + RateLimiter.addressKey(ip);
 		return rateLimiter.tryAcquire(bucket, authProperties.getTokenEndpoint()).flatMap(allowed -> {
@@ -51,13 +77,21 @@ public class BackchannelLogoutController {
 				if (!isLogoutToken(jwt)) {
 					return Mono.just(ResponseEntity.badRequest().<Void>build());
 				}
-				String identity = identityOf(jwt);
-				if (identity == null) {
+				String identity;
+				try {
+					identity = idTokenValidator.identityOf(jwt);
+				} catch (IdTokenValidator.InvalidIdToken unnamed) {
+					LOG.warn("Back-channel logout (experimental) refused, nothing was revoked: {}",
+							unnamed.getMessage());
 					return Mono.just(ResponseEntity.badRequest().<Void>build());
 				}
 				return pinService.revokeForIdentity(identity, "oidc-idp", "backchannel_logout")
 						.thenReturn(ResponseEntity.ok().<Void>build());
-			}).onErrorResume(e -> Mono.just(ResponseEntity.status(HttpStatus.BAD_REQUEST).build()));
+			}).onErrorResume(e -> {
+				LOG.warn("Back-channel logout (experimental) refused, nothing was revoked: the logout token did not"
+						+ " validate ({})", e.toString());
+				return Mono.just(ResponseEntity.status(HttpStatus.BAD_REQUEST).build());
+			});
 		});
 	}
 
@@ -71,10 +105,5 @@ public class BackchannelLogoutController {
 		boolean hasLogoutEvent = events instanceof Map<?, ?> map && map.containsKey(LOGOUT_EVENT);
 		boolean hasSubjectOrSession = jwt.getSubject() != null || jwt.getClaimAsString("sid") != null;
 		return hasLogoutEvent && hasSubjectOrSession;
-	}
-
-	private String identityOf(Jwt jwt) {
-		String claimed = jwt.getClaimAsString(oidcProperties.getIdentityClaim());
-		return claimed != null && !claimed.isBlank() ? claimed : jwt.getSubject();
 	}
 }

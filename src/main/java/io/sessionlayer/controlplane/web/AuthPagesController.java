@@ -143,7 +143,20 @@ public class AuthPagesController {
 						"This sign-in was started in a different browser, or this browser did not keep its cookie."
 								+ " Open " + verificationUrl() + " here and enter the code again.")))
 				.onErrorResume(IdTokenValidator.InvalidIdToken.class,
-						e -> Mono.just(AuthPages.message(400, "Sign-in failed", "The sign-in could not be verified.")));
+						e -> Mono.just(AuthPages.message(400, "Sign-in failed", failureMessage(e))));
+	}
+
+	private String failureMessage(IdTokenValidator.InvalidIdToken failure) {
+		return switch (failure.reason()) {
+			case IdTokenValidator.InvalidIdToken.IDENTITY_CLAIM_MISSING ->
+				"Your identity provider did not send the '" + oidcProperties.getIdentityClaim()
+						+ "' claim this Control Plane identifies users by. Ask your administrator to release it.";
+			case IdTokenValidator.InvalidIdToken.EMAIL_NOT_VERIFIED ->
+				"Your identity provider did not confirm that your email address is verified, so it cannot"
+						+ " identify you here. Verify the address with your identity provider, or ask your"
+						+ " administrator.";
+			default -> "The sign-in could not be verified.";
+		};
 	}
 
 	private Mono<ResponseEntity<String>> confirmation(OidcRpService.LoginResult result, String binding,
