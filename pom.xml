@@ -5,7 +5,7 @@
 	<parent>
 		<groupId>org.springframework.boot</groupId>
 		<artifactId>spring-boot-starter-parent</artifactId>
-		<version>4.1.0</version>
+		<version>4.1.3</version>
 		<relativePath/>
 	</parent>
 	<groupId>io.sessionlayer</groupId>
@@ -65,12 +65,27 @@
 		<azure.sdk.bom.version>1.3.8</azure.sdk.bom.version>
 
 		<!--
-		  Override the Boot-managed PostgreSQL JDBC driver (42.7.11) to 42.7.13:
-		  42.7.11 is affected by CVE-2026-54291 (GHSA-j92g-9f8w-j867, channel-binding
-		  downgrade), fixed in 42.7.12. This is the Flyway-only JDBC driver; the
-		  R2DBC runtime driver (r2dbc-postgresql) is a separate artifact.
+		  Security overrides of versions the Boot BOM (or nothing) manages. Each
+		  names the advisory it closes; drop it once the managed version reaches
+		  the fix. CI's OSV scan of this pom fails the build on a known
+		  vulnerability, so a lapsed override does not go unnoticed.
+
+		  * opentelemetry.version: Boot 4.1.3 manages 1.62.0, affected by
+		    GHSA-ccrj-gw8r-854m (quadratic CPU in W3C tracestate parsing, which
+		    runs on the header of any inbound request that carries one). Fixed
+		    in 1.67.0. Boot's own property, so the whole OpenTelemetry BOM
+		    moves together.
+		  * guava.version: grpc-java brings 33.6.0-android, affected by
+		    GHSA-xxph-c9ww-hj94 (unbounded allocation when deserializing compact
+		    collections). Fixed in 33.7.2; the android flavour is kept because it
+		    is the one grpc-java declares.
+		  * scram.version: r2dbc-postgresql brings 3.2, affected by
+		    GHSA-p9jg-fcr6-3mhf (silent channel-binding downgrade). Fixed in 3.3;
+		    3.4 also fixes a regression 3.3 introduced.
 		-->
-		<postgresql.version>42.7.13</postgresql.version>
+		<opentelemetry.version>1.67.0</opentelemetry.version>
+		<guava.version>33.7.2-android</guava.version>
+		<scram.version>3.4</scram.version>
 
 	</properties>
 
@@ -89,6 +104,21 @@
 				<version>${azure.sdk.bom.version}</version>
 				<type>pom</type>
 				<scope>import</scope>
+			</dependency>
+			<dependency>
+				<groupId>com.google.guava</groupId>
+				<artifactId>guava</artifactId>
+				<version>${guava.version}</version>
+			</dependency>
+			<dependency>
+				<groupId>com.ongres.scram</groupId>
+				<artifactId>scram-client</artifactId>
+				<version>${scram.version}</version>
+			</dependency>
+			<dependency>
+				<groupId>com.ongres.scram</groupId>
+				<artifactId>scram-common</artifactId>
+				<version>${scram.version}</version>
 			</dependency>
 		</dependencies>
 	</dependencyManagement>
