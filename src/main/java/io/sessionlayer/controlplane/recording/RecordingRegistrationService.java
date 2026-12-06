@@ -161,9 +161,14 @@ public class RecordingRegistrationService {
 				error -> failureAudit("recording.upload", callerGatewayId, error).then(Mono.error(error)));
 	}
 
+	/**
+	 * {@code sftpAuditOmitted} and {@code tunnelAuditOmitted} count the entries the
+	 * Gateway captured but left out of the two lists to keep the request within its
+	 * size budget (recording.proto). They are unsigned on the wire.
+	 */
 	public Mono<String> finalizeRecording(UUID callerGatewayId, UUID recordingId, String status, String hashChainHead,
 			String contentDigest, String objectVersionId, long byteLen, List<FileTransferAuditEntry> sftpAudit,
-			List<TunnelAuditEntry> tunnelAudit) {
+			List<TunnelAuditEntry> tunnelAudit, long sftpAuditOmitted, long tunnelAuditOmitted) {
 		if (callerGatewayId == null || recordingId == null) {
 			return Mono.error(refused());
 		}
@@ -203,7 +208,8 @@ public class RecordingRegistrationService {
 							.then(writeTunnelAudit(session, labels, tunnelAudit))
 							.then(audit.record(sessionEvent(session, labels, session.identity(), recordingId.toString(),
 									"recording.finalize", finalizeOutcome(status))
-									.detail(finalizeDetail(callerGatewayId, recordingId, status, byteLen, digest, head))
+									.detail(finalizeDetail(callerGatewayId, recordingId, status, byteLen, digest, head,
+											sftpAuditOmitted, tunnelAuditOmitted))
 									.build()))
 							.thenReturn(status));
 				}));
@@ -372,7 +378,7 @@ public class RecordingRegistrationService {
 	}
 
 	private static Map<String, String> finalizeDetail(UUID caller, UUID recordingId, String status, long byteLen,
-			String digest, String head) {
+			String digest, String head, long sftpAuditOmitted, long tunnelAuditOmitted) {
 		Map<String, String> detail = new HashMap<>();
 		detail.put("gateway_id", caller.toString());
 		detail.put("recording_id", recordingId.toString());
@@ -383,6 +389,14 @@ public class RecordingRegistrationService {
 		}
 		if (head != null) {
 			detail.put("hash_chain_head", head);
+		}
+		// The only record that the session's sftp.* or tunnel events are incomplete
+		// (audit/actions.md); absent means the Gateway sent every entry it captured.
+		if (sftpAuditOmitted != 0) {
+			detail.put("sftp_audit_omitted", Long.toUnsignedString(sftpAuditOmitted));
+		}
+		if (tunnelAuditOmitted != 0) {
+			detail.put("tunnel_audit_omitted", Long.toUnsignedString(tunnelAuditOmitted));
 		}
 		return detail;
 	}

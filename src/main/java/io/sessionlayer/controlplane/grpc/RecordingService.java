@@ -78,7 +78,8 @@ public class RecordingService extends RecordingGrpc.RecordingImplBase {
 		}).flatMap(args -> registration
 				.finalizeRecording(caller, args.recordingId(), args.status(), request.getHashChainHead(),
 						request.getContentDigest(), request.getObjectVersionId(), request.getByteLen(),
-						toEntries(request), toTunnelEntries(request))
+						toEntries(request), toTunnelEntries(request), request.getSftpAuditOmitted(),
+						request.getTunnelAuditOmitted())
 				.map(stored -> FinalizeRecordingResponse.newBuilder().setStatus(fromStatus(stored)).build()));
 		ReactiveBridge.forward(result, observer, properties.getRpcTimeout(), "FinalizeRecording");
 	}
