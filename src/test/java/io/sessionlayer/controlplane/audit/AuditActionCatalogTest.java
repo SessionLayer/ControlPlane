@@ -47,9 +47,26 @@ class AuditActionCatalogTest {
 	 */
 	private static final Set<String> CATALOGUED_AHEAD_OF_CODE = Set.of("groups.snapshot.capture");
 
+	/**
+	 * Written by a Control Plane change whose catalog row is in a contract change
+	 * not vendored yet (the stuck-recording reaper). Remove an entry once the
+	 * catalog lists it.
+	 */
+	private static final Set<String> WRITTEN_AHEAD_OF_CATALOG = Set.of("recording.reap");
+
 	@Test
 	void everyActionTheSourceCanWriteIsCatalogued() throws IOException {
-		assertThat(emitted()).as("actions written but missing from %s", CATALOG).isSubsetOf(catalogued(false));
+		Set<String> written = emitted();
+		written.removeAll(WRITTEN_AHEAD_OF_CATALOG);
+		assertThat(written).as("actions written but missing from %s", CATALOG).isSubsetOf(catalogued(false));
+	}
+
+	@Test
+	void everyExceptionIsStillNeeded() throws IOException {
+		assertThat(WRITTEN_AHEAD_OF_CATALOG).as("written ahead of %s, but now catalogued: drop the exception", CATALOG)
+				.isSubsetOf(emitted()).doesNotContainAnyElementsOf(catalogued(false));
+		assertThat(CATALOGUED_AHEAD_OF_CODE).as("catalogued ahead of the code, but now written: drop the exception")
+				.isSubsetOf(catalogued(false)).doesNotContainAnyElementsOf(emitted());
 	}
 
 	@Test
