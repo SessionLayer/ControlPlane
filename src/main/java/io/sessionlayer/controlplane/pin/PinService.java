@@ -1,16 +1,20 @@
 package io.sessionlayer.controlplane.pin;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
+import io.sessionlayer.controlplane.audit.AuditEventStore.AuditRecord;
 import io.sessionlayer.controlplane.authz.AuthzProperties;
 import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.data.runtime.Pin;
 import io.sessionlayer.controlplane.data.runtime.PinRepository;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -29,12 +33,26 @@ public class PinService {
 	public static final String IDENTITY_REFUSED = "the identity is not one a principal can have: an email with a"
 			+ " character that could pass for another address, or a service account not spelled sa:<name>";
 
+	// One statement over every live pin of the identity: PostgreSQL row-locks each,
+	// waits out a reissue in flight and re-checks the row once it commits, so the
+	// batch revokes all of them or none. The version moves as save() would move it,
+	// so a writer still holding the old version fails rather than overwrites.
+	private static final String REVOKE_LIVE = """
+			UPDATE runtime.pin SET revoked_at = :now, version = version + 1, updated_at = :now
+			WHERE identity = :identity AND revoked_at IS NULL AND expires_at > :now
+			RETURNING id, fingerprint""";
+
+	private final DatabaseClient db;
+	private final TransactionalOperator tx;
+
 	public PinService(PinRepository pins, AuthzProperties authzProperties, AuditEventStore audit,
-			IdentityMatching identities) {
+			IdentityMatching identities, DatabaseClient db, TransactionalOperator tx) {
 		this.pins = pins;
 		this.authzProperties = authzProperties;
 		this.audit = audit;
 		this.identities = identities;
+		this.db = db;
+		this.tx = tx;
 	}
 
 	public Mono<Pin> create(String fingerprint, String rawIdentity, String sourceCidr, List<String> principals,
@@ -105,14 +123,32 @@ public class PinService {
 		});
 	}
 
+	/**
+	 * Revokes every live pin of an identity, atomically: the revocations, one
+	 * {@code pin.revoke} audit row per pin (its id and fingerprint) and a summary
+	 * row commit together or not at all. A spelling that could pass for another
+	 * identity is refused, as on every pin write.
+	 *
+	 * @return how many pins this call revoked
+	 */
 	public Mono<Long> revokeForIdentity(String rawIdentity, String actor, String reason) {
+		if (identities.refusal(rawIdentity, true) != null) {
+			return Mono.error(new IllegalArgumentException(IDENTITY_REFUSED));
+		}
 		String identity = identities.canonical(rawIdentity);
 		Instant now = Instant.now();
-		return pins.findByIdentity(identity).filter(p -> p.revokedAt() == null).flatMap(p -> pins.save(p.revoked(now)))
-				.count().flatMap(
-						count -> audit
-								.record(actor, identity, "pin.revoke", "success", null, null,
-										Map.of("reason", reason, "revoked_count", String.valueOf(count)))
-								.thenReturn(count));
+		Mono<Long> revoke = db.sql(REVOKE_LIVE).bind("identity", identity).bind("now", now)
+				.map((row, meta) -> Map.of("pin_id", String.valueOf(row.get("id", UUID.class)), "fingerprint",
+						row.get("fingerprint", String.class), "reason", reason))
+				.all().collectList().flatMap(revoked -> {
+					List<AuditRecord> records = new ArrayList<>();
+					for (Map<String, String> pin : revoked) {
+						records.add(AuditRecord.builder(actor, identity, "pin.revoke", "success").detail(pin).build());
+					}
+					records.add(AuditRecord.builder(actor, identity, "pin.revoke", "success")
+							.detail(Map.of("reason", reason, "revoked_count", String.valueOf(revoked.size()))).build());
+					return audit.recordAll(records).thenReturn((long) revoked.size());
+				});
+		return tx.transactional(revoke);
 	}
 }
