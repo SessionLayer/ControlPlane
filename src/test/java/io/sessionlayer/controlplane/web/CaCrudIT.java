@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.config.CaConfig;
 import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.data.runtime.AuditEvent;
@@ -69,7 +70,7 @@ class CaCrudIT extends AbstractConfigApiIT {
 
 		client.get().uri("/v1/cas").header("Authorization", "Bearer " + token).exchange().expectStatus().isOk()
 				.expectBody().jsonPath("$.items").isArray();
-		List<AuditEvent> audit = auditEvents.findByActor(admin).collectList().block();
+		List<AuditEvent> audit = auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block();
 		assertThat(audit).anySatisfy(e -> assertThat(e.action()).isEqualTo("ca.create"));
 	}
 
@@ -295,7 +296,7 @@ class CaCrudIT extends AbstractConfigApiIT {
 
 		client.get().uri("/v1/cas/" + id).header("Authorization", "Bearer " + token).exchange().expectStatus().isOk()
 				.expectBody().jsonPath("$.rotationState").isEqualTo("outgoing");
-		List<AuditEvent> audit = auditEvents.findByActor(admin).collectList().block();
+		List<AuditEvent> audit = auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block();
 		assertThat(audit).anySatisfy(e -> assertThat(e.action()).isEqualTo("ca.rotate"));
 
 		String manageOnly = tokenWith("svc-ca-mng2-" + UUID.randomUUID(), PlatformPermissions.CA_MANAGE);

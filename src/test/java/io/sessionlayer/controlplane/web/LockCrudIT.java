@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.config.PlatformRole;
 import io.sessionlayer.controlplane.data.config.PlatformRoleRepository;
 import io.sessionlayer.controlplane.data.config.RoleBinding;
@@ -15,6 +16,7 @@ import io.sessionlayer.controlplane.machine.MachineIdentityService;
 import io.sessionlayer.controlplane.platform.PlatformPermissions;
 import io.sessionlayer.controlplane.support.AbstractAuthIT;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -41,6 +43,23 @@ class LockCrudIT extends AbstractAuthIT {
 	@Autowired
 	AccessLockRepository accessLocks;
 
+	/**
+	 * A lock typed in another case is stored, and so pushed to the Gateway, in the
+	 * spelling a live session carries, so it tears that session down too.
+	 */
+	@Test
+	void aMixedCaseIdentityLockIsStoredCanonical() {
+		String token = tokenWith("svc-lock-case-" + UUID.randomUUID(), PlatformPermissions.LOCK_WRITE);
+		String person = "mallory-" + UUID.randomUUID() + "@corp.example";
+
+		client.post().uri("/v1/locks").header("Authorization", "Bearer " + token)
+				.contentType(MediaType.APPLICATION_JSON)
+				.bodyValue(Map.of("target", Map.of("identities", List.of(person.toUpperCase(Locale.ROOT))), "reason",
+						"incident"))
+				.exchange().expectStatus().isCreated().expectBody().jsonPath("$.target.identities[0]")
+				.isEqualTo(person);
+	}
+
 	@Test
 	void createValidatesPersistsAndAudits() {
 		String admin = "svc-lock-admin-" + UUID.randomUUID();
@@ -50,11 +69,12 @@ class LockCrudIT extends AbstractAuthIT {
 				.contentType(MediaType.APPLICATION_JSON)
 				.bodyValue(Map.of("target", Map.of("identities", List.of("alice")), "reason", "incident")).exchange()
 				.expectStatus().isCreated().expectBody().jsonPath("$.id").isNotEmpty()
-				.jsonPath("$.target.identities[0]").isEqualTo("alice").jsonPath("$.createdBy").isEqualTo(admin);
+				.jsonPath("$.target.identities[0]").isEqualTo("alice").jsonPath("$.createdBy")
+				.isEqualTo(Identities.serviceAccount(admin));
 
 		client.get().uri("/v1/locks").header("Authorization", "Bearer " + token).exchange().expectStatus().isOk()
 				.expectBody().jsonPath("$.locks").isArray();
-		List<AuditEvent> audit = auditEvents.findByActor(admin).collectList().block();
+		List<AuditEvent> audit = auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block();
 		assertThat(audit).anySatisfy(e -> assertThat(e.action()).isEqualTo("lock.create"));
 	}
 
@@ -134,7 +154,7 @@ class LockCrudIT extends AbstractAuthIT {
 		client.delete().uri("/v1/locks/" + id).header("Authorization", "Bearer " + token).exchange().expectStatus()
 				.isNoContent();
 
-		List<AuditEvent> audit = auditEvents.findByActor(admin).collectList().block();
+		List<AuditEvent> audit = auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block();
 		assertThat(audit).anySatisfy(e -> assertThat(e.action()).isEqualTo("lock.release"));
 	}
 
@@ -146,7 +166,8 @@ class LockCrudIT extends AbstractAuthIT {
 			PlatformRole role = roles.save(
 					PlatformRole.create("lock-role-" + UUID.randomUUID(), List.of(permissions), "test", "default"))
 					.block();
-			bindings.save(RoleBinding.create(role.id(), "user", saName, null, "default")).block();
+			bindings.save(RoleBinding.create(role.id(), "user", Identities.serviceAccount(saName), null, "default"))
+					.block();
 		}
 		var token = machineIdentity.issueToken(new MachineIdentityService.TokenRequest("client_credentials", saName,
 				null, null, issued.clientSecret(), null), "203.0.113.30").block();

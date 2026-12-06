@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.config.PlatformRole;
 import io.sessionlayer.controlplane.data.config.PlatformRoleRepository;
 import io.sessionlayer.controlplane.data.config.RoleBinding;
@@ -112,7 +113,8 @@ class PlatformAuthzAuditFailureIT extends AbstractAuthIT {
 			PlatformRole role = roles
 					.save(PlatformRole.create("pa-role-" + UUID.randomUUID(), List.of(permissions), "test", "default"))
 					.block();
-			bindings.save(RoleBinding.create(role.id(), "user", saName, null, "default")).block();
+			bindings.save(RoleBinding.create(role.id(), "user", Identities.serviceAccount(saName), null, "default"))
+					.block();
 		}
 		var token = machineIdentity.issueToken(new MachineIdentityService.TokenRequest("client_credentials", saName,
 				null, null, issued.clientSecret(), null), "203.0.113.34").block();

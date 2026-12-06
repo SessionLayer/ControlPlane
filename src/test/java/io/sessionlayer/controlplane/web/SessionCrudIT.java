@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.runtime.AccessLock;
 import io.sessionlayer.controlplane.data.runtime.AccessLockRepository;
 import io.sessionlayer.controlplane.data.runtime.AuditEvent;
@@ -67,7 +68,7 @@ class SessionCrudIT extends AbstractConfigApiIT {
 			assertThat(lock.mode()).isEqualTo("strict");
 			assertThat(lock.targetSelector().path("identities").toString()).contains(identity);
 		});
-		List<AuditEvent> audit = auditEvents.findByActor(admin).collectList().block();
+		List<AuditEvent> audit = auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block();
 		assertThat(audit).anySatisfy(e -> assertThat(e.action()).isEqualTo("session.terminate"));
 	}
 

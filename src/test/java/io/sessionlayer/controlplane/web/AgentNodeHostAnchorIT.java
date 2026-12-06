@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.sessionlayer.controlplane.authz.ConnectAuthorizationService;
 import io.sessionlayer.controlplane.authz.ConnectDecision;
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.authz.NodeConnectionInfo;
 import io.sessionlayer.controlplane.ca.mtls.InternalMtlsCaService;
 import io.sessionlayer.controlplane.data.config.DpRule;
@@ -160,7 +161,8 @@ class AgentNodeHostAnchorIT extends AbstractAuthIT {
 		PlatformRole role = roles.save(
 				PlatformRole.create("agent-anchor-role-" + UUID.randomUUID(), List.of(permissions), "test", "default"))
 				.block();
-		bindings.save(RoleBinding.create(role.id(), "user", saName, null, "default")).block();
+		bindings.save(RoleBinding.create(role.id(), "user", Identities.serviceAccount(saName), null, "default"))
+				.block();
 		var token = machineIdentity.issueToken(new MachineIdentityService.TokenRequest("client_credentials", saName,
 				null, null, issued.clientSecret(), null), "203.0.113.30").block();
 		return token.accessToken();

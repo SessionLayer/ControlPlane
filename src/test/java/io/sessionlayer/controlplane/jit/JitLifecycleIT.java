@@ -3,6 +3,7 @@ package io.sessionlayer.controlplane.jit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.authz.LockMatching;
 import io.sessionlayer.controlplane.data.config.JitPolicy;
 import io.sessionlayer.controlplane.data.config.JitPolicyRepository;
@@ -16,6 +17,7 @@ import io.sessionlayer.controlplane.support.AbstractAuthIT;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -84,6 +86,30 @@ class JitLifecycleIT extends AbstractAuthIT {
 				() -> jit.approve(submitted.id(), "carol@corp", List.of(), "me").block());
 		assertThat(failure.reason()).isEqualTo(JitException.Reason.SELF_APPROVAL);
 		assertThat(requests.findById(submitted.id()).block().state()).isEqualTo(JitRequest.PENDING_APPROVAL);
+	}
+
+	/**
+	 * Separation of duties holds across spellings: a requester stored under one
+	 * case is the same person as an approver under another, and an approver named
+	 * in the chain in mixed case may still approve someone else's request.
+	 */
+	@Test
+	void selfApprovalAndApproverListsHoldAcrossSpellings() {
+		String zone = unique();
+		UUID node = seedNode(zone);
+		String carol = "carol-" + unique() + "@corp";
+		seedPolicy(zone, 3600, level("email", "Boss-" + zone + "@Corp"),
+				level("email", carol.toUpperCase(Locale.ROOT)));
+		JitRequest submitted = jit.submit(carol.toUpperCase(Locale.ROOT), node, "deploy", List.of(), "self").block();
+
+		JitRequest first = jit.approve(submitted.id(), "boss-" + zone + "@corp", List.of(), "ok").block();
+		assertThat(JitApprovalChain.approvedCount(first.approvals())).isEqualTo(1);
+		JitException failure = catchThrowableOfType(JitException.class,
+				() -> jit.approve(submitted.id(), carol, List.of(), "me").block());
+		assertThat(failure.reason()).isEqualTo(JitException.Reason.SELF_APPROVAL);
+		JitException again = catchThrowableOfType(JitException.class,
+				() -> jit.approve(submitted.id(), "BOSS-" + zone + "@corp", List.of(), "twice").block());
+		assertThat(again.reason()).isEqualTo(JitException.Reason.ALREADY_ACTED);
 	}
 
 	@Test
@@ -186,8 +212,8 @@ class JitLifecycleIT extends AbstractAuthIT {
 				Set.of("deploy"), "deploy", Set.of());
 		LockMatching.LockSubject otherUser = new LockMatching.LockSubject("someone-else@corp", node.toString(),
 				Map.of(), Set.of("deploy"), "deploy", Set.of());
-		assertThat(LockMatching.matches(lock.targetSelector(), revokedUser)).isTrue();
-		assertThat(LockMatching.matches(lock.targetSelector(), otherUser)).isFalse();
+		assertThat(LockMatching.matches(lock.targetSelector(), revokedUser, IdentityMatching.EMAIL)).isTrue();
+		assertThat(LockMatching.matches(lock.targetSelector(), otherUser, IdentityMatching.EMAIL)).isFalse();
 	}
 
 	@Test

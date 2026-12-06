@@ -39,6 +39,12 @@ public class IdTokenValidator {
 		public static final String IDENTITY_CLAIM_MISSING = "identity_claim_missing";
 		/** {@code identity-claim=email}, and the IdP did not vouch for the address. */
 		public static final String EMAIL_NOT_VERIFIED = "email_not_verified";
+		/**
+		 * The identity cannot name a principal: an email with a character an identifier
+		 * may not carry (one that could pass for another address), or a value in the
+		 * service-account namespace.
+		 */
+		public static final String IDENTITY_NOT_ACCEPTED = "identity_not_accepted";
 
 		private final String reason;
 
@@ -84,12 +90,15 @@ public class IdTokenValidator {
 	 * The one rule for naming a principal from any IdP-signed token (ID token,
 	 * bearer, logout token): the configured claim, required; with
 	 * {@code identity-claim=email}, vouched for by {@code email_verified} unless
-	 * the opt-out covers its absence. An email is returned in its canonical form
-	 * ({@link Identities#canonical}).
+	 * the opt-out covers its absence, and made only of characters an identifier may
+	 * carry ({@link Identities#isAcceptableEmail}). An email is returned folded
+	 * ({@link Identities#fold}); any other claim exactly as sent. No claim value
+	 * may enter the service-account namespace.
 	 *
 	 * @throws InvalidIdToken
-	 *             with {@link InvalidIdToken#IDENTITY_CLAIM_MISSING} or
-	 *             {@link InvalidIdToken#EMAIL_NOT_VERIFIED}
+	 *             with {@link InvalidIdToken#IDENTITY_CLAIM_MISSING},
+	 *             {@link InvalidIdToken#EMAIL_NOT_VERIFIED} or
+	 *             {@link InvalidIdToken#IDENTITY_NOT_ACCEPTED}
 	 */
 	public String identityOf(Jwt jwt) {
 		String claim = properties.getIdentityClaim();
@@ -98,9 +107,17 @@ public class IdTokenValidator {
 			throw new InvalidIdToken(InvalidIdToken.IDENTITY_CLAIM_MISSING, "the token has no '" + claim
 					+ "' claim (sessionlayer.oidc.identity-claim); the identity never falls back to 'sub'");
 		}
+		if (Identities.isReserved(identity)) {
+			throw new InvalidIdToken(InvalidIdToken.IDENTITY_NOT_ACCEPTED, "the '" + claim + "' claim starts with '"
+					+ Identities.SERVICE_ACCOUNT_PREFIX + "', which only service-account principals may carry");
+		}
 		if (EMAIL_CLAIM.equals(claim)) {
 			requireVerifiedEmail(jwt);
-			return Identities.canonical(identity);
+			if (!Identities.isAcceptableEmail(identity)) {
+				throw new InvalidIdToken(InvalidIdToken.IDENTITY_NOT_ACCEPTED, "the email is not one address with"
+						+ " only identifier characters (RFC 8264 IdentifierClass); it is refused rather than folded");
+			}
+			return Identities.fold(identity);
 		}
 		return identity;
 	}

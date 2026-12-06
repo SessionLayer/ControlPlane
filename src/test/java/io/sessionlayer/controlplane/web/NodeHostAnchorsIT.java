@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.config.PlatformRole;
 import io.sessionlayer.controlplane.data.config.PlatformRoleRepository;
 import io.sessionlayer.controlplane.data.config.RoleBinding;
@@ -75,7 +76,7 @@ class NodeHostAnchorsIT extends AbstractAuthIT {
 		// The repair is real, not cosmetic: the node leaves the state in which the
 		// Gateway aborts every session to it.
 		assertThat(health(token, node.id())).isEqualTo("unknown");
-		assertThat(auditEvents.findByActor(admin).collectList().block())
+		assertThat(auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block())
 				.anySatisfy(event -> assertThat(event.action()).isEqualTo("node.host_anchors.replace"));
 	}
 
@@ -251,7 +252,7 @@ class NodeHostAnchorsIT extends AbstractAuthIT {
 
 		// The replay returned the stored response instead of re-running the replace -
 		// which is what the single audit record proves.
-		assertThat(replays(admin)).isEqualTo(1);
+		assertThat(replays(Identities.serviceAccount(admin))).isEqualTo(1);
 
 		putAnchors(token, id, Map.of("pinnedHostKey", pinnedHostKeyLine()), key).expectStatus().isEqualTo(422);
 	}
@@ -335,7 +336,8 @@ class NodeHostAnchorsIT extends AbstractAuthIT {
 			PlatformRole role = roles.save(
 					PlatformRole.create("anchor-role-" + UUID.randomUUID(), List.of(permissions), "test", "default"))
 					.block();
-			bindings.save(RoleBinding.create(role.id(), "user", saName, null, "default")).block();
+			bindings.save(RoleBinding.create(role.id(), "user", Identities.serviceAccount(saName), null, "default"))
+					.block();
 		}
 		var token = machineIdentity.issueToken(new MachineIdentityService.TokenRequest("client_credentials", saName,
 				null, null, issued.clientSecret(), null), "203.0.113.30").block();

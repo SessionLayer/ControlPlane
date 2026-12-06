@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.config.PlatformRole;
 import io.sessionlayer.controlplane.data.config.PlatformRoleRepository;
 import io.sessionlayer.controlplane.data.runtime.AuditEvent;
@@ -45,7 +46,7 @@ class RoleBindingCrudIT extends AbstractConfigApiIT {
 
 		client.get().uri("/v1/role-bindings").header("Authorization", "Bearer " + token).exchange().expectStatus()
 				.isOk().expectBody().jsonPath("$.items").isArray();
-		List<AuditEvent> audit = auditEvents.findByActor(admin).collectList().block();
+		List<AuditEvent> audit = auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block();
 		assertThat(audit).anySatisfy(e -> assertThat(e.action()).isEqualTo("role_binding.create"));
 	}
 

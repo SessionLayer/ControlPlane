@@ -22,7 +22,7 @@ import net.jqwik.api.Provide;
 
 class PolicyEnginePropertyTest {
 
-	private final PolicyEngine engine = new DenyOverridesPolicyEngine();
+	private final PolicyEngine engine = new DenyOverridesPolicyEngine(IdentityMatching.EMAIL);
 
 	private static final Instant NOW = Instant.parse("2026-07-11T00:00:00Z");
 	private static final AuthorizationRequest ALICE = new AuthorizationRequest("alice",

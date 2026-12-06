@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.configapi;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.audit.AuditEventStore.AuditRecord;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.data.runtime.SessionLease;
 import io.sessionlayer.controlplane.data.runtime.SessionLeaseRepository;
 import io.sessionlayer.controlplane.web.ApiProblemException;
@@ -30,20 +31,22 @@ public class SessionLeaseAdminService {
 	private final CursorPages cursorPages;
 	private final AuditEventStore audit;
 	private final TransactionalOperator tx;
+	private final IdentityMatching identities;
 
 	public SessionLeaseAdminService(SessionLeaseRepository leases, CursorPages cursorPages, AuditEventStore audit,
-			TransactionalOperator tx) {
+			TransactionalOperator tx, IdentityMatching identities) {
 		this.leases = leases;
 		this.cursorPages = cursorPages;
 		this.audit = audit;
 		this.tx = tx;
+		this.identities = identities;
 	}
 
 	public Mono<CursorPages.Page<SessionLease>> list(String cursor, Integer limit, String identity,
 			Boolean activeOnly) {
 		List<Criteria> conditions = new ArrayList<>();
 		if (identity != null && !identity.isBlank()) {
-			conditions.add(Criteria.where("identity").is(identity));
+			conditions.add(Criteria.where("identity").in(identities.spellings(identity)));
 		}
 		if (activeOnly != null) {
 			Instant now = Instant.now();

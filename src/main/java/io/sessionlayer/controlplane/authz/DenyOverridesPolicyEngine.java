@@ -17,6 +17,12 @@ public class DenyOverridesPolicyEngine implements PolicyEngine {
 
 	private static final Logger LOG = LoggerFactory.getLogger(DenyOverridesPolicyEngine.class);
 
+	private final IdentityMatching identities;
+
+	public DenyOverridesPolicyEngine(IdentityMatching identities) {
+		this.identities = identities;
+	}
+
 	@Override
 	public DataPlaneDecision evaluate(AuthorizationRequest request, Collection<DpRule> grants,
 			Collection<AccessLock> locks, Instant now) {
@@ -30,7 +36,7 @@ public class DenyOverridesPolicyEngine implements PolicyEngine {
 
 	private DataPlaneDecision decide(AuthorizationRequest request, Collection<DpRule> grants,
 			Collection<AccessLock> locks, Instant now) {
-		List<DpRule> applicable = grants.stream().filter(rule -> applies(rule, request))
+		List<DpRule> applicable = grants.stream().filter(rule -> applies(rule, request, identities))
 				.sorted(Comparator.comparing(DpRule::id)).toList();
 		List<DpRule> allows = applicable.stream().filter(DenyOverridesPolicyEngine::isAllow).toList();
 		// Fail closed: anything that is not exactly an allow (a deny, or a mislabeled
@@ -77,14 +83,16 @@ public class DenyOverridesPolicyEngine implements PolicyEngine {
 		return "allow".equals(rule.effect());
 	}
 
-	private static boolean applies(DpRule rule, AuthorizationRequest request) {
+	private static boolean applies(DpRule rule, AuthorizationRequest request, IdentityMatching identities) {
 		// A group selects an allow only on fresh membership; a deny also selects on
 		// the last-known groups and, under the deny stale policy, on unknown
-		// membership (allow may fail open, deny fails closed).
+		// membership (allow may fail open, deny fails closed). An identity selects an
+		// allow only as named, a deny in any spelling that may be the subject.
 		boolean subject = isAllow(rule)
-				? Selectors.allowSubjectMatches(rule.identitySelector(), request.identity(), request.membership())
-				: Selectors.restrictiveSubjectMatches(rule.identitySelector(), request.identity(),
-						request.membership());
+				? Selectors.allowSubjectMatches(rule.identitySelector(), request.identity(), request.membership(),
+						identities)
+				: Selectors.restrictiveSubjectMatches(rule.identitySelector(), request.identity(), request.membership(),
+						identities);
 		if (!subject || !Selectors.labelMatches(rule.nodeLabelSelector(), request.nodeLabels())) {
 			return false;
 		}
@@ -94,14 +102,14 @@ public class DenyOverridesPolicyEngine implements PolicyEngine {
 		return !isAllow(rule) || Selectors.sourceIpPasses(rule.sourceIpCondition(), request.sourceIp());
 	}
 
-	private static AccessLock matchingLock(AuthorizationRequest request, Set<String> allowedLogins,
+	private AccessLock matchingLock(AuthorizationRequest request, Set<String> allowedLogins,
 			Collection<AccessLock> locks, Instant now) {
 		LockMatching.LockSubject subject = new LockMatching.LockSubject(request.identity(),
 				request.nodeId() == null ? null : request.nodeId().toString(), request.nodeLabels(),
 				Set.copyOf(allowedLogins), request.requestedPrincipal(), request.membership().restrictiveGroups(),
 				request.membership().restrictUnknown());
 		return locks.stream().filter(l -> unexpired(l, now))
-				.filter(l -> LockMatching.matches(l.targetSelector(), subject))
+				.filter(l -> LockMatching.matches(l.targetSelector(), subject, identities))
 				.min(Comparator.comparing(AccessLock::id)).orElse(null);
 	}
 

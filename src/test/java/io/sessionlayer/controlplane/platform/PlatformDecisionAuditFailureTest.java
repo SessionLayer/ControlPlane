@@ -7,6 +7,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.data.config.PlatformRole;
 import io.sessionlayer.controlplane.data.config.PlatformRoleRepository;
 import io.sessionlayer.controlplane.data.config.RoleBinding;
@@ -31,7 +32,8 @@ class PlatformDecisionAuditFailureTest {
 	private final PlatformRoleRepository roles = mock(PlatformRoleRepository.class);
 	private final RoleBindingRepository bindings = mock(RoleBindingRepository.class);
 	private final AuditEventStore audit = mock(AuditEventStore.class);
-	private final PlatformAuthorizationService service = new PlatformAuthorizationService(roles, bindings, audit);
+	private final PlatformAuthorizationService service = new PlatformAuthorizationService(roles, bindings, audit,
+			IdentityMatching.EMAIL);
 
 	private final PlatformSubject granted = new PlatformSubject("alice@example.com", List.of());
 	private final PlatformSubject ungranted = new PlatformSubject("mallory@example.com", List.of());

@@ -12,6 +12,7 @@ import io.r2dbc.spi.Row;
 import io.r2dbc.spi.RowMetadata;
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.audit.AuditEventStore.AuditRecord;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.data.config.OperatorSettings;
 import io.sessionlayer.controlplane.data.runtime.Node;
 import io.sessionlayer.controlplane.data.runtime.NodeRepository;
@@ -50,7 +51,7 @@ class RecordingStoreSeamTest {
 	private final InMemoryRecordingStore store = new InMemoryRecordingStore();
 
 	private final RecordingAccessService access = new RecordingAccessService(recordings, sessions, nodes, store,
-			authorization, audit, db, new RecordingAccessProperties());
+			authorization, audit, db, new RecordingAccessProperties(), IdentityMatching.EMAIL);
 	private final RecordingRetentionService retention = new RecordingRetentionService(recordings, sessions, store,
 			audit, db);
 

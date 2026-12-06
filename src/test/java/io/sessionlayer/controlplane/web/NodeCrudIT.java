@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.config.PlatformRole;
 import io.sessionlayer.controlplane.data.config.PlatformRoleRepository;
 import io.sessionlayer.controlplane.data.config.RoleBinding;
@@ -80,7 +81,7 @@ class NodeCrudIT extends AbstractAuthIT {
 		String list = client.get().uri("/v1/nodes").header("Authorization", "Bearer " + token).exchange().expectStatus()
 				.isOk().expectBody(String.class).returnResult().getResponseBody();
 		assertThat(list).contains(name);
-		List<AuditEvent> audit = auditEvents.findByActor(admin).collectList().block();
+		List<AuditEvent> audit = auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block();
 		assertThat(audit).anySatisfy(e -> assertThat(e.action()).isEqualTo("node.register"));
 	}
 
@@ -101,7 +102,7 @@ class NodeCrudIT extends AbstractAuthIT {
 		assertThat(node.address()).isNull();
 		assertThat(hostKeys.findByNodeId(node.id()).collectList().block()).singleElement()
 				.satisfies(row -> assertThat(row.source()).isEqualTo("pinned_key"));
-		assertThat(auditEvents.findByActor(admin).collectList().block())
+		assertThat(auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block())
 				.anySatisfy(e -> assertThat(e.detail().path("connector").asString()).isEqualTo("agent"));
 	}
 
@@ -175,7 +176,7 @@ class NodeCrudIT extends AbstractAuthIT {
 			assertThat(lock.mode()).isEqualTo("strict"); // kill → strict
 			assertThat(lock.reason()).isEqualTo("incident-42");
 		});
-		assertThat(auditEvents.findByActor(admin).collectList().block())
+		assertThat(auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block())
 				.anySatisfy(e -> assertThat(e.action()).isEqualTo("node.quarantine"));
 	}
 
@@ -196,7 +197,7 @@ class NodeCrudIT extends AbstractAuthIT {
 		assertThat(nodeLock(id)).isNull();
 		client.delete().uri("/v1/nodes/" + id + "/quarantine").header("Authorization", "Bearer " + token).exchange()
 				.expectStatus().isOk();
-		assertThat(auditEvents.findByActor(admin).collectList().block())
+		assertThat(auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block())
 				.anySatisfy(e -> assertThat(e.action()).isEqualTo("node.quarantine.release"));
 	}
 
@@ -234,7 +235,7 @@ class NodeCrudIT extends AbstractAuthIT {
 		String list = client.get().uri("/v1/nodes").header("Authorization", "Bearer " + token).exchange().expectStatus()
 				.isOk().expectBody(String.class).returnResult().getResponseBody();
 		assertThat(list).doesNotContain(name);
-		assertThat(auditEvents.findByActor(admin).collectList().block())
+		assertThat(auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block())
 				.anySatisfy(e -> assertThat(e.action()).isEqualTo("node.remove"));
 	}
 
@@ -258,7 +259,7 @@ class NodeCrudIT extends AbstractAuthIT {
 			assertThat(facet(selector, "identities")).isNotEmpty();
 		});
 		assertThat(nodeLock(node.id())).isNotNull();
-		assertThat(auditEvents.findByActor(admin).collectList().block())
+		assertThat(auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block())
 				.anySatisfy(e -> assertThat(e.action()).isEqualTo("agent.revoke"));
 	}
 
@@ -298,8 +299,8 @@ class NodeCrudIT extends AbstractAuthIT {
 				.expectStatus().isCreated().expectBody().jsonPath("$.token").isNotEmpty().jsonPath("$.nodeName")
 				.isEqualTo(agentNode);
 
-		List<String> actions = auditEvents.findByActor(admin).collectList().block().stream().map(AuditEvent::action)
-				.toList();
+		List<String> actions = auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block().stream()
+				.map(AuditEvent::action).toList();
 		assertThat(actions).contains("node.register", "join_token.issue");
 	}
 
@@ -347,7 +348,8 @@ class NodeCrudIT extends AbstractAuthIT {
 			PlatformRole role = roles.save(
 					PlatformRole.create("node-role-" + UUID.randomUUID(), List.of(permissions), "test", "default"))
 					.block();
-			bindings.save(RoleBinding.create(role.id(), "user", saName, null, "default")).block();
+			bindings.save(RoleBinding.create(role.id(), "user", Identities.serviceAccount(saName), null, "default"))
+					.block();
 		}
 		var token = machineIdentity.issueToken(new MachineIdentityService.TokenRequest("client_credentials", saName,
 				null, null, issued.clientSecret(), null), "203.0.113.30").block();

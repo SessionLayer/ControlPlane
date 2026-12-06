@@ -1,6 +1,7 @@
 package io.sessionlayer.controlplane.security;
 
 import io.sessionlayer.controlplane.authz.Cidrs;
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.web.ClientAddresses;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -20,6 +21,10 @@ final class BasicEscapeHatchFilter implements WebFilter {
 	private final PasswordEncoder passwordEncoder;
 
 	BasicEscapeHatchFilter(SecurityProperties.BasicAuth config, PasswordEncoder passwordEncoder) {
+		if (Identities.isReserved(config.getUsername())) {
+			throw new IllegalStateException("the Basic escape-hatch username must not start with '"
+					+ Identities.SERVICE_ACCOUNT_PREFIX + "', the service-account namespace");
+		}
 		this.config = config;
 		this.passwordEncoder = passwordEncoder;
 	}

@@ -8,6 +8,7 @@ import io.grpc.stub.StreamObserver;
 import io.netty.handler.ssl.SslContext;
 import io.sessionlayer.controlplane.auth.Secrets;
 import io.sessionlayer.controlplane.authz.GroupMembership;
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.breakglass.BreakglassCredentialService;
 import io.sessionlayer.controlplane.ca.CaSignerService;
 import io.sessionlayer.controlplane.ca.CertificateRequest;
@@ -585,9 +586,18 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 		String name = "robot-" + unique();
 		createdAccounts.add(
 				serviceAccounts.save(ServiceAccount.create(name, "ci", "private_key_jwt", null, "api")).block().id());
-		var membership = snapshots.membership(name, Instant.now()).block();
+		var membership = snapshots.membership(Identities.serviceAccount(name), Instant.now()).block();
 		assertThat(membership.label()).isEqualTo("machine");
 		assertThat(membership.restrictUnknown()).isFalse();
+		// Only the sa: namespace names a machine: the bare name, or a person's identity
+		// an account was named after, stays unknown.
+		String person = identity("namesake");
+		createdAccounts.add(
+				serviceAccounts.save(ServiceAccount.create(person, "ci", "private_key_jwt", null, "api")).block().id());
+		assertThat(snapshots.membership(name, Instant.now()).block().status())
+				.isEqualTo(GroupMembership.Status.MISSING);
+		assertThat(snapshots.membership(person, Instant.now()).block().status())
+				.isEqualTo(GroupMembership.Status.MISSING);
 	}
 
 	// The lock feed.
@@ -751,10 +761,14 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 		String staleNonMember = identity("stale");
 		staleSnapshot(staleNonMember, "staff-" + unique());
 		String missing = identity("missing");
-		String machine = "robot-" + unique();
-		identities.add(machine);
-		createdAccounts.add(serviceAccounts.save(ServiceAccount.create(machine, "ci", "private_key_jwt", null, "api"))
+		// An account named after the snapshot-less person must not make them a machine.
+		createdAccounts.add(serviceAccounts.save(ServiceAccount.create(missing, "ci", "private_key_jwt", null, "api"))
 				.block().id());
+		String robot = "robot-" + unique();
+		String machine = Identities.serviceAccount(robot);
+		identities.add(machine);
+		createdAccounts.add(
+				serviceAccounts.save(ServiceAccount.create(robot, "ci", "private_key_jwt", null, "api")).block().id());
 		allow(scope, identitiesSelector(freshMember, freshNonMember, staleNonMember, missing, machine), "deploy");
 		return new Cast(freshMember, freshNonMember, staleNonMember, missing, machine);
 	}

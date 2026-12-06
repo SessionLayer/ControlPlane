@@ -3,7 +3,7 @@ package io.sessionlayer.controlplane.recording;
 import io.r2dbc.spi.Row;
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.audit.AuditEventStore.AuditRecord;
-import io.sessionlayer.controlplane.authz.Identities;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.data.runtime.Node;
 import io.sessionlayer.controlplane.data.runtime.NodeRepository;
 import io.sessionlayer.controlplane.data.runtime.RecordingRef;
@@ -40,10 +40,12 @@ public class RecordingAccessService {
 	private final AuditEventStore audit;
 	private final DatabaseClient db;
 	private final RecordingAccessProperties properties;
+	private final IdentityMatching identities;
 
 	public RecordingAccessService(RecordingRefRepository recordings, SshSessionRepository sessions,
 			NodeRepository nodes, RecordingStore recordingStore, PlatformAuthorization platformAuthorization,
-			AuditEventStore audit, DatabaseClient db, RecordingAccessProperties properties) {
+			AuditEventStore audit, DatabaseClient db, RecordingAccessProperties properties,
+			IdentityMatching identities) {
 		this.recordings = recordings;
 		this.sessions = sessions;
 		this.nodes = nodes;
@@ -52,11 +54,12 @@ public class RecordingAccessService {
 		this.audit = audit;
 		this.db = db;
 		this.properties = properties;
+		this.identities = identities;
 	}
 
 	public Mono<CursorPages.Page<RecordingSummary>> list(String cursor, Integer limit, UUID sessionId,
 			String rawIdentity, UUID nodeId) {
-		String identity = Identities.canonical(rawIdentity);
+		String identity = identities.canonical(rawIdentity);
 		int pageSize = CursorPages.clamp(limit);
 		UUID after = CursorPages.decodeCursor(cursor);
 		StringBuilder sql = new StringBuilder(

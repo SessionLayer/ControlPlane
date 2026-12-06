@@ -24,7 +24,7 @@ class GroupMembershipEvaluationTest {
 
 	private static final Instant ASSERTED = Instant.parse("2026-07-10T20:00:00Z");
 
-	private final PolicyEngine engine = new DenyOverridesPolicyEngine();
+	private final PolicyEngine engine = new DenyOverridesPolicyEngine(IdentityMatching.EMAIL);
 
 	private final DpRule groupAllow = AuthzFixtures.allow("group-allow", AuthzFixtures.groups("sre"), List.of("deploy"),
 			List.of("shell"));

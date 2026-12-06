@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.jit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.jit.JitApprovalChain.Level;
 import java.time.Instant;
 import java.util.List;
@@ -23,28 +24,51 @@ class JitApprovalChainTest {
 	@Test
 	void emailLevelMatchesIdentityOnly() {
 		Level level = new Level("email", "boss@corp");
-		assertThat(JitApprovalChain.matches(level, "boss@corp", List.of())).isTrue();
-		assertThat(JitApprovalChain.matches(level, "other@corp", List.of("boss@corp"))).isFalse();
+		assertThat(JitApprovalChain.matches(level, "boss@corp", List.of(), IdentityMatching.EMAIL)).isTrue();
+		assertThat(JitApprovalChain.matches(level, "other@corp", List.of("boss@corp"), IdentityMatching.EMAIL))
+				.isFalse();
+	}
+
+	/**
+	 * An email level names a person in any spelling, but a service account only by
+	 * its own principal, and an opaque deployment compares exactly.
+	 */
+	@Test
+	void emailLevelNamesThePersonInAnySpelling() {
+		Level level = new Level("email", "Boss@Corp.Example");
+		assertThat(JitApprovalChain.matches(level, "boss@corp.example", List.of(), IdentityMatching.EMAIL)).isTrue();
+		assertThat(JitApprovalChain.matches(level, "sa:Boss@Corp.Example", List.of(), IdentityMatching.EMAIL))
+				.isFalse();
+		assertThat(JitApprovalChain.matches(level, "boss@corp.example", List.of(), IdentityMatching.EXACT)).isFalse();
+	}
+
+	@Test
+	void anApproverHasActedUnderAnySpelling() {
+		ArrayNode approvals = JitApprovalChain.append(mapper, null, "a@corp", 0, "approve", "ok", Instant.now());
+		assertThat(JitApprovalChain.hasActed(approvals, "A@Corp", IdentityMatching.EMAIL)).isTrue();
+		assertThat(JitApprovalChain.hasActed(approvals, "A@Corp", IdentityMatching.EXACT)).isFalse();
 	}
 
 	@Test
 	void groupLevelMatchesMembership() {
 		Level level = new Level("oidc_group", "secops");
-		assertThat(JitApprovalChain.matches(level, "any@corp", List.of("secops", "eng"))).isTrue();
-		assertThat(JitApprovalChain.matches(level, "any@corp", List.of("eng"))).isFalse();
+		assertThat(JitApprovalChain.matches(level, "any@corp", List.of("secops", "eng"), IdentityMatching.EMAIL))
+				.isTrue();
+		assertThat(JitApprovalChain.matches(level, "any@corp", List.of("eng"), IdentityMatching.EMAIL)).isFalse();
 	}
 
 	@Test
 	void unknownLevelKindMatchesNoOne() {
-		assertThat(JitApprovalChain.matches(new Level("magic", "x"), "x", List.of("x"))).isFalse();
+		assertThat(JitApprovalChain.matches(new Level("magic", "x"), "x", List.of("x"), IdentityMatching.EMAIL))
+				.isFalse();
 	}
 
 	@Test
 	void approvedCountAndActingTrackDistinctApprovers() {
 		ArrayNode approvals = JitApprovalChain.append(mapper, null, "a@corp", 0, "approve", "ok", Instant.now());
 		assertThat(JitApprovalChain.approvedCount(approvals)).isEqualTo(1);
-		assertThat(JitApprovalChain.hasActed(approvals, "a@corp")).isTrue();
-		assertThat(JitApprovalChain.hasActed(approvals, "b@corp")).isFalse();
+		assertThat(JitApprovalChain.hasActed(approvals, "a@corp", IdentityMatching.EMAIL)).isTrue();
+		assertThat(JitApprovalChain.hasActed(approvals, "b@corp", IdentityMatching.EMAIL)).isFalse();
 
 		ArrayNode two = JitApprovalChain.append(mapper, approvals, "b@corp", 1, "approve", null, Instant.now());
 		assertThat(JitApprovalChain.approvedCount(two)).isEqualTo(2);
@@ -54,7 +78,7 @@ class JitApprovalChainTest {
 	void denyDoesNotCountAsAnApproval() {
 		ArrayNode approvals = JitApprovalChain.append(mapper, null, "a@corp", 0, "deny", "no", Instant.now());
 		assertThat(JitApprovalChain.approvedCount(approvals)).isZero();
-		assertThat(JitApprovalChain.hasActed(approvals, "a@corp")).isTrue();
+		assertThat(JitApprovalChain.hasActed(approvals, "a@corp", IdentityMatching.EMAIL)).isTrue();
 	}
 
 	private ArrayNode chain(String... kindValue) {

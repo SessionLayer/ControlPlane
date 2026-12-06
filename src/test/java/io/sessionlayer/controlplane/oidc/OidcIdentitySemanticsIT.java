@@ -125,6 +125,24 @@ class OidcIdentitySemanticsIT extends AbstractAuthIT {
 				.isEqualTo("erin.ren\u00e9@corp.example");
 	}
 
+	/**
+	 * KELVIN SIGN lower-cases to ASCII k, so folding it would sign this user in as
+	 * kate. A verified address that could pass for another is refused instead.
+	 */
+	@Test
+	void aVerifiedEmailThatFoldsToAnotherPersonIsRefusedAndAudited() {
+		Map<String, String> params = begin();
+		String code = "code-" + UUID.randomUUID();
+		IDP.registerCode(code, "sub-kelvin", "\u212Aate@corp.example", List.of(), CLIENT_ID, params.get("nonce"),
+				Instant.now().plusSeconds(300));
+
+		assertThatThrownBy(() -> oidcRpService.handleCallback(code, params.get("state"), "203.0.113.5").block())
+				.isInstanceOfSatisfying(IdTokenValidator.InvalidIdToken.class, invalid -> assertThat(invalid.reason())
+						.isEqualTo(IdTokenValidator.InvalidIdToken.IDENTITY_NOT_ACCEPTED));
+		assertThat(loginStatus(params)).isEqualTo("failed");
+		assertThat(latestDeniedLoginReason()).isEqualTo("identity_not_accepted");
+	}
+
 	/** A pin an admin created under one spelling is the same principal's pin. */
 	@Test
 	void aPinCreatedUnderAnotherSpellingIsRevokedWithTheCanonicalOne() {

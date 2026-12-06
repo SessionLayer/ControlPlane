@@ -1,5 +1,6 @@
 package io.sessionlayer.controlplane.grpc;
 
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.authz.LockFeedProperties;
 import io.sessionlayer.controlplane.data.runtime.AccessLock;
 import io.sessionlayer.controlplane.data.runtime.AccessLockRepository;
@@ -36,13 +37,16 @@ public class LockFeedHub {
 
 	private final long feedEpoch = System.currentTimeMillis();
 
-	public LockFeedHub(AccessLockRepository locks, LockFeedProperties properties) {
+	private final IdentityMatching identities;
+
+	public LockFeedHub(AccessLockRepository locks, LockFeedProperties properties, IdentityMatching identities) {
 		this.locks = locks;
 		this.properties = properties;
+		this.identities = identities;
 	}
 
 	public void publishAdded(AccessLock lock) {
-		emit(LockEvent.newBuilder().setAdded(LockCodec.toProto(lock)).build());
+		emit(LockEvent.newBuilder().setAdded(LockCodec.toProto(lock, identities)).build());
 	}
 
 	public void publishRemoved(UUID lockId) {
@@ -67,7 +71,7 @@ public class LockFeedHub {
 	 */
 	Mono<LockEvent> snapshotEvent() {
 		return Mono.defer(() -> locks.findNotExpiredBefore(Instant.now().minus(properties.getExpiredRetention()))
-				.map(LockCodec::toProto).collectList()
+				.map(lock -> LockCodec.toProto(lock, identities)).collectList()
 				.map(list -> LockEvent.newBuilder()
 						.setSnapshot(LockSnapshot.newBuilder().addAllLocks(list).setFeedEpoch(feedEpoch).build())
 						.build()));

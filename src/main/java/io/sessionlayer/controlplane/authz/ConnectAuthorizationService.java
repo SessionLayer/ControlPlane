@@ -94,6 +94,7 @@ public class ConnectAuthorizationService {
 	private final ObjectMapper objectMapper;
 	private final TransactionalOperator tx;
 	private final DatabaseClient db;
+	private final IdentityMatching identities;
 
 	public ConnectAuthorizationService(NodeRepository nodes, NodeHostKeyRepository hostKeys,
 			CaRotationService caRotation, DpRuleRepository dpRules, AccessLockRepository accessLocks,
@@ -106,7 +107,7 @@ public class ConnectAuthorizationService {
 			BreakglassPolicyRepository breakglassPolicies, BreakglassProperties breakglassProperties,
 			AuditEventStore audit, AuthzProperties properties, PresenceRepository presence,
 			PresenceFreshness presenceFreshness, SloMetrics metrics, ObjectMapper objectMapper,
-			TransactionalOperator tx, DatabaseClient db) {
+			TransactionalOperator tx, DatabaseClient db, IdentityMatching identities) {
 		this.nodes = nodes;
 		this.hostKeys = hostKeys;
 		this.caRotation = caRotation;
@@ -136,6 +137,7 @@ public class ConnectAuthorizationService {
 		this.objectMapper = objectMapper;
 		this.tx = tx;
 		this.db = db;
+		this.identities = identities;
 	}
 
 	/**
@@ -149,7 +151,7 @@ public class ConnectAuthorizationService {
 			String breakglassToken, List<String> credentialPrincipals) {
 		// One spelling per principal from here on: leases, session rows and audit are
 		// keyed by it, so a case variant cannot open a second session-limit bucket.
-		String identity = Identities.canonical(rawIdentity);
+		String identity = identities.canonical(rawIdentity);
 		boolean hasName = !isBlank(nodeName);
 		if (callerGatewayId == null || sessionId == null || isBlank(identity) || isBlank(requestedPrincipal)
 				|| (!hasName && nodeId == null)) {
@@ -351,8 +353,8 @@ public class ConnectAuthorizationService {
 
 	private DpRule syntheticJitRule(JitRequest grant, String identity, Instant now) {
 		ObjectNode identitySelector = objectMapper.createObjectNode();
-		ArrayNode identities = identitySelector.putArray("identities");
-		identities.add(identity);
+		ArrayNode grantee = identitySelector.putArray("identities");
+		grantee.add(identity);
 		int ttl = remainingSeconds(grant.grantExpiresAt(), now);
 		return DpRule.create("jit:" + nullSafe(grant.jitPolicyName()), identitySelector, null, null,
 				List.of(grant.principal()), ttl, grant.capabilities() == null ? List.of() : grant.capabilities(),
@@ -617,8 +619,8 @@ public class ConnectAuthorizationService {
 	// deny policy.
 	private Mono<Integer> resolveConcurrencyLimit(String identity, GroupMembership membership) {
 		return sessionLimitPolicies.findAll()
-				.filter(policy -> policy.maxConcurrentSessions() != null
-						&& Selectors.restrictiveSubjectMatches(policy.identitySelector(), identity, membership))
+				.filter(policy -> policy.maxConcurrentSessions() != null && Selectors
+						.restrictiveSubjectMatches(policy.identitySelector(), identity, membership, identities))
 				.map(policy -> policy.maxConcurrentSessions()).reduce(Math::min)
 				.switchIfEmpty(operatorSettings.findSingleton()
 						.flatMap(settings -> Mono.justOrEmpty(settings.defaultMaxConcurrentSessions())));
@@ -650,11 +652,10 @@ public class ConnectAuthorizationService {
 	private Mono<SessionCeilings> resolveSessionCeilings(String identity, GroupMembership membership) {
 		GroupMembership lastKnown = membership.lastKnownOnly();
 		return sessionLimitPolicies.findAll().collectList().flatMap(policies -> {
-			List<SessionLimitPolicy> matching = policies.stream().filter(
-					policy -> Selectors.restrictiveSubjectMatches(policy.identitySelector(), identity, membership))
-					.toList();
-			boolean unknownLimited = membership.restrictUnknown() && matching.stream().anyMatch(
-					policy -> !Selectors.restrictiveSubjectMatches(policy.identitySelector(), identity, lastKnown));
+			List<SessionLimitPolicy> matching = policies.stream().filter(policy -> Selectors
+					.restrictiveSubjectMatches(policy.identitySelector(), identity, membership, identities)).toList();
+			boolean unknownLimited = membership.restrictUnknown() && matching.stream().anyMatch(policy -> !Selectors
+					.restrictiveSubjectMatches(policy.identitySelector(), identity, lastKnown, identities));
 			Integer duration = mostRestrictive(matching, SessionLimitPolicy::maxSessionSeconds);
 			Integer idle = mostRestrictive(matching, SessionLimitPolicy::idleTimeoutSeconds);
 			if (duration != null && idle != null) {
@@ -706,14 +707,14 @@ public class ConnectAuthorizationService {
 		}).thenReturn(ConnectDecision.denied());
 	}
 
-	private static AccessLock firstMatchingLock(AuthorizationRequest request, Set<String> allowedLogins,
+	private AccessLock firstMatchingLock(AuthorizationRequest request, Set<String> allowedLogins,
 			Collection<AccessLock> locks, Instant now) {
 		LockMatching.LockSubject subject = new LockMatching.LockSubject(request.identity(),
 				request.nodeId() == null ? null : request.nodeId().toString(), request.nodeLabels(),
 				Set.copyOf(allowedLogins), request.requestedPrincipal(), request.membership().restrictiveGroups(),
 				request.membership().restrictUnknown());
 		return locks.stream().filter(lock -> lock.expiresAt() == null || lock.expiresAt().isAfter(now))
-				.filter(lock -> LockMatching.matches(lock.targetSelector(), subject))
+				.filter(lock -> LockMatching.matches(lock.targetSelector(), subject, identities))
 				.min(java.util.Comparator.comparing(AccessLock::id)).orElse(null);
 	}
 

@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.configapi;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.audit.AuditEventStore.AuditRecord;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.data.runtime.AccessLock;
 import io.sessionlayer.controlplane.data.runtime.AccessLockRepository;
 import io.sessionlayer.controlplane.data.runtime.NodeRepository;
@@ -33,10 +34,12 @@ public class SessionManagementService {
 	private final TransactionalOperator tx;
 	private final ObjectMapper objectMapper;
 	private final SessionManagementProperties properties;
+	private final IdentityMatching identities;
 
 	public SessionManagementService(SshSessionRepository sessions, CursorPages cursorPages,
 			AccessLockRepository accessLocks, NodeRepository nodes, LockFeedHub lockFeedHub, AuditEventStore audit,
-			TransactionalOperator tx, ObjectMapper objectMapper, SessionManagementProperties properties) {
+			TransactionalOperator tx, ObjectMapper objectMapper, SessionManagementProperties properties,
+			IdentityMatching identities) {
 		this.sessions = sessions;
 		this.cursorPages = cursorPages;
 		this.accessLocks = accessLocks;
@@ -46,13 +49,14 @@ public class SessionManagementService {
 		this.tx = tx;
 		this.objectMapper = objectMapper;
 		this.properties = properties;
+		this.identities = identities;
 	}
 
 	public Mono<CursorPages.Page<SshSession>> list(String cursor, Integer limit, String identity, UUID nodeId,
 			String accessModel, Boolean activeOnly) {
 		Criteria criteria = Criteria.empty();
 		if (identity != null) {
-			criteria = criteria.and("identity").is(identity);
+			criteria = criteria.and("identity").in(identities.spellings(identity));
 		}
 		if (nodeId != null) {
 			criteria = criteria.and("nodeId").is(nodeId);

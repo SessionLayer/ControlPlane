@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.config.PlatformRole;
 import io.sessionlayer.controlplane.data.config.PlatformRoleRepository;
 import io.sessionlayer.controlplane.data.config.RoleBinding;
@@ -66,7 +67,7 @@ class PrometheusOAuthScrapeIT extends AbstractAuthIT {
 				.clientSecret();
 		PlatformRole role = roles.save(PlatformRole.create("metrics-" + UUID.randomUUID(),
 				List.of(PlatformPermissions.METRICS_READ), "scrape", "default")).block();
-		bindings.save(RoleBinding.create(role.id(), "user", name, null, "default")).block();
+		bindings.save(RoleBinding.create(role.id(), "user", Identities.serviceAccount(name), null, "default")).block();
 
 		String host = "host.docker.internal:" + port;
 		String config = """

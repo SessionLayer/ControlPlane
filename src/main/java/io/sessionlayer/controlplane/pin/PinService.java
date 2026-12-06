@@ -2,7 +2,7 @@ package io.sessionlayer.controlplane.pin;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.authz.AuthzProperties;
-import io.sessionlayer.controlplane.authz.Identities;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.data.runtime.Pin;
 import io.sessionlayer.controlplane.data.runtime.PinRepository;
 import java.time.Duration;
@@ -20,16 +20,19 @@ public class PinService {
 	private final PinRepository pins;
 	private final AuthzProperties authzProperties;
 	private final AuditEventStore audit;
+	private final IdentityMatching identities;
 
-	public PinService(PinRepository pins, AuthzProperties authzProperties, AuditEventStore audit) {
+	public PinService(PinRepository pins, AuthzProperties authzProperties, AuditEventStore audit,
+			IdentityMatching identities) {
 		this.pins = pins;
 		this.authzProperties = authzProperties;
 		this.audit = audit;
+		this.identities = identities;
 	}
 
 	public Mono<Pin> create(String fingerprint, String rawIdentity, String sourceCidr, List<String> principals,
 			long ttlSeconds, String actor) {
-		String identity = Identities.canonical(rawIdentity);
+		String identity = identities.canonical(rawIdentity);
 		if (fingerprint == null || fingerprint.isBlank() || identity == null || identity.isBlank() || principals == null
 				|| principals.isEmpty()) {
 			return Mono.error(new IllegalArgumentException("fingerprint, identity and principals are required"));
@@ -75,7 +78,7 @@ public class PinService {
 	 * permission gating this read, also MINTS pins.
 	 */
 	public Flux<Pin> listActive(String rawIdentity) {
-		String identity = Identities.canonical(rawIdentity);
+		String identity = identities.canonical(rawIdentity);
 		Instant now = Instant.now();
 		Flux<Pin> matching = (identity == null || identity.isBlank()) ? pins.findAll() : pins.findByIdentity(identity);
 		return matching.filter(p -> p.active(now));
@@ -93,7 +96,7 @@ public class PinService {
 	}
 
 	public Mono<Long> revokeForIdentity(String rawIdentity, String actor, String reason) {
-		String identity = Identities.canonical(rawIdentity);
+		String identity = identities.canonical(rawIdentity);
 		Instant now = Instant.now();
 		return pins.findByIdentity(identity).filter(p -> p.revokedAt() == null).flatMap(p -> pins.save(p.revoked(now)))
 				.count().flatMap(

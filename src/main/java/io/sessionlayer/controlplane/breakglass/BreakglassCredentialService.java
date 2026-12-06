@@ -2,7 +2,7 @@ package io.sessionlayer.controlplane.breakglass;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.auth.Secrets;
-import io.sessionlayer.controlplane.authz.Identities;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.data.runtime.BreakglassCredential;
 import io.sessionlayer.controlplane.data.runtime.BreakglassCredentialRepository;
 import io.sessionlayer.controlplane.data.runtime.BreakglassOfflineCode;
@@ -25,13 +25,16 @@ public class BreakglassCredentialService {
 	private final BreakglassOfflineCodeRepository codes;
 	private final BreakglassProperties properties;
 	private final AuditEventStore audit;
+	private final IdentityMatching identities;
 
 	public BreakglassCredentialService(BreakglassCredentialRepository credentials,
-			BreakglassOfflineCodeRepository codes, BreakglassProperties properties, AuditEventStore audit) {
+			BreakglassOfflineCodeRepository codes, BreakglassProperties properties, AuditEventStore audit,
+			IdentityMatching identities) {
 		this.credentials = credentials;
 		this.codes = codes;
 		this.properties = properties;
 		this.audit = audit;
+		this.identities = identities;
 	}
 
 	public static final class InvalidBreakglassException extends RuntimeException {
@@ -45,7 +48,7 @@ public class BreakglassCredentialService {
 
 	public Mono<BreakglassCredential> register(byte[] skBlob, String rawIdentity, List<String> allowedPrincipals,
 			JsonNode nodeSelector, Instant expiresAt, String actor) {
-		String identity = Identities.canonical(rawIdentity);
+		String identity = identities.canonical(rawIdentity);
 		if (identity == null || identity.isBlank()) {
 			return Mono.error(new InvalidBreakglassException("identity is required"));
 		}
@@ -83,7 +86,7 @@ public class BreakglassCredentialService {
 
 	public Mono<IssuedCodes> issueOfflineCodes(String rawIdentity, List<String> allowedPrincipals,
 			JsonNode nodeSelector, String sourceCidr, Integer count, Integer ttlSeconds, String actor) {
-		String identity = Identities.canonical(rawIdentity);
+		String identity = identities.canonical(rawIdentity);
 		if (identity == null || identity.isBlank()) {
 			return Mono.error(new InvalidBreakglassException("identity is required"));
 		}

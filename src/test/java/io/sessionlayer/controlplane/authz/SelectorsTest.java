@@ -17,12 +17,17 @@ class SelectorsTest {
 
 	@Test
 	void identityByNameGroupOrAll() {
-		assertThat(Selectors.identityMatches(AuthzFixtures.identity("alice"), "alice", List.of())).isTrue();
-		assertThat(Selectors.identityMatches(AuthzFixtures.identity("alice"), "bob", List.of())).isFalse();
-		assertThat(Selectors.identityMatches(AuthzFixtures.groups("admins"), "bob", List.of("admins"))).isTrue();
-		assertThat(Selectors.identityMatches(AuthzFixtures.groups("admins"), "bob", List.of("devs"))).isFalse();
-		assertThat(Selectors.identityMatches(AuthzFixtures.identityAll(), "anyone", List.of())).isTrue();
-		assertThat(Selectors.identityMatches(null, "alice", List.of())).isFalse();
+		assertThat(Selectors.identityMatches(AuthzFixtures.identity("alice"), "alice", List.of(),
+				IdentityMatching.EMAIL::names)).isTrue();
+		assertThat(Selectors.identityMatches(AuthzFixtures.identity("alice"), "bob", List.of(),
+				IdentityMatching.EMAIL::names)).isFalse();
+		assertThat(Selectors.identityMatches(AuthzFixtures.groups("admins"), "bob", List.of("admins"),
+				IdentityMatching.EMAIL::names)).isTrue();
+		assertThat(Selectors.identityMatches(AuthzFixtures.groups("admins"), "bob", List.of("devs"),
+				IdentityMatching.EMAIL::names)).isFalse();
+		assertThat(Selectors.identityMatches(AuthzFixtures.identityAll(), "anyone", List.of(),
+				IdentityMatching.EMAIL::names)).isTrue();
+		assertThat(Selectors.identityMatches(null, "alice", List.of(), IdentityMatching.EMAIL::names)).isFalse();
 	}
 
 	@Test
@@ -30,9 +35,12 @@ class SelectorsTest {
 		GroupMembership fresh = GroupMembership.known(List.of("admins"));
 		GroupMembership stale = new GroupMembership(GroupMembership.Status.STALE, Set.of("admins"), Instant.EPOCH,
 				"web_login", true);
-		assertThat(Selectors.allowSubjectMatches(AuthzFixtures.groups("admins"), "bob", fresh)).isTrue();
-		assertThat(Selectors.allowSubjectMatches(AuthzFixtures.groups("admins"), "bob", stale)).isFalse();
-		assertThat(Selectors.allowSubjectMatches(AuthzFixtures.identity("bob"), "bob", stale)).isTrue();
+		assertThat(Selectors.allowSubjectMatches(AuthzFixtures.groups("admins"), "bob", fresh, IdentityMatching.EMAIL))
+				.isTrue();
+		assertThat(Selectors.allowSubjectMatches(AuthzFixtures.groups("admins"), "bob", stale, IdentityMatching.EMAIL))
+				.isFalse();
+		assertThat(Selectors.allowSubjectMatches(AuthzFixtures.identity("bob"), "bob", stale, IdentityMatching.EMAIL))
+				.isTrue();
 	}
 
 	@Test
@@ -41,12 +49,16 @@ class SelectorsTest {
 		GroupMembership missingLastKnown = missing.lastKnownOnly();
 		GroupMembership staleMember = new GroupMembership(GroupMembership.Status.STALE, Set.of("admins"), Instant.EPOCH,
 				"web_login", false);
-		assertThat(Selectors.restrictiveSubjectMatches(AuthzFixtures.groups("admins"), "bob", missing)).isTrue();
-		assertThat(Selectors.restrictiveSubjectMatches(AuthzFixtures.groups("admins"), "bob", missingLastKnown))
+		assertThat(Selectors.restrictiveSubjectMatches(AuthzFixtures.groups("admins"), "bob", missing,
+				IdentityMatching.EMAIL)).isTrue();
+		assertThat(Selectors.restrictiveSubjectMatches(AuthzFixtures.groups("admins"), "bob", missingLastKnown,
+				IdentityMatching.EMAIL)).isFalse();
+		assertThat(Selectors.restrictiveSubjectMatches(AuthzFixtures.groups("admins"), "bob", staleMember,
+				IdentityMatching.EMAIL)).isTrue();
+		assertThat(Selectors.restrictiveSubjectMatches(AuthzFixtures.identity("alice"), "bob", missing,
+				IdentityMatching.EMAIL)).isFalse();
+		assertThat(Selectors.restrictiveSubjectMatches(AuthzFixtures.groups(), "bob", missing, IdentityMatching.EMAIL))
 				.isFalse();
-		assertThat(Selectors.restrictiveSubjectMatches(AuthzFixtures.groups("admins"), "bob", staleMember)).isTrue();
-		assertThat(Selectors.restrictiveSubjectMatches(AuthzFixtures.identity("alice"), "bob", missing)).isFalse();
-		assertThat(Selectors.restrictiveSubjectMatches(AuthzFixtures.groups(), "bob", missing)).isFalse();
 	}
 
 	@Test

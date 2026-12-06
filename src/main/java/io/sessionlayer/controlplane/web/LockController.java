@@ -7,6 +7,7 @@ import io.sessionlayer.controlplane.api.model.LockMode;
 import io.sessionlayer.controlplane.api.model.LockResource;
 import io.sessionlayer.controlplane.api.model.LockTarget;
 import io.sessionlayer.controlplane.audit.AuditEventStore;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.data.runtime.AccessLock;
 import io.sessionlayer.controlplane.data.runtime.AccessLockRepository;
 import io.sessionlayer.controlplane.grpc.LockFeedHub;
@@ -40,16 +41,18 @@ public class LockController implements LocksApi {
 	private final PlatformAuthorization platformAuthorization;
 	private final CurrentAuthentication currentAuthentication;
 	private final TransactionalOperator tx;
+	private final IdentityMatching identities;
 
 	public LockController(AccessLockRepository accessLocks, LockFeedHub lockFeedHub, AuditEventStore audit,
 			PlatformAuthorization platformAuthorization, CurrentAuthentication currentAuthentication,
-			TransactionalOperator tx) {
+			TransactionalOperator tx, IdentityMatching identities) {
 		this.accessLocks = accessLocks;
 		this.lockFeedHub = lockFeedHub;
 		this.audit = audit;
 		this.platformAuthorization = platformAuthorization;
 		this.currentAuthentication = currentAuthentication;
 		this.tx = tx;
+		this.identities = identities;
 	}
 
 	@Override
@@ -57,7 +60,7 @@ public class LockController implements LocksApi {
 			ServerWebExchange exchange) {
 		return createLockRequest.flatMap(req -> withPermission(PlatformPermissions.LOCK_WRITE, subject -> {
 			LockIngestValidation.checkReason(req.getReason());
-			var selector = LockIngestValidation.toSelector(req.getTarget());
+			var selector = LockIngestValidation.toSelector(req.getTarget(), identities);
 			Integer ttlSeconds = LockIngestValidation.normalizeTtl(req.getTtlSeconds());
 			Instant now = Instant.now();
 			Instant expiresAt = ttlSeconds == null ? null : now.plusSeconds(ttlSeconds);

@@ -1,5 +1,6 @@
 package io.sessionlayer.controlplane.security;
 
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.config.PlatformRole;
 import io.sessionlayer.controlplane.data.config.PlatformRoleRepository;
 import io.sessionlayer.controlplane.data.config.RoleBinding;
@@ -51,7 +52,7 @@ class RestSecurityIT extends AbstractAuthIT {
 
 		PlatformRole role = roles.save(PlatformRole.create("rest-admin-" + UUID.randomUUID(),
 				List.of(PlatformPermissions.USER_MANAGE), "test", "default")).block();
-		bindings.save(RoleBinding.create(role.id(), "user", sa, null, "default")).block();
+		bindings.save(RoleBinding.create(role.id(), "user", Identities.serviceAccount(sa), null, "default")).block();
 
 		client.post().uri("/v1/otp").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
 				.bodyValue(Map.of("identity", "alice", "allowedPrincipals", List.of("deploy"))).exchange()
