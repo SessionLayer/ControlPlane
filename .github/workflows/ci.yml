@@ -8,6 +8,7 @@ name: ci
 
 on:
   push:
+    branches: [main]
   pull_request:
   # Nightly, so main is re-checked without a commit: a newly published
   # advisory fails the dependency audit, and a test image that stops pulling
@@ -20,7 +21,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   gate:
