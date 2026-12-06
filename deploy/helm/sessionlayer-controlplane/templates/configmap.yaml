@@ -17,11 +17,10 @@ data:
   SESSIONLAYER_MTLS_SERVER_HOSTNAMES: {{ include "sessionlayer-controlplane.mtlsHostnames" . | quote }}
 
   {{- /*
-  The application ships a working development object-store credential and
-  endpoint. Left unset here, recordings would silently target it, so the
-  endpoint is demanded rather than defaulted.
+  The application has no object-store endpoint outside development and refuses
+  to start without one, so the chart demands it at render time instead.
   */}}
-  SESSIONLAYER_RECORDING_WORM_ENDPOINT: {{ required "sessionlayer-controlplane: set recording.worm.endpoint to your WORM object store's URL. The application's built-in default points at a development object store with a well-known credential." .Values.recording.worm.endpoint | quote }}
+  SESSIONLAYER_RECORDING_WORM_ENDPOINT: {{ required "sessionlayer-controlplane: set recording.worm.endpoint to your WORM object store's URL. The application has no default and refuses to start without one." .Values.recording.worm.endpoint | quote }}
   SESSIONLAYER_RECORDING_WORM_REGION: {{ .Values.recording.worm.region | quote }}
   SESSIONLAYER_RECORDING_WORM_BUCKET: {{ .Values.recording.worm.bucket | quote }}
   SESSIONLAYER_RECORDING_WORM_PATH_STYLE_ACCESS: {{ .Values.recording.worm.pathStyleAccess | quote }}
