@@ -41,22 +41,19 @@ public class ServiceAccountConfigService {
 		return accounts.findById(id).switchIfEmpty(Mono.error(ApiProblemException.notFound("service account", id)));
 	}
 
-	public Mono<ServiceAccount> create(String actor, String name, String description, String authMethod,
-			String keyReference) {
-		validate(keyReference);
+	public Mono<ServiceAccount> create(String actor, String name, String description, String authMethod) {
 		ServiceAccount account = ServiceAccount.create(name, description,
-				authMethod == null ? DEFAULT_AUTH_METHOD : authMethod, keyReference, ORIGIN_API);
+				authMethod == null ? DEFAULT_AUTH_METHOD : authMethod, ORIGIN_API);
 		return persist(null, account, actor, "service_account.create", name);
 	}
 
 	public Mono<ServiceAccount> update(UUID id, String actor, Long expectedVersion, String description,
-			String authMethod, String keyReference) {
-		validate(keyReference);
+			String authMethod) {
 		return get(id).flatMap(existing -> {
 			requireVersion(expectedVersion, existing.version());
 			ServiceAccount updated = new ServiceAccount(existing.id(), existing.name(), description,
-					authMethod == null ? existing.authMethod() : authMethod, keyReference, ORIGIN_API,
-					existing.version(), existing.createdAt(), existing.updatedAt());
+					authMethod == null ? existing.authMethod() : authMethod, ORIGIN_API, existing.version(),
+					existing.createdAt(), existing.updatedAt());
 			return persist(existing, updated, actor, "service_account.update", existing.name());
 		});
 	}
@@ -81,12 +78,6 @@ public class ServiceAccountConfigService {
 				e -> ApiProblemException.conflict("the service account was modified concurrently (stale version)"))
 				.onErrorMap(DataIntegrityViolationException.class,
 						e -> ApiProblemException.conflict("a service account named '" + name + "' already exists"));
-	}
-
-	private static void validate(String keyReference) {
-		if (keyReference != null && keyReference.contains("PRIVATE KEY")) {
-			throw ApiProblemException.validation("keyReference must be a public reference, not private material");
-		}
 	}
 
 	private static void requireVersion(Long expected, Long actual) {

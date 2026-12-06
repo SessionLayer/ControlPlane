@@ -52,7 +52,8 @@ class ApiDriftIT extends AbstractAuthIT {
 	 * Specified, and implemented by another work item (revoking every pin of an
 	 * identity). Remove an entry once code answers it.
 	 */
-	private static final Set<String> SPECIFIED_AHEAD_OF_CODE = Set.of("DELETE /v1/pins");
+	private static final Set<String> SPECIFIED_AHEAD_OF_CODE = Set.of("DELETE /v1/pins", "POST /v1/cas/{caId}/drain",
+			"POST /v1/cas/{caId}/promote");
 
 	@Autowired
 	List<RequestMappingHandlerMapping> annotatedMappings;

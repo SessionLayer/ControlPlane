@@ -128,8 +128,9 @@ public class AuthController implements AuthApi {
 	}
 
 	private static PinResource toPinResource(io.sessionlayer.controlplane.data.runtime.Pin pin) {
-		PinResource resource = new PinResource(pin.id(), pin.fingerprint(), pin.identity(), pin.principals(),
-				toOffset(pin.expiresAt()));
+		// Every pin is an admin pin until automatic pinning (W-41) lands.
+		PinResource resource = new PinResource().id(pin.id()).fingerprint(pin.fingerprint()).identity(pin.identity())
+				.principals(pin.principals()).expiresAt(toOffset(pin.expiresAt())).origin(PinResource.OriginEnum.ADMIN);
 		resource.setSourceCidr(pin.sourceCidr());
 		resource.setRevokedAt(pin.revokedAt() == null ? null : toOffset(pin.revokedAt()));
 		return resource;

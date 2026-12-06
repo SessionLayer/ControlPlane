@@ -466,13 +466,11 @@ CREATE TABLE config.service_account (
     name text NOT NULL,
     description text,
     auth_method text DEFAULT 'private_key_jwt'::text NOT NULL,
-    key_reference text,
     origin text DEFAULT 'default'::text NOT NULL,
     version bigint DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT service_account_auth_method_check CHECK ((auth_method = ANY (ARRAY['private_key_jwt'::text, 'client_secret'::text]))),
-    CONSTRAINT service_account_key_reference_check CHECK (((key_reference IS NULL) OR (key_reference !~~ '%PRIVATE KEY%'::text))),
     CONSTRAINT service_account_origin_check CHECK ((origin = ANY (ARRAY['api'::text, 'ui'::text, 'default'::text])))
 );
 

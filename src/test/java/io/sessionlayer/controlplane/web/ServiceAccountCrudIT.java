@@ -14,9 +14,8 @@ import org.springframework.http.MediaType;
 
 class ServiceAccountCrudIT extends AbstractConfigApiIT {
 
-	private Map<String, Object> saBody(String name, String authMethod, String keyReference) {
-		return Map.of("name", name, "description", "test account", "authMethod", authMethod, "keyReference",
-				keyReference);
+	private Map<String, Object> saBody(String name, String authMethod) {
+		return Map.of("name", name, "description", "test account", "authMethod", authMethod);
 	}
 
 	@Test
@@ -26,8 +25,8 @@ class ServiceAccountCrudIT extends AbstractConfigApiIT {
 		String name = "sa-" + UUID.randomUUID();
 
 		client.post().uri("/v1/service-accounts").header("Authorization", "Bearer " + token)
-				.contentType(MediaType.APPLICATION_JSON).bodyValue(saBody(name, "client_secret", "jwks://issuer/keys"))
-				.exchange().expectStatus().isCreated().expectBody().jsonPath("$.id").isNotEmpty().jsonPath("$.name")
+				.contentType(MediaType.APPLICATION_JSON).bodyValue(saBody(name, "client_secret")).exchange()
+				.expectStatus().isCreated().expectBody().jsonPath("$.id").isNotEmpty().jsonPath("$.name")
 				.isEqualTo(name).jsonPath("$.authMethod").isEqualTo("client_secret")
 				// every machine token has the Control Plane's TTL; there is no per-account one
 				.jsonPath("$.tokenTtlSeconds").doesNotExist().jsonPath("$.origin").isEqualTo("api")
@@ -52,18 +51,22 @@ class ServiceAccountCrudIT extends AbstractConfigApiIT {
 				.jsonPath("$.origin").isEqualTo("api");
 	}
 
+	/**
+	 * keyReference left the contract (Contracts #27): a service account holds no
+	 * key reference, so a client that still sends one has it ignored, never stored
+	 * or echoed.
+	 */
 	@Test
-	void privateKeyMaterialRejectedPreCommit() {
+	void aKeyReferenceIsNoLongerStoredOrEchoed() {
 		String token = tokenWith("svc-sa-priv-" + UUID.randomUUID(), PlatformPermissions.USER_MANAGE);
 
-		client.post().uri("/v1/service-accounts").header("Authorization", "Bearer " + token)
+		byte[] body = client.post().uri("/v1/service-accounts").header("Authorization", "Bearer " + token)
 				.contentType(MediaType.APPLICATION_JSON)
-				.bodyValue(saBody("sa-" + UUID.randomUUID(), "private_key_jwt",
+				.bodyValue(Map.of("name", "sa-" + UUID.randomUUID(), "authMethod", "private_key_jwt", "keyReference",
 						"-----BEGIN PRIVATE KEY-----\nMIIB...\n-----END PRIVATE KEY-----"))
-				.exchange().expectStatus().isEqualTo(422).expectHeader()
-				.contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON).expectBody().jsonPath("$.title")
-				.isEqualTo("Invalid configuration").jsonPath("$.type")
-				.isEqualTo("https://sessionlayer.github.io/problems/validation-error");
+				.exchange().expectStatus().isCreated().expectBody().jsonPath("$.keyReference").doesNotExist()
+				.returnResult().getResponseBody();
+		assertThat(new String(body, java.nio.charset.StandardCharsets.UTF_8)).doesNotContain("PRIVATE KEY");
 	}
 
 	@Test
@@ -72,18 +75,16 @@ class ServiceAccountCrudIT extends AbstractConfigApiIT {
 
 		// REST client certificates are gone (Q-5=a), and with them the mtls method.
 		client.post().uri("/v1/service-accounts").header("Authorization", "Bearer " + token)
-				.contentType(MediaType.APPLICATION_JSON)
-				.bodyValue(saBody("sa-" + UUID.randomUUID(), "mtls", "jwks://x")).exchange().expectStatus()
-				.isBadRequest();
+				.contentType(MediaType.APPLICATION_JSON).bodyValue(saBody("sa-" + UUID.randomUUID(), "mtls")).exchange()
+				.expectStatus().isBadRequest();
 	}
 
 	@Test
 	void writesAndReadsRequireUserManage() {
 		String noneToken = tokenWith("svc-sa-none-" + UUID.randomUUID());
 		client.post().uri("/v1/service-accounts").header("Authorization", "Bearer " + noneToken)
-				.contentType(MediaType.APPLICATION_JSON)
-				.bodyValue(saBody("sa-" + UUID.randomUUID(), "client_secret", "jwks://x")).exchange().expectStatus()
-				.isForbidden();
+				.contentType(MediaType.APPLICATION_JSON).bodyValue(saBody("sa-" + UUID.randomUUID(), "client_secret"))
+				.exchange().expectStatus().isForbidden();
 		client.get().uri("/v1/service-accounts").header("Authorization", "Bearer " + noneToken).exchange()
 				.expectStatus().isForbidden();
 
@@ -96,16 +97,15 @@ class ServiceAccountCrudIT extends AbstractConfigApiIT {
 	void getUpdateDeleteRoundTripWithOptimisticConcurrency() {
 		String token = tokenWith("svc-sa-rt-" + UUID.randomUUID(), PlatformPermissions.USER_MANAGE);
 		String name = "sa-" + UUID.randomUUID();
-		String id = create(token, saBody(name, "client_secret", "jwks://issuer/keys"));
+		String id = create(token, saBody(name, "client_secret"));
 
 		client.get().uri("/v1/service-accounts/" + id).header("Authorization", "Bearer " + token).exchange()
 				.expectStatus().isOk().expectBody().jsonPath("$.name").isEqualTo(name);
 
 		client.put().uri("/v1/service-accounts/" + id).header("Authorization", "Bearer " + token)
 				.contentType(MediaType.APPLICATION_JSON)
-				.bodyValue(Map.of("description", "updated", "authMethod", "private_key_jwt", "keyReference",
-						"jwks://new", "version", 0))
-				.exchange().expectStatus().isOk().expectBody().jsonPath("$.authMethod").isEqualTo("private_key_jwt")
+				.bodyValue(Map.of("description", "updated", "authMethod", "private_key_jwt", "version", 0)).exchange()
+				.expectStatus().isOk().expectBody().jsonPath("$.authMethod").isEqualTo("private_key_jwt")
 				.jsonPath("$.name").isEqualTo(name).jsonPath("$.origin").isEqualTo("api").jsonPath("$.version")
 				.isEqualTo(1);
 
@@ -131,7 +131,7 @@ class ServiceAccountCrudIT extends AbstractConfigApiIT {
 		String token = tokenWith("svc-sa-idem-" + UUID.randomUUID(), PlatformPermissions.USER_MANAGE);
 		String name = "sa-" + UUID.randomUUID();
 		String key = "idem-" + UUID.randomUUID();
-		Map<String, Object> body = saBody(name, "client_secret", "jwks://issuer/keys");
+		Map<String, Object> body = saBody(name, "client_secret");
 
 		String firstId = client.post().uri("/v1/service-accounts").header("Authorization", "Bearer " + token)
 				.header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).bodyValue(body).exchange()
@@ -144,16 +144,15 @@ class ServiceAccountCrudIT extends AbstractConfigApiIT {
 
 		client.post().uri("/v1/service-accounts").header("Authorization", "Bearer " + token)
 				.header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
-				.bodyValue(saBody(name, "client_secret", "jwks://issuer/changed")).exchange().expectStatus()
-				.isEqualTo(422).expectBody().jsonPath("$.type")
-				.isEqualTo("https://sessionlayer.github.io/problems/idempotency-key-conflict");
+				.bodyValue(saBody(name, "client_secret")).exchange().expectStatus().isEqualTo(422).expectBody()
+				.jsonPath("$.type").isEqualTo("https://sessionlayer.github.io/problems/idempotency-key-conflict");
 	}
 
 	@Test
 	void cursorPaginationReturnsAStableForwardCursor() {
 		String token = tokenWith("svc-sa-page-" + UUID.randomUUID(), PlatformPermissions.USER_MANAGE);
 		for (int i = 0; i < 3; i++) {
-			create(token, saBody("sa-" + UUID.randomUUID(), "client_secret", "jwks://x"));
+			create(token, saBody("sa-" + UUID.randomUUID(), "client_secret"));
 		}
 
 		@SuppressWarnings("unchecked")
