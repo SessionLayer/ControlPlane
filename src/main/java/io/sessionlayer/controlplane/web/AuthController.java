@@ -7,8 +7,10 @@ import io.sessionlayer.controlplane.api.model.IssueServiceAccountCredentialReque
 import io.sessionlayer.controlplane.api.model.IssuedOtp;
 import io.sessionlayer.controlplane.api.model.PinList;
 import io.sessionlayer.controlplane.api.model.PinResource;
+import io.sessionlayer.controlplane.api.model.PinRevocation;
 import io.sessionlayer.controlplane.api.model.ServiceAccountCredentialList;
 import io.sessionlayer.controlplane.api.model.ServiceAccountCredentialResource;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.machine.MachineIdentityService;
 import io.sessionlayer.controlplane.machine.MachineIdentityService.IssuedCredential;
 import io.sessionlayer.controlplane.otp.OtpService;
@@ -36,14 +38,17 @@ public class AuthController implements AuthApi {
 	private final MachineIdentityService machineIdentity;
 	private final PlatformAuthorization platformAuthorization;
 	private final CurrentAuthentication currentAuthentication;
+	private final IdentityMatching identities;
 
 	public AuthController(OtpService otpService, PinService pinService, MachineIdentityService machineIdentity,
-			PlatformAuthorization platformAuthorization, CurrentAuthentication currentAuthentication) {
+			PlatformAuthorization platformAuthorization, CurrentAuthentication currentAuthentication,
+			IdentityMatching identities) {
 		this.otpService = otpService;
 		this.pinService = pinService;
 		this.machineIdentity = machineIdentity;
 		this.platformAuthorization = platformAuthorization;
 		this.currentAuthentication = currentAuthentication;
+		this.identities = identities;
 	}
 
 	@Override
@@ -72,6 +77,23 @@ public class AuthController implements AuthApi {
 	public Mono<ResponseEntity<PinList>> listPins(String identity, ServerWebExchange exchange) {
 		return withPermission(PlatformPermissions.USER_MANAGE, subject -> pinService.listActive(identity)
 				.map(AuthController::toPinResource).collectList().map(pins -> ResponseEntity.ok(new PinList(pins))));
+	}
+
+	/**
+	 * Offboarding: a pin authenticates on its own, so a person's standing shortcut
+	 * is gone only when every one of their pins is. Idempotent.
+	 */
+	@Override
+	public Mono<ResponseEntity<PinRevocation>> revokePinsForIdentity(String identity, ServerWebExchange exchange) {
+		return withPermission(PlatformPermissions.USER_MANAGE, subject -> {
+			if (identity == null || identity.isBlank()) {
+				return Mono.error(ApiProblemException.malformed("identity must name whose pins to revoke"));
+			}
+			return pinService.revokeForIdentity(identity, subject.identity(), "admin_revocation")
+					.map(count -> ResponseEntity.ok(new PinRevocation(identities.canonical(identity), count)))
+					.onErrorMap(IllegalArgumentException.class,
+							refused -> ApiProblemException.malformed(refused.getMessage()));
+		});
 	}
 
 	@Override
