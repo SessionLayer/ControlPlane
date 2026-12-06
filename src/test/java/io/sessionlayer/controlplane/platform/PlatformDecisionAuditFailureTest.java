@@ -48,16 +48,16 @@ class PlatformDecisionAuditFailureTest {
 	void anAllowWhoseAuditWriteFailsSurfacesTheFailureInsteadOfTheAllow() {
 		auditFails();
 
-		StepVerifier.create(service.authorize(granted, PERMISSION, null))
-				.verifyErrorSatisfies(error -> assertThat(error).isSameAs(SINK_DOWN));
+		StepVerifier.create(service.authorize(granted, PERMISSION, null)).verifyErrorSatisfies(
+				error -> assertThat(error).isInstanceOf(DecisionNotAuditedException.class).hasCause(SINK_DOWN));
 	}
 
 	@Test
 	void aDenyWhoseAuditWriteFailsSurfacesTheFailureInsteadOfTheDeny() {
 		auditFails();
 
-		StepVerifier.create(service.authorize(ungranted, PERMISSION, null))
-				.verifyErrorSatisfies(error -> assertThat(error).isSameAs(SINK_DOWN));
+		StepVerifier.create(service.authorize(ungranted, PERMISSION, null)).verifyErrorSatisfies(
+				error -> assertThat(error).isInstanceOf(DecisionNotAuditedException.class).hasCause(SINK_DOWN));
 	}
 
 	@Test

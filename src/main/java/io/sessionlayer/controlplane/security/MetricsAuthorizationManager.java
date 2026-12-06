@@ -1,5 +1,6 @@
 package io.sessionlayer.controlplane.security;
 
+import io.sessionlayer.controlplane.platform.DecisionNotAuditedException;
 import io.sessionlayer.controlplane.platform.PlatformAuthorization;
 import io.sessionlayer.controlplane.platform.PlatformPermissions;
 import org.springframework.security.authorization.AuthorizationDecision;
@@ -31,6 +32,10 @@ public class MetricsAuthorizationManager implements ReactiveAuthorizationManager
 				.map(principal -> ((AuthenticatedPrincipal) principal).toPlatformSubject())
 				.flatMap(subject -> platformAuthorization.authorize(subject, PlatformPermissions.METRICS_READ, null))
 				.<AuthorizationResult>map(decision -> new AuthorizationDecision(decision.allowed()))
-				.defaultIfEmpty(DENY).onErrorReturn(DENY);
+				.defaultIfEmpty(DENY)
+				// A decision that could not be audited is a server fault (500), not a
+				// refusal; any other failure still denies.
+				.onErrorResume(
+						error -> error instanceof DecisionNotAuditedException ? Mono.error(error) : Mono.just(DENY));
 	}
 }

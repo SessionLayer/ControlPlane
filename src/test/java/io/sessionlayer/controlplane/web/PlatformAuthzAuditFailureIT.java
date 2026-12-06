@@ -31,8 +31,8 @@ import reactor.core.publisher.Mono;
 
 /**
  * A platform-RBAC decision that cannot be audited is not acted on: the REST
- * call answers 5xx instead of the 200 or 403 the decision would have produced,
- * and a mutating call changes nothing.
+ * call, and a metrics scrape, answers 5xx instead of the 200 or 403 the
+ * decision would have produced, and a mutating call changes nothing.
  */
 @AutoConfigureWebTestClient
 // The mocked sink is only stubbed once the test starts, so keep the startup
@@ -98,6 +98,24 @@ class PlatformAuthzAuditFailureIT extends AbstractAuthIT {
 				.expectStatus().is5xxServerError();
 
 		assertThat(roles.findByName(name).block()).isNull();
+	}
+
+	// The scrape gate turns other authorization errors into a deny; an unaudited
+	// decision is a server fault and must not read as a refusal.
+	@Test
+	void aScrapeWhoseDecisionCannotBeAuditedAnswers5xxWhileAnAuditedDenyStays403() {
+		String scraper = tokenWith("svc-pa-scrape-" + UUID.randomUUID(), PlatformPermissions.METRICS_READ);
+		String unbound = tokenWith("svc-pa-noscrape-" + UUID.randomUUID());
+		scrape(scraper).expectStatus().isOk();
+		scrape(unbound).expectStatus().isForbidden();
+
+		decisionAuditFails.set(true);
+		scrape(scraper).expectStatus().is5xxServerError();
+		scrape(unbound).expectStatus().is5xxServerError();
+	}
+
+	private WebTestClient.ResponseSpec scrape(String bearer) {
+		return client.get().uri("/actuator/prometheus").header("Authorization", "Bearer " + bearer).exchange();
 	}
 
 	private WebTestClient.ResponseSpec get(String bearer) {
