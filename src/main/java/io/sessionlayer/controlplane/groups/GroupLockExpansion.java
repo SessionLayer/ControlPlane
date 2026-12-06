@@ -49,8 +49,10 @@ import reactor.core.publisher.Mono;
  * session on the Gateway is named only for its last-known groups, never for
  * unknown membership. The Gateway matches a lock per identity, so naming it
  * would also tear the break-glass session down. The price is that such an
- * identity's standing session, if it has one, is cut only at its next channel
- * open, when the Gateway re-authorizes, not torn down at once.
+ * identity's standing session, if it has one, is not torn down: the Gateway
+ * re-checks it with Authorize, which refuses it, only at a channel open once
+ * its cached decision is older than the decision TTL, and channels already open
+ * run on until grant expiry, the session deadline or the idle timeout.
  *
  * <p>
  * The expansion is recomputed for every lock event a stream sends, so each

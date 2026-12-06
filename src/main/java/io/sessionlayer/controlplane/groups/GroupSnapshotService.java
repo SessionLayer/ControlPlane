@@ -45,10 +45,11 @@ import tools.jackson.databind.JsonNode;
  * <p>
  * A sign-in that cannot be captured never leaves the previous snapshot vouching
  * for the identity: a malformed groups claim, a storage failure, or a token
- * from a different IdP subject while the snapshot is fresh invalidates the
- * snapshot, so membership becomes unknown, and is audited as a failure. A token
- * with no groups claim at all asserts nothing and changes nothing: the
- * requester chose its scopes.
+ * from a different IdP subject while the snapshot is fresh (a token with no
+ * {@code sub} counts as a different subject) invalidates the snapshot, so
+ * membership becomes unknown, and is audited as a failure. A token with no
+ * groups claim at all asserts nothing and changes nothing: the requester chose
+ * its scopes.
  *
  * <p>
  * Freshness is the assertion's age against {@code snapshot-ttl}; an invalidated
@@ -101,8 +102,7 @@ public class GroupSnapshotService implements GroupMembershipSource {
 			        invalidated_at = NULL, invalid_reason = NULL, version = s.version + 1,
 			        updated_at = EXCLUDED.captured_at
 			    WHERE s.asserted_at < EXCLUDED.asserted_at
-			        AND (s.subject IS NULL OR EXCLUDED.subject IS NULL OR s.subject = EXCLUDED.subject
-			            OR s.asserted_at <= :staleBefore)
+			        AND (s.subject = EXCLUDED.subject OR s.asserted_at <= :staleBefore)
 			        AND (s.groups IS DISTINCT FROM EXCLUDED.groups OR s.asserted_at <= :refreshBefore
 			            OR s.invalidated_at IS NOT NULL OR s.subject IS DISTINCT FROM EXCLUDED.subject)
 			    RETURNING (xmax = 0) AS inserted
@@ -262,6 +262,11 @@ public class GroupSnapshotService implements GroupMembershipSource {
 	 * same store, fails closed on its own.
 	 */
 	private Mono<Void> invalidate(String identity, GroupSnapshotSource source, String reason, String outcome) {
+		return invalidate(identity, source, reason, outcome, Map.of());
+	}
+
+	private Mono<Void> invalidate(String identity, GroupSnapshotSource source, String reason, String outcome,
+			Map<String, String> extraDetail) {
 		Counter.builder(CAPTURE_FAILED_METRIC).tag("source", source.value()).tag("reason", reason).register(meters)
 				.increment();
 		if (identity == null || identity.isBlank()) {
@@ -271,7 +276,7 @@ public class GroupSnapshotService implements GroupMembershipSource {
 		Mono<Long> invalidated = db.sql(INVALIDATE).bind("identity", identity).bind("now", now).bind("reason", reason)
 				.fetch().rowsUpdated();
 		Mono<Long> recorded = invalidated.flatMap(rows -> {
-			Map<String, String> detail = new HashMap<>();
+			Map<String, String> detail = new HashMap<>(extraDetail);
 			detail.put("source", source.value());
 			detail.put("reason", reason);
 			detail.put("snapshot_invalidated", Boolean.toString(rows > 0));
@@ -303,14 +308,20 @@ public class GroupSnapshotService implements GroupMembershipSource {
 		// would otherwise stretch freshness past the TTL.
 		Instant asserted = assertedAt == null || assertedAt.isAfter(now) ? now : assertedAt;
 		Instant staleBefore = now.minus(properties.getSnapshotTtl());
-		String normalizedSubject = subject == null || subject.isBlank() ? null : subject;
+		if (subject == null || subject.isBlank()) {
+			// Without a sub the CP cannot tell whose groups these are, so the token
+			// counts as another subject: nothing is captured, and the identity's
+			// snapshot stops vouching for it (fail closed).
+			LOG.warn("a {} token without a 'sub' claim was refused; the identity's group membership is unknown "
+					+ "until a token with its subject is captured", source.value());
+			return invalidate(identity, source, REASON_SUBJECT_MISMATCH, "denied", Map.of("subject", "missing"))
+					.thenReturn(false);
+		}
 		String[] sorted = groups.stream().sorted().toArray(String[]::new);
 		DatabaseClient.GenericExecuteSpec statement = db.sql(CAPTURE).bind("identity", identity).bind("groups", sorted)
 				.bind("assertedAt", asserted).bind("capturedAt", now).bind("source", source.value())
-				.bind("refreshBefore", asserted.minus(refreshGranularity)).bind("staleBefore", staleBefore);
-		statement = normalizedSubject == null
-				? statement.bindNull("subject", String.class)
-				: statement.bind("subject", normalizedSubject);
+				.bind("subject", subject).bind("refreshBefore", asserted.minus(refreshGranularity))
+				.bind("staleBefore", staleBefore);
 		Mono<CaptureResult> written = statement.map((row, meta) -> new CaptureResult(row.get("written", Long.class),
 				Boolean.TRUE.equals(row.get("inserted", Boolean.class)), row.get("previous", String[].class),
 				row.get("previous_subject", String.class),
@@ -318,15 +329,14 @@ public class GroupSnapshotService implements GroupMembershipSource {
 					if (result.written() == null || result.written() == 0) {
 						return Mono.just(result);
 					}
-					return audit
-							.record(captureAudit(identity, groups, asserted, now, source, normalizedSubject, result))
+					return audit.record(captureAudit(identity, groups, asserted, now, source, subject, result))
 							.thenReturn(result);
 				});
 		return tx.transactional(written).flatMap(result -> {
 			if (result.written() != null && result.written() > 0) {
 				return republishGroupLocks().thenReturn(true);
 			}
-			if (subjectConflict(result, normalizedSubject, staleBefore)) {
+			if (subjectConflict(result, subject, staleBefore)) {
 				// Two IdP subjects resolve to one identity while the stored assertion is
 				// fresh: trust neither until one of them is the only one signing in.
 				LOG.warn("a {} token for an identity held by a different IdP subject was refused; the identity's "
@@ -342,8 +352,8 @@ public class GroupSnapshotService implements GroupMembershipSource {
 	}
 
 	private static boolean subjectConflict(CaptureResult result, String subject, Instant staleBefore) {
-		return result.previousSubject() != null && subject != null && !result.previousSubject().equals(subject)
-				&& result.previousAssertedAt() != null && result.previousAssertedAt().isAfter(staleBefore);
+		return !Objects.equals(result.previousSubject(), subject) && result.previousAssertedAt() != null
+				&& result.previousAssertedAt().isAfter(staleBefore);
 	}
 
 	private AuditRecord captureAudit(String identity, Set<String> groups, Instant asserted, Instant now,

@@ -65,10 +65,11 @@ public record GroupMembership(Status status, Set<String> groups, Instant asserte
 	}
 
 	/**
-	 * A freshly asserted membership. For callers that already hold trusted groups
-	 * (the evaluator's own tests, synthetic decisions).
+	 * A freshly asserted membership, for the evaluator's own tests. Package-private
+	 * on purpose: production code gets membership only from a
+	 * {@link GroupMembershipSource}, never by declaring a list fresh.
 	 */
-	public static GroupMembership known(Collection<String> groups) {
+	static GroupMembership known(Collection<String> groups) {
 		return new GroupMembership(Status.FRESH, groups == null ? Set.of() : Set.copyOf(groups), null, null, false);
 	}
 

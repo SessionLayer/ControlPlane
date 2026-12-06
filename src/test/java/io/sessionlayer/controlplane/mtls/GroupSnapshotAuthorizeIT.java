@@ -397,6 +397,28 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 	}
 
 	@Test
+	void aTokenWithoutASubjectIsRefusedAndMakesMembershipUnknown() {
+		String group = "ops-" + unique();
+		Scope scope = scope();
+		allow(scope, groupsSelector(group), "deploy");
+		EnrolledGateway gateway = enroll("gw-grp-nosub-" + unique());
+		String identity = identity("nosub");
+		signIn("web_login", null, identity, List.of(group));
+		assertThat(decision(gateway, identity, scope)).isEqualTo(Decision.DECISION_ALLOW);
+
+		// Without a sub the CP cannot tell whose groups these are: it counts as
+		// another subject, so nothing is captured and the snapshot stops vouching.
+		assertThat(snapshots.observeBearer(identity, GroupsClaim.asserted(List.of(group)), Instant.now(), null).block())
+				.isFalse();
+
+		assertThat(snapshots.membership(identity, Instant.now()).block().status())
+				.isEqualTo(GroupMembership.Status.STALE);
+		assertThat(decision(gateway, identity, scope)).isEqualTo(Decision.DECISION_DENY);
+		assertThat(captureFailure(identity)).containsEntry("outcome", "denied")
+				.containsEntry("reason", "subject_mismatch").containsEntry("subject", "missing");
+	}
+
+	@Test
 	void theCallbackRecordsWhenTheIdpAssertedTheGroups() {
 		String identity = identity("iat");
 		Instant issuedAt = Instant.now().minus(Duration.ofHours(2)).truncatedTo(ChronoUnit.SECONDS);
@@ -561,8 +583,8 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 	@Test
 	void aServiceAccountHasKnownEmptyMembership() {
 		String name = "robot-" + unique();
-		createdAccounts.add(serviceAccounts
-				.save(ServiceAccount.create(name, "ci", "private_key_jwt", null, "api")).block().id());
+		createdAccounts.add(
+				serviceAccounts.save(ServiceAccount.create(name, "ci", "private_key_jwt", null, "api")).block().id());
 		var membership = snapshots.membership(name, Instant.now()).block();
 		assertThat(membership.label()).isEqualTo("machine");
 		assertThat(membership.restrictUnknown()).isFalse();
@@ -731,8 +753,8 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 		String missing = identity("missing");
 		String machine = "robot-" + unique();
 		identities.add(machine);
-		createdAccounts.add(serviceAccounts
-				.save(ServiceAccount.create(machine, "ci", "private_key_jwt", null, "api")).block().id());
+		createdAccounts.add(serviceAccounts.save(ServiceAccount.create(machine, "ci", "private_key_jwt", null, "api"))
+				.block().id());
 		allow(scope, identitiesSelector(freshMember, freshNonMember, staleNonMember, missing, machine), "deploy");
 		return new Cast(freshMember, freshNonMember, staleNonMember, missing, machine);
 	}

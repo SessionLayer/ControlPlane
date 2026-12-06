@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.oauth2.jwt.Jwt;
 import tools.jackson.databind.node.JsonNodeFactory;
@@ -29,7 +30,8 @@ class GroupsClaimParsingTest {
 		assertThat(claim.state()).isEqualTo(GroupsClaim.State.ASSERTED);
 		assertThat(claim.groups()).containsExactly("Domain Admins");
 
-		GroupMembership membership = GroupMembership.known(claim.groups());
+		GroupMembership membership = new GroupMembership(GroupMembership.Status.FRESH, Set.copyOf(claim.groups()),
+				Instant.now(), "rest_bearer", false);
 		assertThat(Selectors.restrictiveSubjectMatches(groups("Domain Admins"), "mallory@corp.example", membership))
 				.isTrue();
 		assertThat(Selectors.allowSubjectMatches(groups("Admins"), "mallory@corp.example", membership)).isFalse();
