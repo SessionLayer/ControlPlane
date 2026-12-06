@@ -13,7 +13,6 @@ import io.sessionlayer.controlplane.grpc.v1.LockFeedGrpc;
 import io.sessionlayer.controlplane.grpc.v1.LockSnapshot;
 import io.sessionlayer.controlplane.grpc.v1.StreamLocksRequest;
 import java.time.Duration;
-import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
@@ -29,7 +28,6 @@ import tools.jackson.databind.node.ObjectNode;
 class LockFeedIT extends AbstractMtlsIT {
 
 	private static final JsonNodeFactory JSON = JsonNodeFactory.instance;
-	private static final Duration TIMEOUT = Duration.ofSeconds(10);
 
 	@DynamicPropertySource
 	static void fastHeartbeat(DynamicPropertyRegistry registry) {
@@ -44,7 +42,7 @@ class LockFeedIT extends AbstractMtlsIT {
 	@Test
 	void snapshotThenLiveAddAndRemove() {
 		EnrolledGateway gateway = enroll("gw-feed-" + unique());
-		try (LockStream stream = openStream(gateway)) {
+		try (LockFeedStream stream = openStream(gateway)) {
 			assertThat(stream.awaitSnapshot()).isNotNull();
 
 			String identity = "locked-" + unique();
@@ -98,7 +96,7 @@ class LockFeedIT extends AbstractMtlsIT {
 	@Test
 	void heartbeatsKeepTheStreamAlive() {
 		EnrolledGateway gateway = enroll("gw-hb-" + unique());
-		try (LockStream stream = openStream(gateway)) {
+		try (LockFeedStream stream = openStream(gateway)) {
 			stream.awaitSnapshot();
 			LockEvent heartbeat = stream.awaitHeartbeat();
 			assertThat(heartbeat.getHeartbeat().getSentAtEpochSeconds()).isPositive();
@@ -108,26 +106,26 @@ class LockFeedIT extends AbstractMtlsIT {
 	@Test
 	void aReconnectResyncsTheFullCurrentSet() {
 		EnrolledGateway gateway = enroll("gw-resync-" + unique());
-		try (LockStream first = openStream(gateway)) {
+		try (LockFeedStream first = openStream(gateway)) {
 			first.awaitSnapshot();
 		}
 		AccessLock offline = publishLock(identityTarget("offline-" + unique()), "created-while-disconnected");
-		try (LockStream second = openStream(gateway)) {
+		try (LockFeedStream second = openStream(gateway)) {
 			LockSnapshot snapshot = second.awaitSnapshot();
-			assertThat(lockIds(snapshot)).contains(offline.id().toString());
+			assertThat(LockFeedStream.lockIds(snapshot)).contains(offline.id().toString());
 		}
 	}
 
 	@Test
 	void aLockPushedAfterAllGatewaysDisconnectStillReachesAReconnectedGateway() {
 		EnrolledGateway gateway = enroll("gw-blip-" + unique());
-		try (LockStream first = openStream(gateway)) {
+		try (LockFeedStream first = openStream(gateway)) {
 			first.awaitSnapshot();
 			awaitSubscribers(1);
 		}
 		awaitSubscribers(0); // the window that killed an autoCancel=true hub
 
-		try (LockStream second = openStream(gateway)) {
+		try (LockFeedStream second = openStream(gateway)) {
 			second.awaitSnapshot();
 			AccessLock afterBlip = publishLock(identityTarget("post-blip-" + unique()), "created-after-blip");
 			LockEvent added = second.awaitAdded(afterBlip.id());
@@ -138,7 +136,7 @@ class LockFeedIT extends AbstractMtlsIT {
 	@Test
 	void aLockCreatedAroundSubscribeTimeIsNeverLost() {
 		EnrolledGateway gateway = enroll("gw-race-" + unique());
-		try (LockStream stream = openStream(gateway)) {
+		try (LockFeedStream stream = openStream(gateway)) {
 			AccessLock racing = publishLock(identityTarget("race-" + unique()), "racing-create");
 			Set<String> seen = stream.collectLockIds(Duration.ofSeconds(5));
 			assertThat(seen).contains(racing.id().toString());
@@ -176,106 +174,9 @@ class LockFeedIT extends AbstractMtlsIT {
 		return selector;
 	}
 
-	private static Set<String> lockIds(LockSnapshot snapshot) {
-		Set<String> ids = new HashSet<>();
-		snapshot.getLocksList().forEach(lock -> ids.add(lock.getLockId()));
-		return ids;
-	}
-
-	private LockStream openStream(EnrolledGateway gateway) {
-		SslContext ssl = MtlsTestSupport.clientSslContext(caCertificate(), gateway.certificate(),
-				gateway.keyPair().getPrivate());
-		ManagedChannel channel = MtlsTestSupport.channel(grpcPort(), ssl);
-		BlockingQueue<LockEvent> events = new LinkedBlockingQueue<>();
-		LockFeedGrpc.newStub(channel).streamLocks(StreamLocksRequest.newBuilder().build(), new StreamObserver<>() {
-			@Override
-			public void onNext(LockEvent event) {
-				events.add(event);
-			}
-
-			@Override
-			public void onError(Throwable error) {
-				// Channel shutdown surfaces as CANCELLED; the test asserts on delivered events.
-			}
-
-			@Override
-			public void onCompleted() {
-			}
-		});
-		return new LockStream(channel, events);
-	}
-
-	private static final class LockStream implements AutoCloseable {
-
-		private final ManagedChannel channel;
-		private final BlockingQueue<LockEvent> events;
-
-		LockStream(ManagedChannel channel, BlockingQueue<LockEvent> events) {
-			this.channel = channel;
-			this.events = events;
-		}
-
-		LockSnapshot awaitSnapshot() {
-			return await(LockEvent::hasSnapshot).getSnapshot();
-		}
-
-		LockEvent awaitHeartbeat() {
-			return await(LockEvent::hasHeartbeat);
-		}
-
-		LockEvent awaitAdded(UUID lockId) {
-			return await(e -> e.hasAdded() && e.getAdded().getLockId().equals(lockId.toString()));
-		}
-
-		LockEvent awaitRemoved(UUID lockId) {
-			return await(e -> e.hasRemoved() && e.getRemoved().getLockId().equals(lockId.toString()));
-		}
-
-		Set<String> collectLockIds(Duration window) {
-			Set<String> ids = new HashSet<>();
-			long deadline = System.nanoTime() + window.toNanos();
-			while (System.nanoTime() < deadline) {
-				LockEvent event = poll(Duration.ofMillis(200));
-				if (event == null) {
-					continue;
-				}
-				if (event.hasSnapshot()) {
-					event.getSnapshot().getLocksList().forEach(lock -> ids.add(lock.getLockId()));
-				} else if (event.hasAdded()) {
-					ids.add(event.getAdded().getLockId());
-				}
-			}
-			return ids;
-		}
-
-		private LockEvent await(java.util.function.Predicate<LockEvent> predicate) {
-			long deadline = System.nanoTime() + TIMEOUT.toNanos();
-			while (System.nanoTime() < deadline) {
-				LockEvent event = poll(Duration.ofMillis(500));
-				if (event != null && predicate.test(event)) {
-					return event;
-				}
-			}
-			throw new AssertionError("expected lock event did not arrive within " + TIMEOUT);
-		}
-
-		private LockEvent poll(Duration timeout) {
-			try {
-				return events.poll(timeout.toMillis(), TimeUnit.MILLISECONDS);
-			} catch (InterruptedException e) {
-				Thread.currentThread().interrupt();
-				return null;
-			}
-		}
-
-		@Override
-		public void close() {
-			try {
-				channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
-			} catch (InterruptedException e) {
-				Thread.currentThread().interrupt();
-			}
-		}
+	private LockFeedStream openStream(EnrolledGateway gateway) {
+		return LockFeedStream.open(grpcPort(), MtlsTestSupport.clientSslContext(caCertificate(), gateway.certificate(),
+				gateway.keyPair().getPrivate()));
 	}
 
 	private static String unique() {

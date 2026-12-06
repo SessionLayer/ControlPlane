@@ -1,5 +1,6 @@
 package io.sessionlayer.controlplane.grpc;
 
+import io.sessionlayer.controlplane.authz.LockFeedProperties;
 import io.sessionlayer.controlplane.data.runtime.AccessLock;
 import io.sessionlayer.controlplane.data.runtime.AccessLockRepository;
 import io.sessionlayer.controlplane.grpc.v1.LockEvent;
@@ -21,13 +22,15 @@ public class LockFeedHub {
 	private static final Logger LOG = LoggerFactory.getLogger(LockFeedHub.class);
 
 	private final AccessLockRepository locks;
+	private final LockFeedProperties properties;
 	private final Sinks.Many<LockEvent> sink = Sinks.many().multicast().onBackpressureBuffer(Queues.SMALL_BUFFER_SIZE,
 			false);
 
 	private final long feedEpoch = System.currentTimeMillis();
 
-	public LockFeedHub(AccessLockRepository locks) {
+	public LockFeedHub(AccessLockRepository locks, LockFeedProperties properties) {
 		this.locks = locks;
+		this.properties = properties;
 	}
 
 	public void publishAdded(AccessLock lock) {
@@ -46,25 +49,30 @@ public class LockFeedHub {
 		return sink.currentSubscriberCount();
 	}
 
+	/**
+	 * The full lock set as the database holds it when the returned Mono is
+	 * subscribed: the source of truth shared by every replica. It keeps locks that
+	 * expired within {@code expired-retention}: the Gateway honours a lock for its
+	 * own expiry skew past {@code expires_at}, and a lock that expired between two
+	 * resyncs must still reach a Gateway on another replica to tear its sessions
+	 * down. The Gateway applies expiry itself.
+	 */
 	Mono<LockEvent> snapshotEvent() {
-		Instant now = Instant.now();
-		return locks.findAll().filter(lock -> unexpired(lock, now)).map(LockCodec::toProto).collectList()
+		return Mono.defer(() -> locks.findNotExpiredBefore(Instant.now().minus(properties.getExpiredRetention()))
+				.map(LockCodec::toProto).collectList()
 				.map(list -> LockEvent.newBuilder()
 						.setSnapshot(LockSnapshot.newBuilder().addAllLocks(list).setFeedEpoch(feedEpoch).build())
-						.build());
-	}
-
-	private static boolean unexpired(AccessLock lock, Instant now) {
-		return lock.expiresAt() == null || lock.expiresAt().isAfter(now);
+						.build()));
 	}
 
 	// Fan-out is best-effort and must never block or fail the (already committed)
 	// CRUD request path. Serialize access (Sinks are single-writer). A non-OK
-	// result
-	// is diagnostic only: a zero-subscriber drop is covered by the connect-time
-	// snapshot, and a genuine terminal failure breaks each per-connection stream
-	// (LockFeedService fails the buffer on hub onError/onComplete) so the Gateway
-	// reconnects and RESYNCs - this WARN does not by itself trigger a resync.
+	// result is diagnostic only: a dropped delta is covered by the next snapshot
+	// (connect-time or periodic resync), and a genuine terminal failure breaks
+	// each per-connection stream (LockFeedService fails the buffer on hub
+	// onError/onComplete) so the Gateway reconnects and RESYNCs. Deltas reach only
+	// this replica's streams; the periodic resync is what carries a change made on
+	// another replica.
 	private void emit(LockEvent event) {
 		Sinks.EmitResult result;
 		synchronized (sink) {

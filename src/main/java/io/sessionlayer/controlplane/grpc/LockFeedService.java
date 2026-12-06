@@ -13,8 +13,10 @@ import io.sessionlayer.controlplane.grpc.v1.StreamLocksRequest;
 import io.sessionlayer.controlplane.mtls.CertificateFingerprints;
 import io.sessionlayer.controlplane.mtls.MtlsContext;
 import io.sessionlayer.controlplane.mtls.MtlsPeer;
+import io.sessionlayer.controlplane.mtls.MtlsProperties;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -27,8 +29,17 @@ import reactor.util.concurrent.Queues;
 /**
  * The CP→Gateway actively-pushed lock deny-list stream. On subscribe the
  * Gateway receives one authoritative {@code LockSnapshot} (a full RESYNC), then
- * live add/remove deltas from the shared {@link LockFeedHub} interleaved with
- * periodic heartbeats.
+ * live add/remove deltas from this replica's {@link LockFeedHub} interleaved
+ * with periodic heartbeats and a fresh snapshot every
+ * {@code sessionlayer.locks.resync-interval}.
+ *
+ * <p>
+ * The hub is in-process, so a lock created or released through another replica
+ * produces no delta here. The periodic snapshot, read from the shared database,
+ * is what brings it to this replica's Gateways: the Gateway treats every
+ * snapshot as a full resync and tears down the live sessions it matches.
+ * Cross-replica propagation is therefore bounded by the resync interval, with
+ * no database notification channel.
  *
  * <p>
  * mTLS/gateway-identity tier: the
@@ -45,12 +56,14 @@ public class LockFeedService extends LockFeedGrpc.LockFeedImplBase {
 
 	private final LockFeedHub hub;
 	private final LockFeedProperties properties;
+	private final MtlsProperties mtlsProperties;
 	private final GatewayIdentityRepository gatewayIdentities;
 
-	public LockFeedService(LockFeedHub hub, LockFeedProperties properties,
+	public LockFeedService(LockFeedHub hub, LockFeedProperties properties, MtlsProperties mtlsProperties,
 			GatewayIdentityRepository gatewayIdentities) {
 		this.hub = hub;
 		this.properties = properties;
+		this.mtlsProperties = mtlsProperties;
 		this.gatewayIdentities = gatewayIdentities;
 	}
 
@@ -92,7 +105,7 @@ public class LockFeedService extends LockFeedGrpc.LockFeedImplBase {
 		return new GatewayRequestException(GatewayRequestException.Reason.PERMISSION_DENIED, "lock feed refused");
 	}
 
-	private Flux<LockEvent> lockStream(UUID gatewayId) {
+	Flux<LockEvent> lockStream(UUID gatewayId) {
 		LOG.debug("lock feed opened for gateway {}", gatewayId);
 		return Flux.defer(() -> {
 			// Subscribe to the live multicast BEFORE reading the snapshot: a lock created
@@ -112,10 +125,31 @@ public class LockFeedService extends LockFeedGrpc.LockFeedImplBase {
 			// a completion), so this never fires on a routine disconnect.
 			Disposable pump = hub.liveEvents().subscribe(event -> bufferEmit(buffer, event), buffer::tryEmitError,
 					() -> buffer.tryEmitError(new IllegalStateException("lock feed source terminated")));
-			Flux<LockEvent> heartbeats = Flux.interval(properties.getHeartbeatInterval()).map(tick -> heartbeat());
-			return hub.snapshotEvent().concatWith(Flux.merge(buffer.asFlux(), heartbeats))
+			// After the opening snapshot every message goes through ONE ordered lane
+			// (concatMap): a resync's database read completes and its snapshot is sent
+			// before any delta that arrived during the read. The Gateway REPLACES its set
+			// on a snapshot, so a delta overtaken by an older snapshot would be undone;
+			// held back, it is re-applied on top (the Gateway dedups by lock_id). A
+			// delta that went out first was published after its commit, so the read that
+			// follows it already sees that commit. Ticks that fire while the Gateway is
+			// not reading coalesce to one (onBackpressureLatest) instead of queueing a
+			// burst of redundant reads; deltas stay in the bounded buffer above.
+			Flux<Mono<LockEvent>> deltas = buffer.asFlux().map(Mono::just);
+			Flux<Mono<LockEvent>> heartbeats = Flux.interval(properties.getHeartbeatInterval()).onBackpressureLatest()
+					.map(tick -> Mono.fromSupplier(LockFeedService::heartbeat));
+			Flux<Mono<LockEvent>> resyncs = Flux.interval(properties.getResyncInterval()).onBackpressureLatest()
+					.map(tick -> snapshot());
+			return snapshot().concatWith(Flux.merge(1, deltas, heartbeats, resyncs).concatMap(Function.identity(), 1))
 					.doFinally(signal -> pump.dispose());
 		});
+	}
+
+	// Bounded like a unary RPC on this plane. A read that cannot finish fails the
+	// stream: the Gateway keeps its deny-set (fail closed), reconnects, and gets a
+	// fresh snapshot, possibly from another replica - rather than coasting on
+	// heartbeats with a view this replica can no longer refresh.
+	private Mono<LockEvent> snapshot() {
+		return hub.snapshotEvent().timeout(mtlsProperties.getRpcTimeout());
 	}
 
 	private static void bufferEmit(Sinks.Many<LockEvent> buffer, LockEvent event) {
