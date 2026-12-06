@@ -73,8 +73,10 @@ public class AuthorizationService extends AuthorizationGrpc.AuthorizationImplBas
 		// out-of-scope login locally, so this can never be the only thing standing
 		// between a caller and an allow - carrying it is what puts the refusal in the
 		// decision log.
+		// identity_groups (field 2) is deliberately NOT read: group membership comes
+		// from the CP's own per-identity snapshot, so a Gateway cannot assert groups.
 		Mono<ConnectDecision> decision = authorization.authorize(caller, callerFingerprint, request.getIdentity(),
-				request.getIdentityGroupsList(), parseUuid(request.getNodeId()), blankToNull(request.getNodeName()),
+				parseUuid(request.getNodeId()), blankToNull(request.getNodeName()),
 				blankToNull(request.getRequestedPrincipal()), blankToNull(request.getSourceIp()),
 				parseUuid(request.getSessionId()), blankToNull(request.getBreakglassToken()),
 				request.getCredentialPrincipalsList());

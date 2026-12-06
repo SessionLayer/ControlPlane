@@ -24,6 +24,7 @@ public class SloMetrics {
 	static final String SESSION_LIFECYCLE = "sessionlayer.session.lifecycle";
 	static final String JIT_LOOKUP = "sessionlayer.jit.lookup";
 	static final String CREDENTIALS_EXPIRING = "sessionlayer.machine.credentials.expiring";
+	static final String GROUP_MEMBERSHIP_UNKNOWN_DENIED = "sessionlayer.authz.group_membership.unknown_denied";
 
 	static final String TAG_RPC = "rpc";
 	public static final String RPC_NOTIFY_SESSION_END = "notify_session_end";
@@ -60,6 +61,16 @@ public class SloMetrics {
 	public void recordSessionLimitDenied(String accessModel) {
 		Counter.builder(SESSION_LIMIT).tag(TAG_OUTCOME, "denied").tag(TAG_ACCESS_MODEL, accessModel).register(registry)
 				.increment();
+	}
+
+	/**
+	 * A connect denied only because the identity's group membership was unknown
+	 * (stale or missing snapshot) under the deny stale policy. {@code kind} is
+	 * rule, lock or session_limit. A steady rate says users are not signing in
+	 * often enough for the snapshot TTL.
+	 */
+	public void recordGroupMembershipUnknownDenied(String kind) {
+		Counter.builder(GROUP_MEMBERSHIP_UNKNOWN_DENIED).tag(TAG_KIND, kind).register(registry).increment();
 	}
 
 	public void recordLeasesReaped(long reaped) {

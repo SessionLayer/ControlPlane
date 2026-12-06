@@ -6,6 +6,7 @@ import io.sessionlayer.controlplane.authz.LockFeedProperties;
 import io.sessionlayer.controlplane.data.runtime.GatewayIdentity;
 import io.sessionlayer.controlplane.data.runtime.GatewayIdentityRepository;
 import io.sessionlayer.controlplane.gateway.GatewayRequestException;
+import io.sessionlayer.controlplane.groups.GroupLockExpansion;
 import io.sessionlayer.controlplane.grpc.v1.Heartbeat;
 import io.sessionlayer.controlplane.grpc.v1.LockEvent;
 import io.sessionlayer.controlplane.grpc.v1.LockFeedGrpc;
@@ -58,13 +59,15 @@ public class LockFeedService extends LockFeedGrpc.LockFeedImplBase {
 	private final LockFeedProperties properties;
 	private final MtlsProperties mtlsProperties;
 	private final GatewayIdentityRepository gatewayIdentities;
+	private final GroupLockExpansion groupLocks;
 
 	public LockFeedService(LockFeedHub hub, LockFeedProperties properties, MtlsProperties mtlsProperties,
-			GatewayIdentityRepository gatewayIdentities) {
+			GatewayIdentityRepository gatewayIdentities, GroupLockExpansion groupLocks) {
 		this.hub = hub;
 		this.properties = properties;
 		this.mtlsProperties = mtlsProperties;
 		this.gatewayIdentities = gatewayIdentities;
+		this.groupLocks = groupLocks;
 	}
 
 	@Override
@@ -84,8 +87,11 @@ public class LockFeedService extends LockFeedGrpc.LockFeedImplBase {
 		// cannot
 		// read it. Rejection surfaces as a generic PERMISSION_DENIED before any
 		// snapshot.
+		// Every event passes through the group-lock expansion on its way out, in
+		// order (concatMap), so a group lock always reaches the Gateway naming the
+		// identities it covers among that Gateway's own sessions at send time.
 		Flux<LockEvent> stream = requireActiveGateway(callerGatewayId, presentedFingerprint)
-				.flatMapMany(gw -> lockStream(gw.id()));
+				.flatMapMany(gw -> lockStream(gw.id()).concatMap(event -> groupLocks.expand(event, gw.id())));
 		ServerStreamBridge.forward(stream, server, "StreamLocks");
 	}
 

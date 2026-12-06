@@ -70,6 +70,15 @@ public final class StubIdp implements AutoCloseable {
 	 */
 	public void registerCode(String code, String subject, String email, List<String> groups, String aud, String nonce,
 			Instant expiry) {
+		registerCode(code, subject, email, groups, aud, nonce, Instant.now().minusSeconds(5), expiry);
+	}
+
+	/**
+	 * As above, with the token's {@code iat} and a groups claim of any JSON shape
+	 * ({@code null} leaves the claim out).
+	 */
+	public void registerCode(String code, String subject, String email, Object groups, String aud, String nonce,
+			Instant issuedAt, Instant expiry) {
 		Map<String, Object> claims = new java.util.LinkedHashMap<>();
 		if (email != null) {
 			claims.put("email", email);
@@ -78,14 +87,19 @@ public final class StubIdp implements AutoCloseable {
 		if (groups != null) {
 			claims.put("groups", groups);
 		}
-		registerCode(code, subject, claims, aud, nonce, expiry);
+		register(code, subject, claims, aud, nonce, issuedAt, expiry);
 	}
 
 	/** An ID token carrying exactly {@code claims} beside the registered ones. */
 	public void registerCode(String code, String subject, Map<String, Object> claims, String aud, String nonce,
 			Instant expiry) {
+		register(code, subject, claims, aud, nonce, Instant.now().minusSeconds(5), expiry);
+	}
+
+	private void register(String code, String subject, Map<String, Object> claims, String aud, String nonce,
+			Instant issuedAt, Instant expiry) {
 		JWTClaimsSet.Builder b = new JWTClaimsSet.Builder().issuer(issuer).subject(subject).audience(aud)
-				.issueTime(Date.from(Instant.now().minusSeconds(5))).expirationTime(Date.from(expiry));
+				.issueTime(Date.from(issuedAt)).expirationTime(Date.from(expiry));
 		claims.forEach(b::claim);
 		if (nonce != null) {
 			b.claim("nonce", nonce);
@@ -125,6 +139,21 @@ public final class StubIdp implements AutoCloseable {
 			return sign(b.build());
 		} catch (Exception signingFailed) {
 			throw new IllegalStateException("failed to sign token", signingFailed);
+		}
+	}
+
+	/** A signed ID token as a client would present it as a REST bearer. */
+	public String idToken(String subject, String email, Object groups, String aud, Instant issuedAt, Instant expiry) {
+		JWTClaimsSet.Builder b = new JWTClaimsSet.Builder().issuer(issuer).subject(subject).audience(aud)
+				.issueTime(Date.from(issuedAt)).expirationTime(Date.from(expiry)).claim("email", email)
+				.claim("email_verified", true);
+		if (groups != null) {
+			b.claim("groups", groups);
+		}
+		try {
+			return sign(b.build());
+		} catch (Exception signingFailed) {
+			throw new IllegalStateException("failed to sign ID token", signingFailed);
 		}
 	}
 

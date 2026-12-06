@@ -107,8 +107,8 @@ final class AuthzFixtures {
 
 	static AuthorizationRequest request(String identity, Map<String, String> labels, String sourceIp,
 			String requestedPrincipal) {
-		return new AuthorizationRequest(identity, List.of(), java.util.UUID.randomUUID(), labels, sourceIp,
-				requestedPrincipal);
+		return new AuthorizationRequest(identity, GroupMembership.known(List.of()), java.util.UUID.randomUUID(), labels,
+				sourceIp, requestedPrincipal);
 	}
 
 	static Instant now() {

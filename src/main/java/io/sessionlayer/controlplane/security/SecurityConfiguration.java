@@ -1,5 +1,6 @@
 package io.sessionlayer.controlplane.security;
 
+import io.sessionlayer.controlplane.groups.GroupSnapshotService;
 import io.sessionlayer.controlplane.machine.MachineTokenProperties;
 import io.sessionlayer.controlplane.machine.MachineTokenSigner;
 import io.sessionlayer.controlplane.oidc.IdTokenValidator;
@@ -98,8 +99,8 @@ public class SecurityConfiguration {
 	@Bean
 	ReactiveAuthenticationManagerResolver<ServerWebExchange> jwtManagerResolver(IdpJwtDecoder idpDecoder,
 			IdTokenValidator idTokenValidator, OidcProperties oidc, MachineTokenSigner machineTokenSigner,
-			MachineTokenProperties machine) {
-		ReactiveAuthenticationManager idpManager = idpManager(idpDecoder, idTokenValidator);
+			MachineTokenProperties machine, GroupSnapshotService groupSnapshots) {
+		ReactiveAuthenticationManager idpManager = idpManager(idpDecoder, idTokenValidator, groupSnapshots);
 		ReactiveAuthenticationManager cpManager = cpMachineTokenManager(machineTokenSigner, machine);
 		ReactiveAuthenticationManagerResolver<String> byIssuer = issuer -> {
 			if (oidc.isEnabled() && issuer.equals(oidc.getIssuer())) {
@@ -113,7 +114,8 @@ public class SecurityConfiguration {
 		return new JwtIssuerReactiveAuthenticationManagerResolver(byIssuer);
 	}
 
-	private ReactiveAuthenticationManager idpManager(IdpJwtDecoder idpDecoder, IdTokenValidator idTokenValidator) {
+	private ReactiveAuthenticationManager idpManager(IdpJwtDecoder idpDecoder, IdTokenValidator idTokenValidator,
+			GroupSnapshotService groupSnapshots) {
 		JwtReactiveAuthenticationManager manager = new JwtReactiveAuthenticationManager(idpDecoder);
 		manager.setJwtAuthenticationConverter(jwt -> {
 			ResolvedIdentity resolved;
@@ -125,8 +127,14 @@ public class SecurityConfiguration {
 				return Mono.error(new org.springframework.security.oauth2.server.resource.InvalidBearerTokenException(
 						unusable.getMessage()));
 			}
-			return Mono.just(new RestAuthenticationToken(
-					new AuthenticatedPrincipal(resolved.identity(), resolved.groups(), AuthMethod.OIDC_BEARER)));
+			RestAuthenticationToken token = new RestAuthenticationToken(
+					new AuthenticatedPrincipal(resolved.identity(), resolved.groups(), AuthMethod.OIDC_BEARER));
+			// A validated IdP bearer (the Dashboard's sign-in) is also a group
+			// assertion for SSH authorization. The capture never fails the request.
+			// A bearer without the groups claim asserts nothing: whoever requested
+			// the token chose its scopes, and "no claim" must not read as "no groups".
+			return groupSnapshots.observeBearer(resolved.identity(), idTokenValidator.groupsClaim(jwt.getClaims()),
+					jwt.getIssuedAt(), jwt.getSubject()).thenReturn(token);
 		});
 		return manager;
 	}

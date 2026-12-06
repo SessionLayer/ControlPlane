@@ -78,8 +78,14 @@ public class DenyOverridesPolicyEngine implements PolicyEngine {
 	}
 
 	private static boolean applies(DpRule rule, AuthorizationRequest request) {
-		if (!Selectors.identityMatches(rule.identitySelector(), request.identity(), request.groups())
-				|| !Selectors.labelMatches(rule.nodeLabelSelector(), request.nodeLabels())) {
+		// A group selects an allow only on fresh membership; a deny also selects on
+		// the last-known groups and, under the deny stale policy, on unknown
+		// membership (allow may fail open, deny fails closed).
+		boolean subject = isAllow(rule)
+				? Selectors.allowSubjectMatches(rule.identitySelector(), request.identity(), request.membership())
+				: Selectors.restrictiveSubjectMatches(rule.identitySelector(), request.identity(),
+						request.membership());
+		if (!subject || !Selectors.labelMatches(rule.nodeLabelSelector(), request.nodeLabels())) {
 			return false;
 		}
 		// Source IP is DENY-ONLY: may suppress ALLOW but never removes DENY
@@ -92,7 +98,8 @@ public class DenyOverridesPolicyEngine implements PolicyEngine {
 			Collection<AccessLock> locks, Instant now) {
 		LockMatching.LockSubject subject = new LockMatching.LockSubject(request.identity(),
 				request.nodeId() == null ? null : request.nodeId().toString(), request.nodeLabels(),
-				Set.copyOf(allowedLogins), request.requestedPrincipal(), Set.copyOf(request.groups()));
+				Set.copyOf(allowedLogins), request.requestedPrincipal(), request.membership().restrictiveGroups(),
+				request.membership().restrictUnknown());
 		return locks.stream().filter(l -> unexpired(l, now))
 				.filter(l -> LockMatching.matches(l.targetSelector(), subject))
 				.min(Comparator.comparing(AccessLock::id)).orElse(null);

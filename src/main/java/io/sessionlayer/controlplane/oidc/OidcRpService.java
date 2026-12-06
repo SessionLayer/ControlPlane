@@ -1,10 +1,15 @@
 package io.sessionlayer.controlplane.oidc;
 
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.audit.AuditEventStore.AuditRecord;
 import io.sessionlayer.controlplane.auth.Secrets;
 import io.sessionlayer.controlplane.authz.AuditSourceIp;
 import io.sessionlayer.controlplane.data.runtime.OidcLoginRepository;
+import io.sessionlayer.controlplane.groups.GroupSnapshotService;
+import io.sessionlayer.controlplane.groups.GroupSnapshotSource;
+import java.text.ParseException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -51,11 +56,12 @@ public class OidcRpService {
 	private final OidcClient client;
 	private final IdTokenValidator idTokenValidator;
 	private final AuditEventStore audit;
+	private final GroupSnapshotService groupSnapshots;
 	private final DatabaseClient db;
 
 	public OidcRpService(OidcMetadataService metadata, OidcProperties properties, StateDerivation derivation,
 			OidcLoginRepository logins, OidcClient client, IdTokenValidator idTokenValidator, AuditEventStore audit,
-			DatabaseClient db) {
+			GroupSnapshotService groupSnapshots, DatabaseClient db) {
 		this.metadata = metadata;
 		this.properties = properties;
 		this.derivation = derivation;
@@ -63,6 +69,7 @@ public class OidcRpService {
 		this.client = client;
 		this.idTokenValidator = idTokenValidator;
 		this.audit = audit;
+		this.groupSnapshots = groupSnapshots;
 		this.db = db;
 	}
 
@@ -152,7 +159,8 @@ public class OidcRpService {
 				.one().switchIfEmpty(Mono.error(new IdTokenValidator.InvalidIdToken("unknown/expired/replayed state")))
 				.flatMap(consumed -> requireBinding(consumed, bindingSecret).then(metadata.discovery())
 						.flatMap(discovery -> client.exchangeCode(discovery, code, derivation.verifier(state)))
-						.flatMap(idToken -> idTokenValidator.validate(idToken, derivation.nonce(state)))
+						.flatMap(idToken -> idTokenValidator.validate(idToken, derivation.nonce(state)).flatMap(
+								resolved -> captureGroups(idToken, resolved, consumed.purpose()).thenReturn(resolved)))
 						.flatMap(resolved -> finish(consumed, resolved.identity(), "completed")
 								.thenReturn(new LoginResult(consumed.id(), resolved.identity(), resolved.groups(),
 										consumed.purpose(), consumed.deviceFlowId(), browserSourceIp, true))
@@ -192,6 +200,28 @@ public class OidcRpService {
 		return err instanceof IdTokenValidator.InvalidIdToken invalid
 				? invalid.reason()
 				: err.getClass().getSimpleName();
+	}
+
+	// The capture never fails the sign-in. The token was validated just above,
+	// so reading its claim set here decides nothing about trust, only what the
+	// IdP asserted: the groups claim (absent asserts nothing, malformed makes
+	// membership unknown) and when it asserted them (iat).
+	private Mono<Boolean> captureGroups(String idToken, ResolvedIdentity resolved, String purpose) {
+		GroupSnapshotSource source = "device".equals(purpose)
+				? GroupSnapshotSource.DEVICE_FLOW
+				: GroupSnapshotSource.WEB_LOGIN;
+		JWTClaimsSet claims;
+		try {
+			claims = SignedJWT.parse(idToken).getJWTClaimsSet();
+		} catch (ParseException unparseable) {
+			return groupSnapshots.capture(resolved.identity(), GroupsClaim.malformed(), Instant.now(), source,
+					resolved.subject());
+		}
+		// The code exchange issued this token moments ago, so a missing iat is
+		// read as now.
+		Instant issuedAt = claims.getIssueTime() == null ? Instant.now() : claims.getIssueTime().toInstant();
+		return groupSnapshots.capture(resolved.identity(), idTokenValidator.groupsClaim(claims.getClaims()), issuedAt,
+				source, resolved.subject());
 	}
 
 	private Mono<Long> finish(Consumed consumed, String identity, String status) {

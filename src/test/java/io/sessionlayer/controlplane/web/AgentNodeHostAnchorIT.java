@@ -93,9 +93,10 @@ class AgentNodeHostAnchorIT extends AbstractAuthIT {
 		// that state rather than inherit whichever ran first.
 		clearUnexpiredLocks();
 
-		ConnectDecision decision = connectAuthorization.authorize(gateway.id(), gateway.fingerprint(), identity,
-				List.of(), UUID.fromString(created.get("id").toString()), null, "deploy", "10.0.0.5", UUID.randomUUID(),
-				null, List.of()).block();
+		ConnectDecision decision = connectAuthorization
+				.authorize(gateway.id(), gateway.fingerprint(), identity, UUID.fromString(created.get("id").toString()),
+						null, "deploy", "10.0.0.5", UUID.randomUUID(), null, List.of())
+				.block();
 
 		assertThat(decision.allowed()).withFailMessage(() -> "authorize denied: " + denyDetail(identity)).isTrue();
 		NodeConnectionInfo connection = decision.nodeConnection();
