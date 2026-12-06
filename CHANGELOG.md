@@ -41,6 +41,11 @@ Groups a Gateway sends are ignored. A record is fresh for
 - A group change at the IdP reaches SSH at the user's next sign-in or when the
   record goes stale. Lock the identity to deny someone at once.
 
+`GET /v1/group-snapshots` (`rbac:read`) lists the records: each identity's
+groups, when the IdP asserted them, where they were captured, whether they are
+fresh, and when they go stale. `?state=stale` lists the identities whose group
+allows no longer match until they sign in again.
+
 New settings: `sessionlayer.groups.snapshot-ttl`, `sessionlayer.groups.stale-policy`,
 `sessionlayer.groups.max-lock-expansion`. New audit action
 `groups.snapshot.capture`; new `authz.decision` detail keys `group_membership`,

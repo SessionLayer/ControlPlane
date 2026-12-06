@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.sessionlayer.controlplane.authz.GroupMembership;
+import io.sessionlayer.controlplane.platform.PlatformPermissions;
 import io.sessionlayer.controlplane.support.AbstractConfigApiIT;
 import io.sessionlayer.controlplane.support.StubIdp;
 import java.time.Duration;
@@ -79,6 +80,26 @@ class GroupSnapshotBearerIT extends AbstractConfigApiIT {
 		// The assertion time is the token's iat, not the time the CP saw it.
 		assertThat(membership.assertedAt()).isEqualTo(issuedAt.truncatedTo(ChronoUnit.SECONDS));
 		assertThat(captures(identity)).as("the same token re-presented is one capture").isEqualTo(1L);
+	}
+
+	@Test
+	void aCapturedBearerIsListedToAnRbacReaderOnly() {
+		String identity = "dash-listed-" + UUID.randomUUID() + "@corp.example";
+		String token = IDP.idToken("sub-" + identity, identity, List.of("sre", "oncall"), CLIENT_ID,
+				Instant.now().minusSeconds(30), Instant.now().plusSeconds(600));
+
+		// The signed-in user holds no platform role, so cannot read even the entry
+		// this very request captures.
+		client.get().uri("/v1/group-snapshots?identity=" + identity).header("Authorization", "Bearer " + token)
+				.exchange().expectStatus().isForbidden();
+
+		String reader = tokenWith("svc-gs-bearer-" + UUID.randomUUID(), PlatformPermissions.RBAC_READ);
+		client.get().uri("/v1/group-snapshots?identity=" + identity).header("Authorization", "Bearer " + reader)
+				.exchange().expectStatus().isOk().expectBody().jsonPath("$.items.length()").isEqualTo(1)
+				.jsonPath("$.items[0].identity").isEqualTo(identity).jsonPath("$.items[0].groups.length()").isEqualTo(2)
+				.jsonPath("$.items[0].groups[0]").isEqualTo("oncall").jsonPath("$.items[0].groups[1]").isEqualTo("sre")
+				.jsonPath("$.items[0].source").isEqualTo("rest_bearer").jsonPath("$.items[0].state").isEqualTo("fresh")
+				.jsonPath("$.nextCursor").doesNotExist();
 	}
 
 	@Test
