@@ -34,6 +34,25 @@ class StoredIdentityGuardIT extends AbstractAuthIT {
 		}
 	}
 
+	/**
+	 * The session limit counts a lease with no expiry until it is released, so the
+	 * guard reads it as live too: an unfolded spelling there would split the count.
+	 */
+	@Test
+	void aLeaseWithNoExpiryIsLive() {
+		UUID id = UUID.randomUUID();
+		db.sql("INSERT INTO runtime.session_lease (id, identity, acquired_at) VALUES (:id, :identity, now())")
+				.bind("id", id).bind("identity", "Legacy-" + id + "@Corp.Example").fetch().rowsUpdated().block();
+		try {
+			assertThat(guard.offendingColumns().collectList().block())
+					.containsExactly("runtime.session_lease.identity");
+		} finally {
+			db.sql("UPDATE runtime.session_lease SET released_at = now() WHERE id = :id").bind("id", id).fetch()
+					.rowsUpdated().block();
+		}
+		assertThat(guard.offendingColumns().collectList().block()).isEmpty();
+	}
+
 	@Test
 	void foldedAndOpaqueIdentitiesStart() {
 		UUID folded = UUID.randomUUID();

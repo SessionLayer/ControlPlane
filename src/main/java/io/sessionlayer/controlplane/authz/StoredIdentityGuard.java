@@ -46,7 +46,10 @@ class StoredIdentityGuard implements SmartInitializingSingleton {
 					"used IS NOT TRUE AND revoked_at IS NULL AND expires_at > now()"),
 			new Checked("breakglass_token", "identity", "used IS NOT TRUE AND expires_at > now()"),
 			new Checked("device_flow", "identity", "expires_at > now()"),
-			new Checked("session_lease", "identity", "released_at IS NULL AND expires_at > now()"),
+			// As the session limit counts them: a lease with no expiry is live until
+			// released.
+			new Checked("session_lease", "identity",
+					"released_at IS NULL AND (expires_at IS NULL OR expires_at > now())"),
 			new Checked("ssh_session", "identity", "ended_at IS NULL"));
 
 	private static final Duration TIMEOUT = Duration.ofMinutes(2);
