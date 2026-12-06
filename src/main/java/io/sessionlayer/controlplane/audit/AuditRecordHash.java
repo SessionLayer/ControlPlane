@@ -4,6 +4,7 @@ import io.sessionlayer.controlplane.data.runtime.AuditEvent;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -34,6 +35,22 @@ public final class AuditRecordHash {
 		updateList(md, event.capabilities());
 		updateJson(md, event.detail());
 		return hex(md.digest());
+	}
+
+	/**
+	 * Links {@code unchained} onto {@code prevHash} in list order, exactly as that
+	 * many single appends would: each event's prev_hash is the record_hash before
+	 * it.
+	 */
+	public static List<AuditEvent> chain(String prevHash, List<AuditEvent> unchained) {
+		List<AuditEvent> chained = new ArrayList<>(unchained.size());
+		String prev = prevHash;
+		for (AuditEvent event : unchained) {
+			AuditEvent linked = event.withChain(prev, recordHash(prev, event));
+			chained.add(linked);
+			prev = linked.recordHash();
+		}
+		return chained;
 	}
 
 	private static String uuid(UUID value) {

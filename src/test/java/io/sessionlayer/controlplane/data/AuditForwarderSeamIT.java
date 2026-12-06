@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.sessionlayer.controlplane.audit.AuditChainVerifier;
 import io.sessionlayer.controlplane.audit.AuditEventStore;
+import io.sessionlayer.controlplane.audit.AuditEventStore.AuditRecord;
 import io.sessionlayer.controlplane.audit.CapturingAuditForwarder;
 import io.sessionlayer.controlplane.data.runtime.AuditEvent;
 import io.sessionlayer.controlplane.data.runtime.AuditEventRepository;
@@ -87,5 +88,36 @@ class AuditForwarderSeamIT extends AbstractDataIT {
 				.filter(e -> first.equals(e.action()) || second.equals(e.action())).toList();
 		assertThat(forwarded).extracting(AuditEvent::action).containsExactly(first, second);
 		assertThat(forwarded.get(1).prevHash()).isEqualTo(forwarded.get(0).recordHash());
+	}
+
+	@Test
+	void aBatchIsForwardedAfterTheCallersTransactionCommitsInListOrder() {
+		String prefix = "seam.batch." + UUID.randomUUID() + ".";
+		List<AuditRecord> records = List.of(AuditRecord.of("gw", "a", prefix + "1", "success", null, null, Map.of()),
+				AuditRecord.of("gw", "b", prefix + "2", "success", null, null, Map.of()),
+				AuditRecord.of("gw", "c", prefix + "3", "success", null, null, Map.of()));
+		Mono<List<AuditEvent>> forwardedBeforeCommit = tx.transactional(audit.recordAll(records).then(Mono.fromSupplier(
+				() -> forwarder.captured().stream().filter(e -> e.action().startsWith(prefix)).toList())));
+
+		assertThat(forwardedBeforeCommit.block()).as("forwarded while the caller's transaction was open").isEmpty();
+
+		List<AuditEvent> forwarded = forwarder.captured().stream().filter(e -> e.action().startsWith(prefix)).toList();
+		assertThat(forwarded).extracting(AuditEvent::action).containsExactly(prefix + "1", prefix + "2", prefix + "3");
+		assertThat(forwarded.get(1).prevHash()).isEqualTo(forwarded.get(0).recordHash());
+		assertThat(forwarded.get(2).prevHash()).isEqualTo(forwarded.get(1).recordHash());
+	}
+
+	@Test
+	void aBatchInACallersTransactionThatRollsBackIsNeitherStoredNorForwarded() {
+		String action = "seam.batch.rollback." + UUID.randomUUID();
+		Mono<Void> rolledBack = tx.transactional(audit
+				.recordAll(List.of(AuditRecord.of("gw", "a", action, "success", null, null, Map.of()),
+						AuditRecord.of("gw", "b", action, "success", null, null, Map.of())))
+				.then(Mono.error(new IllegalStateException("the caller's write failed after the audit"))));
+
+		assertThatThrownBy(rolledBack::block).hasMessageContaining("the caller's write failed");
+
+		assertThat(forwarder.captured()).noneMatch(e -> action.equals(e.action()));
+		assertThat(audits.findChainOrdered().collectList().block()).noneMatch(e -> action.equals(e.action()));
 	}
 }

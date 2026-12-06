@@ -16,6 +16,7 @@ import io.sessionlayer.controlplane.gateway.GatewayRequestException.Reason;
 import io.sessionlayer.controlplane.recording.RecordingStore.PresignedAccess;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,7 +29,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.reactive.TransactionalOperator;
-import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.util.retry.Retry;
 import tools.jackson.databind.JsonNode;
@@ -204,8 +204,8 @@ public class RecordingRegistrationService {
 					RecordingRef finalized = ref.finalized(head, digest, versionId, size, status);
 					heldOnFinalize.set(finalized.legalHold() ? finalized : null);
 					return nodeLabels(session.nodeId()).flatMap(labels -> recordings.save(finalized)
-							.then(endSession(session, status)).then(writeTransferAudit(session, labels, sftpAudit))
-							.then(writeTunnelAudit(session, labels, tunnelAudit))
+							.then(endSession(session, status))
+							.then(writeTransferAndTunnelAudit(session, labels, sftpAudit, tunnelAudit))
 							.then(audit.record(sessionEvent(session, labels, session.identity(), recordingId.toString(),
 									"recording.finalize", finalizeOutcome(status))
 									.detail(finalizeDetail(callerGatewayId, recordingId, status, byteLen, digest, head,
@@ -265,31 +265,39 @@ public class RecordingRegistrationService {
 	// One audit_event per decoded SFTP/SCP operation, metadata only,
 	// normalized/validated at the boundary, correlated by session_id.
 	// Sequential (concatMap) - one tx connection.
-	private Mono<Void> writeTransferAudit(SshSession session, Map<String, String> nodeLabels,
-			List<FileTransferAuditEntry> sftpAudit) {
-		if (sftpAudit == null || sftpAudit.isEmpty()) {
-			return Mono.empty();
-		}
-		return Flux.fromIterable(sftpAudit).map(SftpAuditPolicy::normalize)
-				.concatMap(entry -> audit.record(sessionEvent(session, nodeLabels, session.identity(), entry.path(),
-						"sftp." + entry.operation(), "success").detail(transferDetail(entry)).build()))
-				.then();
+	private Mono<Void> writeTransferAndTunnelAudit(SshSession session, Map<String, String> nodeLabels,
+			List<FileTransferAuditEntry> sftpAudit, List<TunnelAuditEntry> tunnelAudit) {
+		List<AuditRecord> records = transferAndTunnelAudit(session, nodeLabels, sftpAudit, tunnelAudit);
+		return records.isEmpty() ? Mono.empty() : audit.recordAll(records);
 	}
 
-	private Mono<Void> writeTunnelAudit(SshSession session, Map<String, String> nodeLabels,
-			List<TunnelAuditEntry> tunnelAudit) {
-		if (tunnelAudit == null || tunnelAudit.isEmpty()) {
-			return Mono.empty();
+	// One event per file-transfer entry, then one per tunnel, each list in capture
+	// order. Written as one run of the audit chain: at the contract's bound (4096 +
+	// 4096 entries) one round trip per row cannot finish inside the Gateway's
+	// FinalizeRecording deadline, and a timed-out finalize rolls back whole.
+	private static List<AuditRecord> transferAndTunnelAudit(SshSession session, Map<String, String> nodeLabels,
+			List<FileTransferAuditEntry> sftpAudit, List<TunnelAuditEntry> tunnelAudit) {
+		List<AuditRecord> records = new ArrayList<>();
+		if (sftpAudit != null) {
+			for (FileTransferAuditEntry raw : sftpAudit) {
+				FileTransferAuditEntry entry = SftpAuditPolicy.normalize(raw);
+				records.add(sessionEvent(session, nodeLabels, session.identity(), entry.path(),
+						"sftp." + entry.operation(), "success").detail(transferDetail(entry)).build());
+			}
 		}
-		return Flux.fromIterable(tunnelAudit).map(TunnelAuditPolicy::normalize)
-				.concatMap(entry -> audit.record(sessionEvent(session, nodeLabels, session.identity(),
+		if (tunnelAudit != null) {
+			for (TunnelAuditEntry raw : tunnelAudit) {
+				TunnelAuditEntry entry = TunnelAuditPolicy.normalize(raw);
+				records.add(sessionEvent(session, nodeLabels, session.identity(),
 						entry.target().isEmpty() ? entry.capability() : entry.target(), TunnelAuditPolicy.action(entry),
 						"success")
 						.capabilities(TunnelAuditPolicy.UNKNOWN.equals(entry.capability())
 								? null
 								: List.of(entry.capability()))
-						.detail(tunnelDetail(entry)).build()))
-				.then();
+						.detail(tunnelDetail(entry)).build());
+			}
+		}
+		return records;
 	}
 
 	private static Map<String, String> tunnelDetail(TunnelAuditEntry entry) {
