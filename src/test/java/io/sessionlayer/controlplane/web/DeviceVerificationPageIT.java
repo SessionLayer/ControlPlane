@@ -172,6 +172,30 @@ class DeviceVerificationPageIT extends AbstractClientAddressIT {
 				.value(body -> assertThat(body).contains("not a code").doesNotContain("<script>"));
 	}
 
+	/**
+	 * On a shared NAT the source address is the user's own; the target is what
+	 * tells their login from someone else's. It is escaped, and a value that could
+	 * disguise itself is not shown at all.
+	 */
+	@Test
+	void theConfirmationNamesTheSshTarget() {
+		DeviceFlowService.Begun named = deviceFlowService.begin(SSH_IP, null, "deploy", "web-01").block();
+		assertThat(confirmationPage(enterCode(named.userCode(), null), "kim@corp.example", null))
+				.contains("<dt>Target</dt><dd>log in as deploy on web-01</dd>");
+
+		DeviceFlowService.Begun markup = deviceFlowService.begin(SSH_IP, null, "<b>root</b>", "db").block();
+		assertThat(confirmationPage(enterCode(markup.userCode(), null), "kim@corp.example", null))
+				.contains("log in as &lt;b&gt;root&lt;/b&gt; on db").doesNotContain("<b>root</b>");
+
+		DeviceFlowService.Begun disguised = deviceFlowService.begin(SSH_IP, null, "deploy", "web\u202e10-bew").block();
+		assertThat(confirmationPage(enterCode(disguised.userCode(), null), "kim@corp.example", null))
+				.contains("log in as deploy (node not reported)").doesNotContain("\u202e");
+
+		DeviceFlowService.Begun unknown = deviceFlowService.begin(SSH_IP, null).block();
+		assertThat(confirmationPage(enterCode(unknown.userCode(), null), "kim@corp.example", null))
+				.contains("<dt>Target</dt><dd>not reported by the Gateway</dd>");
+	}
+
 	@Test
 	void theConfirmationWarnsWhenTheSshClientIsOnAnotherNetwork() {
 		DeviceFlowService.Begun begun = deviceFlowService.begin("203.0.113.50", null).block();

@@ -773,6 +773,8 @@ CREATE TABLE runtime.device_flow (
     approver_source_ip text,
     approver_context jsonb,
     source_context_match boolean,
+    requested_login text,
+    requested_node text,
     CONSTRAINT device_flow_approver_context_check CHECK (((approver_context IS NULL) OR (jsonb_typeof(approver_context) = 'object'::text))),
     CONSTRAINT device_flow_approver_source_ip_check CHECK (((approver_source_ip IS NULL) OR runtime.is_ip_or_cidr(approver_source_ip))),
     CONSTRAINT device_flow_interval_seconds_check CHECK ((interval_seconds > 0)),
@@ -783,6 +785,10 @@ CREATE TABLE runtime.device_flow (
 COMMENT ON TABLE runtime.device_flow IS 'RFC 8628 device-flow state + 1:1 device_code<->connection anti-phishing binding. Stores hashes only.';
 
 COMMENT ON COLUMN runtime.device_flow.approver_source_ip IS 'Anti-phishing: the approving browser IP captured at the CP verification page.';
+
+COMMENT ON COLUMN runtime.device_flow.requested_login IS 'Display-only: the login the Gateway parsed from the SSH user name, shown on the confirmation page. Never used to authorize.';
+
+COMMENT ON COLUMN runtime.device_flow.requested_node IS 'Display-only: the node the Gateway parsed from the SSH user name, shown on the confirmation page. Never used to authorize.';
 
 COMMENT ON COLUMN runtime.device_flow.source_context_match IS 'Result of correlating the approving browser context with the SSH source IP (deny-only reducer).';
 
