@@ -9,5 +9,8 @@ public interface BreakglassCredentialRepository extends ReactiveCrudRepository<B
 
 	Mono<BreakglassCredential> findByKeyFingerprint(String keyFingerprint);
 
+	/** Revoked or expired included: a break-glass key is never an ordinary key. */
+	Mono<Boolean> existsByKeyFingerprint(String keyFingerprint);
+
 	Flux<BreakglassCredential> findByIdentity(String identity);
 }

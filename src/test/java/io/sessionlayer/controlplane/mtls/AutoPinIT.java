@@ -7,6 +7,8 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import io.grpc.ManagedChannel;
 import io.netty.handler.ssl.SslContext;
+import io.sessionlayer.controlplane.breakglass.BreakglassCredentialService;
+import io.sessionlayer.controlplane.ca.wire.SshWriter;
 import io.sessionlayer.controlplane.data.config.DpRule;
 import io.sessionlayer.controlplane.data.config.DpRuleRepository;
 import io.sessionlayer.controlplane.data.runtime.AccessLock;
@@ -31,12 +33,15 @@ import io.sessionlayer.controlplane.grpc.v1.ResolvePinRequest;
 import io.sessionlayer.controlplane.grpc.v1.ResolvePinResponse;
 import io.sessionlayer.controlplane.otp.OtpService;
 import io.sessionlayer.controlplane.pin.PinService;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -86,6 +91,8 @@ class AutoPinIT extends AbstractMtlsIT {
 	private DpRuleRepository dpRules;
 	@Autowired
 	private AccessLockRepository accessLocks;
+	@Autowired
+	private BreakglassCredentialService breakglass;
 
 	private final List<ManagedChannel> channels = new ArrayList<>();
 	private final List<UUID> createdLocks = new ArrayList<>();
@@ -370,6 +377,64 @@ class AutoPinIT extends AbstractMtlsIT {
 		}
 	}
 
+	// A break-glass key needs user verification; pinned, it would need none. The
+	// Gateway offers touch-only security keys for auto-pin and cannot tell a
+	// break-glass credential by its flags, so this refusal is the only guard. The
+	// login still completes and its token is spent: only the pin is refused.
+	@Test
+	void aBreakglassKeyIsNotPinnedAndTheDecisionStands() {
+		Login login = login("bg-auto-" + unique(), "10.90.18.7");
+		byte[] key = skBlob();
+		String fingerprint = openSshFingerprint(key);
+		breakglass.register(key, login.identity(), List.of("root"), null, null, "admin").block();
+
+		AuthorizeResponse response = authorize(gateway(), login, fingerprint, login.token());
+
+		assertThat(response.getDecision()).isEqualTo(Decision.DECISION_ALLOW);
+		assertThat(pinsFor(fingerprint)).isEmpty();
+		assertThat(latestPinCreate(login.identity())).isEqualTo("denied|auto|" + gateway().gatewayId());
+		assertThat(latestPinCreateReason(login.identity())).isEqualTo("fingerprint_is_breakglass_credential");
+		assertThat(tokenRows(login.token())).isZero();
+	}
+
+	// Guard 4 with W-132: the token is bound to, and the pin stored under, the
+	// spelling Authorize canonicalizes to, whatever case the Gateway sent.
+	@Test
+	void theTokenAndThePinCarryTheCanonicalIdentity() {
+		String typed = "Mixed.Case-" + unique() + "@Corp.Example";
+		String canonical = typed.toLowerCase(Locale.ROOT);
+		Login login = login(typed, "10.90.17.7");
+		String bound = db.sql("SELECT identity FROM runtime.pin_token WHERE token_hash = :h")
+				.bind("h", SingleUseTokens.hash(login.token())).map(row -> row.get(0, String.class)).one().block();
+		String fingerprint = fingerprint();
+
+		AuthorizeResponse response = authorize(gateway(), login, fingerprint, login.token());
+
+		assertThat(bound).isEqualTo(canonical);
+		assertThat(response.getDecision()).isEqualTo(Decision.DECISION_ALLOW);
+		assertThat(response.getContext().getIdentity()).isEqualTo(canonical);
+		assertThat(onlyPin(fingerprint).identity()).isEqualTo(canonical);
+	}
+
+	// Bulk revocation and back-channel logout find pins by the canonical identity,
+	// so an auto pin made from a mixed-case login answers to any case of the email.
+	// DELETE /v1/pins?identity= (W-38) revokes through revokeForIdentity too.
+	@Test
+	void anAutoPinIsRevokedByAnyCaseOfItsEmail() {
+		String typed = "Revoke.Me-" + unique() + "@Corp.Example";
+		Login login = login(typed, "10.90.19.7");
+		String fingerprint = fingerprint();
+		authorize(gateway(), login, fingerprint, login.token());
+		assertThat(onlyPin(fingerprint).active(Instant.now())).isTrue();
+
+		Long revoked = pinService.revokeForIdentity(typed.toUpperCase(Locale.ROOT), "test-admin", "offboarding")
+				.block();
+
+		assertThat(revoked).isEqualTo(1L);
+		assertThat(onlyPin(fingerprint).revokedAt()).isNotNull();
+		assertThat(resolvePin(fingerprint, "10.90.19.7").getIdentity().getResolved()).isFalse();
+	}
+
 	// A connection that authenticated by a pin or a certificate has no token, so a
 	// fingerprint alone pins nothing.
 	@Test
@@ -523,10 +588,30 @@ class AutoPinIT extends AbstractMtlsIT {
 				.bind("identity", identity).map(r -> r.get(0, String.class)).one().block();
 	}
 
+	// A distinct security key per call: break-glass fingerprints are unique.
+	private static byte[] skBlob() {
+		byte[] q = new byte[65];
+		RANDOM.nextBytes(q);
+		q[0] = 0x04;
+		return new SshWriter().writeString("sk-ecdsa-sha2-nistp256@openssh.com").writeString("nistp256").writeString(q)
+				.writeString("ssh:").toByteArray();
+	}
+
 	private static String fingerprint() {
 		byte[] digest = new byte[32];
 		RANDOM.nextBytes(digest);
 		return "SHA256:" + Base64.getEncoder().withoutPadding().encodeToString(digest);
+	}
+
+	// OpenSSH's SHA256 fingerprint of a public key blob: the form the break-glass
+	// store keys on and a pin request carries.
+	private static String openSshFingerprint(byte[] blob) {
+		try {
+			return "SHA256:" + Base64.getEncoder().withoutPadding()
+					.encodeToString(MessageDigest.getInstance("SHA-256").digest(blob));
+		} catch (NoSuchAlgorithmException impossible) {
+			throw new IllegalStateException(impossible);
+		}
 	}
 
 	private static String unique() {

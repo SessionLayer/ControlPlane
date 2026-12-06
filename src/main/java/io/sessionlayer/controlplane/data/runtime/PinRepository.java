@@ -14,6 +14,10 @@ public interface PinRepository extends ReactiveCrudRepository<Pin, UUID> {
 
 	Flux<Pin> findByFingerprint(String fingerprint);
 
+	@Query("SELECT EXISTS (SELECT 1 FROM runtime.pin WHERE fingerprint = :fingerprint AND revoked_at IS NULL"
+			+ " AND expires_at > now())")
+	Mono<Boolean> existsActiveByFingerprint(String fingerprint);
+
 	@Query("""
 			SELECT * FROM runtime.pin
 			WHERE fingerprint = :fingerprint AND revoked_at IS NULL AND expires_at > now()

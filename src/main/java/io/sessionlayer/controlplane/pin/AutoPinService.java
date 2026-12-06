@@ -4,6 +4,8 @@ import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.authz.AuditSourceIp;
 import io.sessionlayer.controlplane.authz.AuthzProperties;
 import io.sessionlayer.controlplane.authz.ConnectDecision;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
+import io.sessionlayer.controlplane.data.runtime.BreakglassCredentialRepository;
 import io.sessionlayer.controlplane.data.Uuids;
 import io.sessionlayer.controlplane.data.runtime.Pin;
 import io.sessionlayer.controlplane.data.runtime.PinRepository;
@@ -52,12 +54,14 @@ import reactor.core.publisher.Mono;
  * and a failure there leaves no pin and the ALLOW standing.
  *
  * <p>
- * Two guards keep an automatic pin from changing what a key authenticates as:
- * an admin pin for the same {identity, fingerprint} is left exactly as it is,
- * and a fingerprint with a live pin under any other identity is not pinned at
- * all. The second is stricter than ResolvePin, which refuses only an ambiguous
- * match from one source: an automatic pin never creates a key that names two
- * principals, from any address.
+ * Three guards keep an automatic pin from changing what a key authenticates as.
+ * An admin pin for the same {identity, fingerprint} is left exactly as it is. A
+ * fingerprint with a live pin under any other identity is not pinned at all;
+ * that is stricter than ResolvePin, which refuses only an ambiguous match from
+ * one source, so an automatic pin never makes a key name two principals, from
+ * any address. And a key registered as a break-glass credential is never
+ * pinned, as an admin pin of it is not: break-glass requires the key's user
+ * verification, which a pinned key would no longer need.
  */
 @Service
 public class AutoPinService {
@@ -88,18 +92,31 @@ public class AutoPinService {
 	}
 
 	private final PinRepository pins;
+	private final BreakglassCredentialRepository breakglassCredentials;
+	private final IdentityMatching identities;
 	private final AuditEventStore audit;
 	private final TransactionalOperator tx;
 	private final DatabaseClient db;
 	private final Duration maxTtl;
 
-	public AutoPinService(PinRepository pins, PinProperties properties, AuthzProperties authz, AuditEventStore audit,
+	public AutoPinService(PinRepository pins, BreakglassCredentialRepository breakglassCredentials,
+			IdentityMatching identities, PinProperties properties, AuthzProperties authz, AuditEventStore audit,
 			TransactionalOperator tx, DatabaseClient db) {
 		this.pins = pins;
+		this.breakglassCredentials = breakglassCredentials;
+		this.identities = identities;
 		this.audit = audit;
 		this.tx = tx;
 		this.db = db;
 		this.maxTtl = validatedCap(properties.getAutoPinMaxTtl(), authz.getMaxGrantTtl());
+	}
+
+	/**
+	 * The spelling a token is bound to and a pin stored under: the one Authorize
+	 * canonicalizes its identity to (W-132), so all three compare equal.
+	 */
+	private String canonical(String identity) {
+		return identity == null || identity.isBlank() ? null : identities.canonical(identity);
 	}
 
 	// Refused rather than clamped: a silently shortened cap would surprise the
@@ -123,7 +140,7 @@ public class AutoPinService {
 	 * storing it fails: that login then simply gets no automatic pin.
 	 */
 	public Mono<String> mint(UUID gatewayId, String identity, String sourceIp) {
-		String canonical = PinIdentities.canonical(identity);
+		String canonical = canonical(identity);
 		InetAddress source = ipLiteral(sourceIp);
 		if (gatewayId == null || canonical == null || source == null) {
 			return Mono.empty();
@@ -152,7 +169,7 @@ public class AutoPinService {
 			return Mono.empty();
 		}
 		String actor = callerGatewayId == null ? "unknown" : callerGatewayId.toString();
-		String identity = PinIdentities.canonical(requestIdentity);
+		String identity = canonical(requestIdentity);
 		Mono<Void> step = !tokenPresent
 				? refuse(actor, identity, "pin_token_missing", null)
 				: consume(rawToken).map(Optional::of).defaultIfEmpty(Optional.empty())
@@ -187,7 +204,7 @@ public class AutoPinService {
 		return pin(actor, fingerprint, decision.signedContext().context(), now);
 	}
 
-	private static String refusal(UUID callerGatewayId, BoundToken token, String fingerprint, String identity,
+	private String refusal(UUID callerGatewayId, BoundToken token, String fingerprint, String identity,
 			String requestSourceIp, ConnectDecision decision, Instant now) {
 		if (token == null) {
 			return "pin_token_unknown";
@@ -196,14 +213,14 @@ public class AutoPinService {
 			return "pin_token_expired";
 		}
 		if (!Objects.equals(token.gatewayId(), callerGatewayId) || identity == null
-				|| !identity.equals(PinIdentities.canonical(token.identity()))
+				|| !identity.equals(canonical(token.identity()))
 				|| !sameAddress(token.sourceAddress(), requestSourceIp)) {
 			return "pin_token_mismatch";
 		}
 		if (!decision.allowed()) {
 			return "decision_denied";
 		}
-		if (!identity.equals(PinIdentities.canonical(decision.signedContext().context().getIdentity()))) {
+		if (!identity.equals(canonical(decision.signedContext().context().getIdentity()))) {
 			return "pin_token_mismatch";
 		}
 		if (!wellFormedFingerprint(fingerprint)) {
@@ -213,7 +230,7 @@ public class AutoPinService {
 	}
 
 	private Mono<Void> pin(String actor, String fingerprint, DecisionContext context, Instant now) {
-		String identity = PinIdentities.canonical(context.getIdentity());
+		String identity = canonical(context.getIdentity());
 		List<String> principals = List.copyOf(context.getAllowedLoginsList());
 		InetAddress source = ipLiteral(context.getSourceAddress());
 		if (principals.isEmpty() || source == null) {
@@ -226,18 +243,25 @@ public class AutoPinService {
 		if (!expiresAt.isAfter(now)) {
 			return refuse(actor, identity, "grant_expired", fingerprint);
 		}
-		// Serialized per fingerprint, so two logins cannot each see "no other
-		// identity" and pin one key to two principals. Only this path takes it, and
-		// always before the audit append takes its chain lock.
-		Mono<Void> body = db.sql("SELECT pg_advisory_xact_lock(hashtext(:key))").bind("key", "pin:" + fingerprint)
-				.fetch().rowsUpdated().then(pins.findByFingerprint(fingerprint).collectList()).flatMap(existing -> {
+		// Under the key lock, so two logins cannot each see "no other identity" and
+		// pin one key to two principals, and a break-glass registration cannot slip
+		// in between the check and the pin.
+		Mono<Void> body = PinKeyLock.acquire(db, fingerprint)
+				.then(Mono.zip(breakglassCredentials.existsByKeyFingerprint(fingerprint),
+						pins.findByFingerprint(fingerprint).collectList()))
+				.flatMap(found -> {
+					// A break-glass key needs user verification; pinned, it would need none.
+					if (found.getT1()) {
+						return refuse(actor, identity, PinService.REASON_BREAKGLASS_KEY, fingerprint);
+					}
+					List<Pin> existing = found.getT2();
 					boolean pinnedElsewhere = existing.stream().anyMatch(
-							other -> other.active(now) && !identity.equals(PinIdentities.canonical(other.identity())));
+							other -> other.active(now) && !identity.equals(canonical(other.identity())));
 					if (pinnedElsewhere) {
 						return refuse(actor, identity, "fingerprint_pinned_to_other_identity", fingerprint);
 					}
 					Optional<Pin> own = existing.stream()
-							.filter(candidate -> identity.equals(PinIdentities.canonical(candidate.identity())))
+							.filter(candidate -> identity.equals(canonical(candidate.identity())))
 							.findFirst();
 					if (own.isPresent() && !own.get().auto()) {
 						return refuse(actor, identity, "admin_pin_exists", fingerprint);
