@@ -7,6 +7,7 @@ import io.sessionlayer.controlplane.api.model.CaTrustedKey;
 import io.sessionlayer.controlplane.ca.CaProvisioningService;
 import io.sessionlayer.controlplane.ca.CaSignerService;
 import io.sessionlayer.controlplane.ca.CertificateRequest;
+import io.sessionlayer.controlplane.ca.SigningDeadline;
 import io.sessionlayer.controlplane.ca.cert.CertificateProfiles;
 import io.sessionlayer.controlplane.ca.key.SshEcdsaPublicKeys;
 import io.sessionlayer.controlplane.data.config.CaConfigRepository;
@@ -53,6 +54,8 @@ class CaStagedRotationSshdIT extends AbstractConfigApiIT {
 	private CaConfigRepository caConfigs;
 	@Autowired
 	private DatabaseClient db;
+	@Autowired
+	private SigningDeadline signing;
 
 	private String bearer;
 
@@ -97,7 +100,7 @@ class CaStagedRotationSshdIT extends AbstractConfigApiIT {
 
 			// The old key's certificates can be valid for 5 more minutes.
 			drain(original, Map.of()).expectStatus().isEqualTo(409);
-			becameOutgoingAgo(original, Duration.ofMinutes(5).plusSeconds(1));
+			becameOutgoingAgo(original, Duration.ofMinutes(5).plus(signing.budget()).plusSeconds(1));
 			drain(original, Map.of()).expectStatus().isOk();
 
 			List<String> afterDrain = trustedLines();
@@ -161,7 +164,7 @@ class CaStagedRotationSshdIT extends AbstractConfigApiIT {
 					.value(detail -> assertThat((String) detail).contains("can be drained from"));
 			becameOutgoingAgo(original, Duration.ofMinutes(59));
 			drain(original, Map.of()).expectStatus().isEqualTo(409);
-			becameOutgoingAgo(original, Duration.ofMinutes(1).plusSeconds(1));
+			becameOutgoingAgo(original, Duration.ofMinutes(1).plus(signing.budget()).plusSeconds(1));
 			drain(original, Map.of()).expectStatus().isOk();
 			assertThat(trustedLines("host")).containsExactly(duringRotation.get(1));
 			assertThat(hostVerification(node, trustedLines("host"))).contains("HANDSHAKE_OK");

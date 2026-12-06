@@ -82,9 +82,11 @@ stops at `incoming`: the new key is trusted and exported, and signs nothing.
    `sessionlayer.mtls.host-cert-ttl` (1 hour by default) for the host CA,
    because Gateways present host certificates the old key signed until they
    expire and ProxyJump clients need the old `@cert-authority` line until then,
-   and no wait for the user-facing CA. An earlier drain is a `409` naming when
-   it is allowed; `{"force": true}` drains at once, for a key believed
-   compromised. Then remove the drained line from nodes and clients.
+   each plus `sessionlayer.ca.sign-timeout` for a signature still in flight at
+   the promote, and no wait for the user-facing CA. An earlier drain is a `409`
+   naming when it is allowed (`drainableAt`); `{"force": true}` drains at once,
+   for a key believed compromised. Then remove the drained line from nodes and
+   clients.
 
 A trusted CA (incoming, active or outgoing) leaves the trusted set only through
 a rotation step. `DELETE /v1/cas/{caId}` abandons an incoming CA's rotation and

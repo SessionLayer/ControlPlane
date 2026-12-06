@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.ca.CaRotationService;
+import io.sessionlayer.controlplane.ca.SigningDeadline;
 import io.sessionlayer.controlplane.data.config.CaConfig;
 import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.mtls.MtlsProperties;
@@ -31,6 +32,8 @@ import reactor.core.publisher.Mono;
 class CaRotationStepServiceTest {
 
 	private static final String ACTOR = "svc-rotation-steps";
+	private static final Duration SIGN_TIMEOUT = Duration.ofSeconds(8);
+	private static final Duration SESSION_WAIT = Duration.ofMinutes(5).plus(SIGN_TIMEOUT);
 
 	private final CaConfigService cas = mock(CaConfigService.class);
 	private final CaConfigRepository caConfigs = mock(CaConfigRepository.class);
@@ -38,6 +41,7 @@ class CaRotationStepServiceTest {
 	private final AuditEventStore audit = mock(AuditEventStore.class);
 	private final TransactionalOperator tx = mock(TransactionalOperator.class);
 	private final MtlsProperties mtls = new MtlsProperties();
+	private final SigningDeadline signing = mock(SigningDeadline.class);
 	private CaRotationStepService steps;
 
 	@BeforeEach
@@ -45,7 +49,8 @@ class CaRotationStepServiceTest {
 		when(audit.recordChange(any(), any(), any(), any(), any(), any())).thenReturn(Mono.empty());
 		when(tx.transactional(ArgumentMatchers.<Mono<CaConfig>>any())).thenAnswer(call -> call.getArgument(0));
 		mtls.setHostCertTtl(Duration.ofHours(1));
-		steps = new CaRotationStepService(cas, caConfigs, rotation, audit, tx, mtls);
+		when(signing.budget()).thenReturn(SIGN_TIMEOUT);
+		steps = new CaRotationStepService(cas, caConfigs, rotation, audit, tx, mtls, signing);
 	}
 
 	private static CaConfig ca(UUID id, String kind, String state, Instant createdAt, Instant updatedAt) {
@@ -145,8 +150,9 @@ class CaRotationStepServiceTest {
 	}
 
 	/**
-	 * A session certificate lives 5 minutes, counted from when the CA became
-	 * outgoing.
+	 * A session certificate lives 5 minutes, and one from a signature in flight at
+	 * the promote can start up to sessionlayer.ca.sign-timeout later: the wait is
+	 * both, counted from when the CA became outgoing.
 	 */
 	@Test
 	void aSessionCaDrainsOnlyOnceItsCertificatesHaveExpired() {
@@ -157,19 +163,31 @@ class CaRotationStepServiceTest {
 				() -> steps.drain(early.id(), ACTOR, false).block());
 
 		assertThat(problem.type()).isEqualTo(ApiProblemType.CONFLICT);
-		assertThat(problem.getMessage()).contains("can be drained from " + outgoingSince.plus(Duration.ofMinutes(5)))
+		assertThat(problem.getMessage()).contains("can be drained from " + outgoingSince.plus(SESSION_WAIT))
 				.contains("force");
 		// The same time as an RFC 9457 member, so a client need not parse detail.
-		assertThat(problem.members()).containsEntry("drainableAt",
-				outgoingSince.plus(Duration.ofMinutes(5)).toString());
+		assertThat(problem.members()).containsEntry("drainableAt", outgoingSince.plus(SESSION_WAIT).toString());
 		verify(rotation, never()).drain(any(CaConfig.class));
 
 		CaConfig due = stored("session", "outgoing", outgoingSince.minus(Duration.ofDays(1)),
-				Instant.now().minus(Duration.ofMinutes(5)).minusSeconds(5));
+				Instant.now().minus(SESSION_WAIT).minusSeconds(5));
 		drained(due);
 		assertThat(steps.drain(due.id(), ACTOR, false).block().rotationState()).isEqualTo("expired");
 		verify(audit).recordChange(ACTOR, due.id().toString(), "ca.drain", Map.of("kind", "session", "forced", "false",
-				"drainableAt", due.updatedAt().plus(Duration.ofMinutes(5)).toString()), due, expired(due));
+				"drainableAt", due.updatedAt().plus(SESSION_WAIT).toString()), due, expired(due));
+	}
+
+	/** Past the certificate lifetime but inside the signing budget: still early. */
+	@Test
+	void theWaitCoversASignatureStillInFlightAtThePromote() {
+		CaConfig early = stored("session", "outgoing", Instant.now().minus(Duration.ofDays(1)),
+				Instant.now().minus(Duration.ofMinutes(5)).minusSeconds(2));
+
+		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
+				() -> steps.drain(early.id(), ACTOR, false).block());
+
+		assertThat(problem.type()).isEqualTo(ApiProblemType.CONFLICT);
+		assertThat(problem.members()).containsEntry("drainableAt", early.updatedAt().plus(SESSION_WAIT).toString());
 	}
 
 	/**

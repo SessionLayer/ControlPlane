@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.configapi;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.ca.CaRotationService;
+import io.sessionlayer.controlplane.ca.SigningDeadline;
 import io.sessionlayer.controlplane.ca.cert.CertificateProfiles;
 import io.sessionlayer.controlplane.data.config.CaConfig;
 import io.sessionlayer.controlplane.data.config.CaConfigRepository;
@@ -43,15 +44,17 @@ public class CaRotationStepService {
 	private final AuditEventStore audit;
 	private final TransactionalOperator tx;
 	private final MtlsProperties mtls;
+	private final SigningDeadline signing;
 
 	public CaRotationStepService(CaConfigService cas, CaConfigRepository caConfigs, CaRotationService rotation,
-			AuditEventStore audit, TransactionalOperator tx, MtlsProperties mtls) {
+			AuditEventStore audit, TransactionalOperator tx, MtlsProperties mtls, SigningDeadline signing) {
 		this.cas = cas;
 		this.caConfigs = caConfigs;
 		this.rotation = rotation;
 		this.audit = audit;
 		this.tx = tx;
 		this.mtls = mtls;
+		this.signing = signing;
 	}
 
 	/**
@@ -124,18 +127,22 @@ public class CaRotationStepService {
 	 * an edit through {@code PUT}, which can only move this later.
 	 */
 	Instant drainableAt(CaConfig outgoing) {
-		return outgoing.updatedAt().plus(certificateLifetime(outgoing.caKind()));
+		return outgoing.updatedAt().plus(drainWait(outgoing.caKind()));
 	}
 
 	/**
-	 * The longest a certificate of this kind lives. The user-facing CA's
-	 * certificates are issued outside the Control Plane, so their lifetime is
-	 * unknown to it and nothing is waited for.
+	 * How long after a CA became outgoing its key can still have signed a valid
+	 * certificate. For the session and host CAs, which the Control Plane signs
+	 * with, that is the certificate lifetime plus
+	 * {@code sessionlayer.ca.sign-timeout}: a signature already in flight at the
+	 * promote can finish that much later, and its certificate must expire inside
+	 * trust. The user-facing CA's certificates are issued outside the Control
+	 * Plane, so their lifetime is unknown to it and nothing is waited for.
 	 */
-	Duration certificateLifetime(String kind) {
+	Duration drainWait(String kind) {
 		return switch (kind) {
-			case "session" -> CertificateProfiles.DEFAULT_TTL;
-			case "host" -> mtls.getHostCertTtl();
+			case "session" -> CertificateProfiles.DEFAULT_TTL.plus(signing.budget());
+			case "host" -> mtls.getHostCertTtl().plus(signing.budget());
 			default -> Duration.ZERO;
 		};
 	}
