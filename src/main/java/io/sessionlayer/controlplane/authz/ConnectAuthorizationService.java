@@ -858,6 +858,11 @@ public class ConnectAuthorizationService {
 		if (decision.matchedRuleName() != null) {
 			detail.put("matched_rule", decision.matchedRuleName());
 		}
+		// A lock deny names the exact lock, so the row can be tied to the lock.create
+		// (and lock.release) rows of that lock rather than to "some lock".
+		if (decision.reason() == DataPlaneDecision.Reason.LOCKED && decision.matchedRuleId() != null) {
+			detail.put("lock_id", decision.matchedRuleId().toString());
+		}
 		if (note != null) {
 			detail.put("note", note);
 		}

@@ -182,6 +182,7 @@ class JitMergeAuthorizeIT extends AbstractMtlsIT {
 			assertThat(jitRequests.findById(grant.id()).block().state()).isEqualTo(JitRequest.APPROVED);
 			AuditEvent deny = latestDenyByCorrelation(grant.id());
 			assertThat(deny.detail().get("reason").stringValue()).isEqualTo("LOCKED");
+			assertThat(deny.detail().get("lock_id").stringValue()).isEqualTo(lock.id().toString());
 		} finally {
 			accessLocks.deleteById(lock.id()).block();
 		}

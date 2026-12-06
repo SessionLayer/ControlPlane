@@ -108,8 +108,8 @@ class BreakglassAuthorizeIT extends AbstractMtlsIT {
 		byte[] sk = skBlob((byte) 0x42);
 		credentials.register(sk, identity, List.of("root"), null, null, "admin").block();
 		UUID nodeId = seedNode();
-		accessLocks.save(AccessLock.create(JSON.objectNode().put("node_id", nodeId.toString()), "strict", null, null,
-				"incident", "tester")).block();
+		AccessLock lock = accessLocks.save(AccessLock.create(JSON.objectNode().put("node_id", nodeId.toString()),
+				"strict", null, null, "incident", "tester")).block();
 		EnrolledGateway gateway = enroll("gw-bglock-" + unique());
 
 		BreakglassResolution resolution = resolveKey(gateway, sk, nodeId);
@@ -124,6 +124,14 @@ class BreakglassAuthorizeIT extends AbstractMtlsIT {
 			assertThat(a.identity()).isEqualTo(identity);
 			assertThat(a.targetNodeId()).isEqualTo(nodeId);
 		});
+		// The deny names the exact lock that refused it.
+		assertThat(auditEvents.findByActor(gateway.gatewayId().toString()).collectList().block())
+				.filteredOn(e -> "authz.decision".equals(e.action()) && "denied".equals(e.outcome())
+						&& identity.equals(e.subject()))
+				.singleElement().satisfies(deny -> {
+					assertThat(deny.detail().get("reason").stringValue()).isEqualTo("LOCKED");
+					assertThat(deny.detail().get("lock_id").stringValue()).isEqualTo(lock.id().toString());
+				});
 	}
 
 	private BreakglassResolution resolveKey(EnrolledGateway gateway, byte[] sk, UUID nodeId) {
