@@ -45,3 +45,8 @@ updates:
         update-types:
           - minor
           - patch
+    ignore:
+      # Stay on the Java LTS line (Corretto 25). The non-LTS majors 26, 27 and
+      # 28 are ignored; the next LTS, 29, is proposed as usual.
+      - dependency-name: "amazoncorretto"
+        versions: ["26", "27", "28"]
