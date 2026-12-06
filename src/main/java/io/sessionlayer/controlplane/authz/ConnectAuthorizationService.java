@@ -632,14 +632,15 @@ public class ConnectAuthorizationService {
 		static final SessionCeilings NONE = new SessionCeilings(null, null, false);
 	}
 
-	// FR-SESS-3 exempts break-glass from the concurrency cap, and emergency access
-	// is never shaped by a per-identity policy - but it is not exempt from the
-	// maximum duration: a break-glass session still gets the operator default
-	// deadline. No idle timeout is signed for it, so the Gateway's static bound
-	// applies, as before.
+	// FR-SESS-3 exempts break-glass from the concurrency cap only, and emergency
+	// access is never shaped by a per-identity policy. It is not exempt from the
+	// cluster bounds: a break-glass session gets the operator default deadline and
+	// the operator default idle timeout, so an abandoned emergency shell ends like
+	// any other.
 	private Mono<SessionCeilings> breakglassCeilings() {
 		return operatorSettings.findSingleton()
-				.map(settings -> new SessionCeilings(positiveOrNull(settings.defaultMaxSessionSeconds()), null, false))
+				.map(settings -> new SessionCeilings(positiveOrNull(settings.defaultMaxSessionSeconds()),
+						positiveOrNull(settings.defaultIdleTimeoutSeconds()), false))
 				.defaultIfEmpty(SessionCeilings.NONE);
 	}
 
