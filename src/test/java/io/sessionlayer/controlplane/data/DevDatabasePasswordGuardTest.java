@@ -8,10 +8,19 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.sessionlayer.controlplane.ControlplaneApplication;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.diagnostics.FailureAnalysis;
 import org.springframework.boot.diagnostics.FailureAnalyzer;
@@ -25,15 +34,87 @@ class DevDatabasePasswordGuardTest {
 
 	private static final String REAL = "Zq8vT1mKp4Lr7Wx2";
 
-	/** The constant the guard compares with is the value this jar ships. */
+	/** The constants the guard compares with are the values this jar ships. */
 	@Test
-	void theGuardedValueIsTheShippedDefault() throws IOException {
+	void theGuardedValuesAreTheShippedDefaults() throws IOException {
 		Properties shipped = new Properties();
 		shipped.load(new ClassPathResource("application.properties").getInputStream());
 
-		assertThat(shipped.getProperty("spring.r2dbc.password")).isEqualTo(DevDatabasePasswordGuard.DEV_PASSWORD);
+		assertThat(shipped.getProperty("spring.r2dbc.password"))
+				.isEqualTo(DevDatabasePasswordGuard.DEV_RUNTIME_PASSWORD);
 		assertThat(shipped.getProperty("spring.flyway.placeholders.cpRuntimePassword"))
-				.isEqualTo(DevDatabasePasswordGuard.DEV_PASSWORD);
+				.isEqualTo(DevDatabasePasswordGuard.DEV_RUNTIME_PASSWORD);
+		assertThat(shipped.getProperty("spring.flyway.password"))
+				.isEqualTo(DevDatabasePasswordGuard.DEV_OWNER_PASSWORD);
+		DevDatabasePasswordGuard.check(new MockEnvironment()); // nothing set, nothing refused
+		assertThatThrownBy(() -> DevDatabasePasswordGuard.check(withAll(shipped)))
+				.isInstanceOf(InsecureDatabasePasswordException.class)
+				.hasMessageContaining("spring.flyway.placeholders.cpRuntimePassword and spring.flyway.password and"
+						+ " spring.r2dbc.password are");
+	}
+
+	/**
+	 * Every placeholder the deploy examples tell an operator to replace is refused
+	 * as a password, so a forgotten one cannot become a live role password - and a
+	 * new example cannot add a placeholder the guard does not know.
+	 */
+	@Test
+	void everyDeployExamplePlaceholderIsRefused() throws IOException {
+		Set<String> placeholders = new TreeSet<>();
+		Pattern placeholder = Pattern.compile("REPLACE-ME[A-Za-z0-9_-]*");
+		try (Stream<Path> files = Files.walk(Path.of("deploy"))) {
+			for (Path file : files.filter(Files::isRegularFile).toList()) {
+				Matcher matcher = placeholder.matcher(Files.readString(file));
+				while (matcher.find()) {
+					placeholders.add(matcher.group());
+				}
+			}
+		}
+
+		assertThat(placeholders).contains("REPLACE-ME-runtime-password", "REPLACE-ME-owner-password");
+		for (String value : placeholders) {
+			assertThat(DevDatabasePasswordGuard.isPublished(value)).as(value).isTrue();
+			assertThatThrownBy(() -> DevDatabasePasswordGuard.check(env(REAL, value))).as(value)
+					.isInstanceOf(InsecureDatabasePasswordException.class);
+		}
+	}
+
+	/**
+	 * A Secret made with --from-file ends in a newline; case is no disguise either.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = {"cp_runtime", " cp_runtime", "cp_runtime\n", "CP_RUNTIME", "sessionlayer",
+			"SessionLayer\r\n", "REPLACE-ME-runtime-password", "replace-me-owner-password", "\tREPLACE-ME"})
+	void publishedValuesAreRecognisedWhateverTheirCaseAndSurroundingBlanks(String value) {
+		assertThat(DevDatabasePasswordGuard.isPublished(value)).isTrue();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"Zq8vT1mKp4Lr7Wx2", "cp_runtime2", "xcp_runtime", "sessionlayer-prod-9f2", "REPLACE"})
+	void otherValuesAreNot(String value) {
+		assertThat(DevDatabasePasswordGuard.isPublished(value)).isFalse();
+		assertThat(DevDatabasePasswordGuard.isPublished(null)).isFalse();
+	}
+
+	/**
+	 * The owner role can disable the audit trigger; its shipped password is refused
+	 * too.
+	 */
+	@Test
+	void theOwnerRolesShippedPasswordIsRefused() {
+		MockEnvironment environment = env(REAL, REAL).withProperty("spring.flyway.password", "sessionlayer");
+
+		assertThatThrownBy(() -> DevDatabasePasswordGuard.check(environment))
+				.isInstanceOf(InsecureDatabasePasswordException.class).hasMessageContaining("spring.flyway.password is")
+				.hasMessageNotContaining("'sessionlayer'");
+	}
+
+	@Test
+	void theOwnerPasswordIsIgnoredWhenFlywayIsOff() {
+		MockEnvironment environment = env(REAL, REAL).withProperty("spring.flyway.password", "sessionlayer")
+				.withProperty("spring.flyway.enabled", "false");
+
+		assertThatCode(() -> DevDatabasePasswordGuard.check(environment)).doesNotThrowAnyException();
 	}
 
 	@Test
@@ -141,6 +222,12 @@ class DevDatabasePasswordGuardTest {
 		assertThat(analysis.getAction()).contains("SPRING_FLYWAY_PLACEHOLDERS_CPRUNTIMEPASSWORD")
 				.contains("SPRING_R2DBC_PASSWORD").contains("secrets.existingSecret")
 				.contains("SESSIONLAYER_CA_LOCAL_ALLOW_DEV_KEK").contains("ALTER ROLE cp_runtime");
+	}
+
+	private static MockEnvironment withAll(Properties properties) {
+		MockEnvironment environment = new MockEnvironment();
+		properties.stringPropertyNames().forEach(name -> environment.setProperty(name, properties.getProperty(name)));
+		return environment;
 	}
 
 	private static MockEnvironment env(String placeholder, String r2dbcPassword) {
