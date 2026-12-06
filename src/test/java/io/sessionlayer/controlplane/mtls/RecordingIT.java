@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.grpc.ManagedChannel;
 import io.grpc.StatusRuntimeException;
 import io.netty.handler.ssl.SslContext;
+import io.sessionlayer.controlplane.audit.AuditChainTestSupport;
 import io.sessionlayer.controlplane.audit.AuditChainVerifier;
 import io.sessionlayer.controlplane.data.config.DpRule;
 import io.sessionlayer.controlplane.data.config.DpRuleRepository;
@@ -326,6 +327,7 @@ class RecordingIT extends AbstractMtlsIT {
 	// attempt inside it - with every row on one valid chain, in capture order.
 	@Test
 	void aFinalizeAtTheContractBoundCompletesInsideTheGatewayDeadline() {
+		AuditChainTestSupport.Checkpoint start = AuditChainTestSupport.checkpoint(audits);
 		configureCustomerKey("kms://customer-1", "governance");
 		String identity = "peter-" + unique();
 		UUID nodeId = seedProdNode();
@@ -363,7 +365,7 @@ class RecordingIT extends AbstractMtlsIT {
 		assertThat(transfers).hasSize(4096).first().isEqualTo("/srv/releases/build-0000/artifact.tar.gz");
 		assertThat(transfers).isEqualTo(finalize.getSftpAuditList().stream().map(FileTransferAudit::getPath).toList());
 		assertThat(tunnels).isEqualTo(finalize.getTunnelAuditList().stream().map(TunnelAudit::getTarget).toList());
-		assertThat(AuditChainVerifier.verify(audits.findChainOrdered().collectList().block()).valid()).isTrue();
+		assertThat(AuditChainVerifier.verify(AuditChainTestSupport.chainSince(audits, start)).valid()).isTrue();
 	}
 
 	// Tunnel audit rows are metadata-only; a capability outside the forwarding

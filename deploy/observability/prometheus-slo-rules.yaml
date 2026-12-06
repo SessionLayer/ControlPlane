@@ -92,16 +92,15 @@ groups:
 
   - name: sessionlayer-cp-audit
     rules:
-      # A Control Plane replica's clock is more than a minute behind the newest
-      # audit event. Its audit events keep their own time instead of the chain
-      # head's, so occurred_at can run backwards along the audit hash chain, and a
-      # later retention prune can cut the chain mid-run: verification would then
-      # report a break that is not tampering. Clock synchronisation (NTP) on every
+      # A Control Plane replica's clock is more than a second behind the newest
+      # audit event. Its audit events are stamped with that event's time, so
+      # occurred_at never runs backwards along the audit hash chain, but those
+      # timestamps are then off by the skew. Clock synchronisation (NTP) on every
       # replica is a deployment requirement.
       - alert: AuditClockSkew
-        expr: sum(increase(sessionlayer_audit_append_clock_behind_total{stamped="own"}[15m])) > 0
+        expr: sum(increase(sessionlayer_audit_append_clock_behind_total{over_threshold="true"}[15m])) > 0
         labels: { severity: warning }
         annotations:
-          summary: "CP replica clock more than 1m behind the audit chain"
-          description: "{{ $value | humanize }} audit event(s) in the last 15m were written by a replica whose clock is more than a minute behind the newest audit event. Check NTP on every Control Plane replica; the replica's log names the lag."
+          summary: "CP replica clock more than 1s behind the audit chain"
+          description: "{{ $value | humanize }} audit event(s) in the last 15m were written by a replica whose clock is more than a second behind the newest audit event; they carry that event's time instead of their own. Check NTP on every Control Plane replica; the replica's log names the skew."
           runbook_url: "https://github.com/SessionLayer/Documentation/blob/main/docs/operations/monitoring.md"

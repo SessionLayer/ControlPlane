@@ -111,15 +111,75 @@ $$;
 
 COMMENT ON FUNCTION runtime.audit_event_immutable() IS 'Append-only guard for runtime.audit_event.';
 
+CREATE FUNCTION runtime.audit_hash_field(value text) RETURNS bytea
+    LANGUAGE sql IMMUTABLE
+    SET search_path TO 'pg_catalog', 'runtime'
+    AS $$
+    SELECT CASE WHEN value IS NULL THEN '\x00'::bytea
+                ELSE '\x01'::bytea || int4send(octet_length(convert_to(value, 'UTF8'))) || convert_to(value, 'UTF8')
+           END
+$$;
+
+COMMENT ON FUNCTION runtime.audit_hash_field(value text) IS 'One string field of the audit record_hash encoding (AuditRecordHash.updateString): 0x00 for null, else 0x01, the UTF-8 length as a big-endian int32, and the UTF-8 bytes.';
+
+CREATE FUNCTION runtime.audit_instant_text(ts timestamp with time zone) RETURNS text
+    LANGUAGE sql IMMUTABLE
+    SET search_path TO 'pg_catalog', 'runtime'
+    AS $$
+    SELECT to_char(ts AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS')
+        || CASE WHEN fraction.us = 0 THEN ''
+                WHEN fraction.us % 1000 = 0 THEN '.' || lpad((fraction.us / 1000)::text, 3, '0')
+                ELSE '.' || lpad(fraction.us::text, 6, '0')
+           END
+        || 'Z'
+    FROM (SELECT (extract(microseconds FROM ts)::bigint % 1000000) AS us) AS fraction
+$$;
+
+COMMENT ON FUNCTION runtime.audit_instant_text(ts timestamp with time zone) IS 'A timestamp as java.time.Instant.toString() writes it (ISO-8601 UTC, the fraction in groups of three digits), the form the audit record_hash covers.';
+
 CREATE FUNCTION runtime.audit_prune_before(cutoff timestamp with time zone) RETURNS text[]
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'runtime'
     AS $_$
 DECLARE
-    part     record;
-    upper_ts timestamptz;
-    dropped  text[] := ARRAY[]::text[];
+    -- PostgresAuditEventStore.CHAIN_LOCK: every chained append holds it.
+    chain_lock     constant bigint := x'534C5F4155445F43'::bigint;
+    genesis        constant text := repeat('0', 64);
+    retention_days integer;
+    part           record;
+    upper_ts       timestamptz;
+    dropped        text[] := ARRAY[]::text[];
+    head_hash      text;
+    head_at        timestamptz;
+    oldest_seq     bigint;
+    oldest_prev    text;
+    oldest_hash    text;
+    detail         jsonb;
+    event_id       uuid := gen_random_uuid();
+    event_at       timestamptz;
+    event_actor    text := 'db:' || session_user;
+    detail_bytes   bytea;
+    event_hash     text;
 BEGIN
+    -- The floor: never inside the configured audit retention window, which only
+    -- grows over the API, so a prune cannot reach rows the policy keeps.
+    SELECT s.audit_retention_days INTO retention_days FROM config.operator_settings s LIMIT 1;
+    retention_days := COALESCE(retention_days, 365);
+    IF cutoff IS NULL OR cutoff > now() - make_interval(days => retention_days) THEN
+        RAISE EXCEPTION 'audit_prune_before: cutoff % is inside the % day audit retention window', cutoff, retention_days
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    -- A row the default partition holds older than the cutoff would survive the
+    -- drop of its month and leave the chain cut mid-run.
+    IF EXISTS (SELECT 1 FROM runtime.audit_event_default WHERE occurred_at < cutoff) THEN
+        RAISE EXCEPTION 'audit_prune_before: the default partition holds audit events older than %; move them into their monthly partition first', cutoff
+            USING ERRCODE = 'object_not_in_prerequisite_state';
+    END IF;
+
+    PERFORM pg_advisory_xact_lock(chain_lock);
+    SELECT e.record_hash, e.occurred_at INTO head_hash, head_at
+        FROM runtime.audit_event e ORDER BY e.seq DESC LIMIT 1;
+
     FOR part IN
         SELECT c.relname
         FROM pg_inherits inh
@@ -128,6 +188,7 @@ BEGIN
         JOIN pg_namespace n ON n.oid = p.relnamespace
         WHERE n.nspname = 'runtime' AND p.relname = 'audit_event'
           AND c.relname ~ '^audit_event_[0-9]{6}$'
+        ORDER BY c.relname
     LOOP
         upper_ts := (to_date(right(part.relname, 6), 'YYYYMM') + interval '1 month')::timestamptz;
         IF upper_ts <= cutoff THEN
@@ -136,11 +197,59 @@ BEGIN
             dropped := array_append(dropped, part.relname);
         END IF;
     END LOOP;
+    IF cardinality(dropped) = 0 THEN
+        RETURN dropped;
+    END IF;
+
+    -- Record the prune in the chain, appended after the head like every append,
+    -- naming the oldest row it left: the boundary a verification that starts at
+    -- the oldest retained row must find. Empty when no older row is left.
+    SELECT e.seq, e.prev_hash, e.record_hash INTO oldest_seq, oldest_prev, oldest_hash
+        FROM runtime.audit_event e ORDER BY e.seq LIMIT 1;
+    detail := jsonb_build_object(
+        'cutoff', runtime.audit_instant_text(cutoff),
+        'retention_days', retention_days::text,
+        'dropped', array_to_string(dropped, ','),
+        'boundary_seq', COALESCE(oldest_seq::text, ''),
+        'boundary_prev_hash', COALESCE(oldest_prev, ''),
+        'boundary_record_hash', COALESCE(oldest_hash, ''));
+    -- Never earlier than the head, as PostgresAuditEventStore stamps every append.
+    event_at := GREATEST(date_trunc('microseconds', clock_timestamp()), head_at);
+    head_hash := COALESCE(head_hash, genesis);
+    -- AuditRecordHash.updateJson for an object of strings: the keys in Java String
+    -- order, which for these ASCII keys is the "C" collation.
+    SELECT '\x01'::bytea || '\x4f'::bytea || int4send(count(*)::int)
+           || COALESCE(string_agg(runtime.audit_hash_field(d.key) || '\x0153'::bytea
+                                  || runtime.audit_hash_field(d.value), ''::bytea ORDER BY d.key COLLATE "C"),
+                       ''::bytea)
+        INTO detail_bytes
+        FROM jsonb_each_text(detail) AS d;
+    -- AuditRecordHash.recordHash, field for field.
+    event_hash := encode(sha256(
+           runtime.audit_hash_field(head_hash)
+        || runtime.audit_hash_field(event_id::text)
+        || runtime.audit_hash_field(runtime.audit_instant_text(event_at))
+        || runtime.audit_hash_field(event_actor)
+        || runtime.audit_hash_field(NULL)          -- subject
+        || runtime.audit_hash_field('audit.prune')
+        || runtime.audit_hash_field('success')
+        || runtime.audit_hash_field(NULL)          -- correlation_id
+        || runtime.audit_hash_field(NULL)          -- session_id
+        || runtime.audit_hash_field(NULL)          -- node_id
+        || '\x00'::bytea                           -- node_labels
+        || runtime.audit_hash_field(NULL)          -- source_ip
+        || runtime.audit_hash_field(NULL)          -- access_model
+        || '\x00'::bytea                           -- capabilities
+        || detail_bytes), 'hex');
+    INSERT INTO runtime.audit_event (id, occurred_at, actor, subject, action, outcome, detail, prev_hash,
+                                     record_hash, version, created_at)
+        VALUES (event_id, event_at, event_actor, NULL, 'audit.prune', 'success', detail, head_hash, event_hash,
+                0, now());
     RETURN dropped;
 END;
 $_$;
 
-COMMENT ON FUNCTION runtime.audit_prune_before(cutoff timestamp with time zone) IS 'Retention: DETACH+DROP audit_event monthly partitions entirely older than cutoff. Returns dropped partition names.';
+COMMENT ON FUNCTION runtime.audit_prune_before(cutoff timestamp with time zone) IS 'Retention: DETACH+DROP audit_event monthly partitions entirely older than cutoff, never inside the configured audit retention window, and append a chained audit.prune event naming the oldest row left. Returns dropped partition names.';
 
 CREATE FUNCTION runtime.ca_key_claim_immutable() RETURNS trigger
     LANGUAGE plpgsql
@@ -590,10 +699,12 @@ CREATE TABLE runtime.audit_event (
     access_model text,
     capabilities text[],
     detail jsonb,
-    prev_hash text,
-    record_hash text,
+    prev_hash text NOT NULL,
+    record_hash text NOT NULL,
     version bigint DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT audit_event_prev_hash_check CHECK ((prev_hash ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT audit_event_record_hash_check CHECK ((record_hash ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT audit_event_access_model_check CHECK (((access_model IS NULL) OR (access_model = ANY (ARRAY['standing'::text, 'jit'::text, 'breakglass'::text])))),
     CONSTRAINT audit_event_capabilities_check CHECK (((capabilities IS NULL) OR (capabilities <@ ARRAY['shell'::text, 'exec'::text, 'sftp'::text, 'scp'::text, 'port_forward_local'::text, 'port_forward_remote'::text, 'agent_forward'::text, 'x11'::text]))),
     CONSTRAINT audit_event_detail_check CHECK (((detail IS NULL) OR (jsonb_typeof(detail) = 'object'::text))),
@@ -621,10 +732,12 @@ CREATE TABLE runtime.audit_event_default (
     access_model text,
     capabilities text[],
     detail jsonb,
-    prev_hash text,
-    record_hash text,
+    prev_hash text NOT NULL,
+    record_hash text NOT NULL,
     version bigint DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT audit_event_prev_hash_check CHECK ((prev_hash ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT audit_event_record_hash_check CHECK ((record_hash ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT audit_event_access_model_check CHECK (((access_model IS NULL) OR (access_model = ANY (ARRAY['standing'::text, 'jit'::text, 'breakglass'::text])))),
     CONSTRAINT audit_event_capabilities_check CHECK (((capabilities IS NULL) OR (capabilities <@ ARRAY['shell'::text, 'exec'::text, 'sftp'::text, 'scp'::text, 'port_forward_local'::text, 'port_forward_remote'::text, 'agent_forward'::text, 'x11'::text]))),
     CONSTRAINT audit_event_detail_check CHECK (((detail IS NULL) OR (jsonb_typeof(detail) = 'object'::text))),
@@ -1765,6 +1878,10 @@ GRANT ALL ON FUNCTION runtime.audit_ensure_partitions(from_month date, num_month
 REVOKE ALL ON FUNCTION runtime.audit_event_immutable() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION runtime.audit_prune_before(cutoff timestamp with time zone) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION runtime.audit_hash_field(value text) FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION runtime.audit_instant_text(ts timestamp with time zone) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION runtime.ca_key_claim_immutable() FROM PUBLIC;
 

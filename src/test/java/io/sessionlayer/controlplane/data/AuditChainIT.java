@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.data;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.audit.AuditChainTestSupport;
 import io.sessionlayer.controlplane.audit.AuditChainVerifier;
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.data.runtime.AuditEvent;
@@ -27,12 +28,13 @@ class AuditChainIT extends AbstractDataIT {
 
 	@Test
 	void writesLinkIntoAVerifiableChain() {
+		AuditChainTestSupport.Checkpoint start = AuditChainTestSupport.checkpoint(audits);
 		UUID session = UUID.randomUUID();
 		for (int i = 0; i < 5; i++) {
 			audit.record("alice@corp", "node-" + i, "chain.probe", "success", session, UUID.randomUUID(),
 					Map.of("i", Integer.toString(i))).block();
 		}
-		List<AuditEvent> chain = audits.findChainOrdered().collectList().block();
+		List<AuditEvent> chain = AuditChainTestSupport.chainSince(audits, start);
 		assertThat(chain).isNotEmpty();
 		assertThat(chain).allSatisfy(e -> {
 			assertThat(e.recordHash()).isNotNull();
@@ -40,21 +42,19 @@ class AuditChainIT extends AbstractDataIT {
 		});
 		AuditChainVerifier.Result result = AuditChainVerifier.verify(chain);
 		assertThat(result.valid()).as("recomputed chain: %s", result.failure()).isTrue();
-		// Nothing in this database has been pruned, so the walk must reach genesis.
-		assertThat(result.startsAtGenesis()).isTrue();
 		assertThat(result.rows()).isEqualTo(chain.size());
-		assertThat(audit.verifyChain().block()).satisfies(streamed -> {
-			assertThat(streamed.valid()).as("streamed walk: %s", streamed.failure()).isTrue();
-			assertThat(streamed.startsAtGenesis()).isTrue();
-			assertThat(streamed.rows()).isGreaterThanOrEqualTo(chain.size());
-		});
+		// The store's streamed walk from the same checkpoint agrees.
+		AuditChainVerifier.Result streamed = AuditChainTestSupport.verifySince(audit, start);
+		assertThat(streamed.valid()).as("streamed walk: %s", streamed.failure()).isTrue();
+		assertThat(streamed.rows()).isGreaterThanOrEqualTo(chain.size());
 	}
 
 	@Test
 	void aMutatedRowBreaksTheChain() {
+		AuditChainTestSupport.Checkpoint start = AuditChainTestSupport.checkpoint(audits);
 		audit.record("mallory@corp", "node-x", "chain.mutate", "success", UUID.randomUUID(), null, Map.of("k", "v"))
 				.block();
-		List<AuditEvent> chain = audits.findChainOrdered().collectList().block();
+		List<AuditEvent> chain = AuditChainTestSupport.chainSince(audits, start);
 		assertThat(AuditChainVerifier.verify(chain).valid()).isTrue();
 
 		List<AuditEvent> tampered = new ArrayList<>(chain);
@@ -70,6 +70,7 @@ class AuditChainIT extends AbstractDataIT {
 
 	@Test
 	void concurrentWritesSerializeWithoutForkingTheChain() {
+		AuditChainTestSupport.Checkpoint start = AuditChainTestSupport.checkpoint(audits);
 		int concurrency = 32;
 		UUID session = UUID.randomUUID();
 		Flux.range(0, concurrency)
@@ -77,7 +78,7 @@ class AuditChainIT extends AbstractDataIT {
 						Map.of("i", Integer.toString(i))).subscribeOn(Schedulers.parallel()), concurrency)
 				.then().block();
 
-		List<AuditEvent> chain = audits.findChainOrdered().collectList().block();
+		List<AuditEvent> chain = AuditChainTestSupport.chainSince(audits, start);
 		assertThat(chain.size()).isGreaterThanOrEqualTo(concurrency);
 		AuditChainVerifier.Result result = AuditChainVerifier.verify(chain);
 		assertThat(result.valid()).as("recomputed chain: %s", result.failure()).isTrue();
@@ -91,10 +92,11 @@ class AuditChainIT extends AbstractDataIT {
 
 	@Test
 	void aRemovedRowBreaksTheChain() {
+		AuditChainTestSupport.Checkpoint start = AuditChainTestSupport.checkpoint(audits);
 		for (int i = 0; i < 3; i++) {
 			audit.record("carol@corp", null, "chain.remove", "success", UUID.randomUUID(), null, Map.of()).block();
 		}
-		List<AuditEvent> chain = audits.findChainOrdered().collectList().block();
+		List<AuditEvent> chain = AuditChainTestSupport.chainSince(audits, start);
 		assertThat(chain.size()).isGreaterThanOrEqualTo(3);
 		assertThat(AuditChainVerifier.verify(chain).valid()).isTrue();
 

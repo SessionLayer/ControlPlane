@@ -3,6 +3,7 @@ package io.sessionlayer.controlplane.data;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.sessionlayer.controlplane.audit.AuditChainTestSupport;
 import io.sessionlayer.controlplane.audit.AuditChainVerifier;
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.audit.AuditEventStore.AuditRecord;
@@ -45,6 +46,7 @@ class AuditForwarderSeamIT extends AbstractDataIT {
 
 	@Test
 	void everyCommittedEventIsShippedOffBoxThroughTheSwappedForwarder() {
+		AuditChainTestSupport.Checkpoint start = AuditChainTestSupport.checkpoint(audits);
 		UUID session = UUID.randomUUID();
 		audit.record("alice@corp", "node-1", "seam.forward", "success", session, null, Map.of("k", "v")).block();
 
@@ -54,7 +56,7 @@ class AuditForwarderSeamIT extends AbstractDataIT {
 		assertThat(forwarded.getFirst().recordHash()).isNotNull();
 		assertThat(forwarded.getFirst().actor()).isEqualTo("alice@corp");
 
-		List<AuditEvent> chain = audits.findChainOrdered().collectList().block();
+		List<AuditEvent> chain = AuditChainTestSupport.chainSince(audits, start);
 		assertThat(chain).anyMatch(e -> "seam.forward".equals(e.action()));
 		assertThat(AuditChainVerifier.verify(chain).valid()).isTrue();
 	}

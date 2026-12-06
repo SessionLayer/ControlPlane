@@ -39,7 +39,7 @@ public class PostgresAuditEventStore implements AuditEventStore {
 
 	private static final Logger LOG = LoggerFactory.getLogger(PostgresAuditEventStore.class);
 
-	private static final long CHAIN_LOCK = 0x53_4C_5F_41_55_44_5F_43L;
+	static final long CHAIN_LOCK = 0x53_4C_5F_41_55_44_5F_43L;
 
 	private static final Duration FORWARD_TIMEOUT = Duration.ofSeconds(5);
 
@@ -47,24 +47,23 @@ public class PostgresAuditEventStore implements AuditEventStore {
 			+ "WHERE record_hash IS NOT NULL ORDER BY seq DESC LIMIT 1";
 
 	/**
-	 * How far behind the chain head's occurred_at a writer's clock may be and still
-	 * be lifted to it. Clock skew between replicas and the wait for the chain lock
-	 * are milliseconds; a clock further behind than this is a fault, and its writer
-	 * keeps its own time rather than stamping later rows with a head that may
-	 * itself be from a clock running ahead.
+	 * A writer whose clock is further behind the chain head than this is counted
+	 * as skewed and logged: its appends are still stamped with the head's time,
+	 * which is then that far from its own.
 	 */
-	static final Duration MAX_CLOCK_LAG = Duration.ofMinutes(1);
+	static final Duration CLOCK_SKEW_THRESHOLD = Duration.ofSeconds(1);
 
-	private static final long LAG_WARNING_INTERVAL_NANOS = Duration.ofMinutes(1).toNanos();
+	private static final long SKEW_WARNING_INTERVAL_NANOS = Duration.ofMinutes(1).toNanos();
 
 	/**
-	 * {@code sessionlayer_audit_append_clock_behind_total{stamped}}: appends whose
-	 * writer's clock was behind the chain head, stamped with the head's time
-	 * ({@code head}) or, beyond {@link #MAX_CLOCK_LAG}, with their own
-	 * ({@code own}, what the shipped {@code AuditClockSkew} rule alerts on).
+	 * {@code sessionlayer_audit_append_clock_behind_total{over_threshold}}: appends
+	 * whose writer's clock was behind the chain head, so they were stamped with the
+	 * head's time; {@code over_threshold="true"} when by more than
+	 * {@link #CLOCK_SKEW_THRESHOLD} (what the shipped {@code AuditClockSkew} rule
+	 * alerts on).
 	 */
 	static final String CLOCK_BEHIND = "sessionlayer.audit.append.clock_behind";
-	static final String TAG_STAMPED = "stamped";
+	static final String TAG_OVER_THRESHOLD = "over_threshold";
 
 	// The identity sequence behind audit_event.seq (V1__baseline.sql, CACHE 1).
 	private static final String ALLOCATE_SEQ = "SELECT nextval('runtime.audit_event_seq_seq') AS seq "
@@ -86,9 +85,9 @@ public class PostgresAuditEventStore implements AuditEventStore {
 	private final AuditForwarder forwarder;
 	private final IdentityMatching identities;
 	private final Clock clock;
-	private final AtomicLong lastLagWarning = new AtomicLong(System.nanoTime() - LAG_WARNING_INTERVAL_NANOS);
-	private final Counter stampedWithHead;
-	private final Counter stampedWithOwnClock;
+	private final AtomicLong lastSkewWarning = new AtomicLong(System.nanoTime() - SKEW_WARNING_INTERVAL_NANOS);
+	private final Counter behindWithinThreshold;
+	private final Counter behindOverThreshold;
 
 	@Autowired
 	public PostgresAuditEventStore(AuditEventRepository events, ObjectMapper objectMapper, DatabaseClient db,
@@ -108,14 +107,14 @@ public class PostgresAuditEventStore implements AuditEventStore {
 		this.clock = clock;
 		// Both series exist at zero from startup, so the first lagging append after
 		// a restart is an increase() the alert sees.
-		this.stampedWithHead = clockBehind(meters, "head");
-		this.stampedWithOwnClock = clockBehind(meters, "own");
+		this.behindWithinThreshold = clockBehind(meters, false);
+		this.behindOverThreshold = clockBehind(meters, true);
 	}
 
-	private static Counter clockBehind(MeterRegistry meters, String stamped) {
-		return Counter.builder(CLOCK_BEHIND).tag(TAG_STAMPED, stamped)
-				.description("Audit appends whose writer's clock was behind the newest audit event, by the time "
-						+ "they were stamped with")
+	private static Counter clockBehind(MeterRegistry meters, boolean overThreshold) {
+		return Counter.builder(CLOCK_BEHIND).tag(TAG_OVER_THRESHOLD, Boolean.toString(overThreshold))
+				.description("Audit appends stamped with the newest audit event's time because the writer's clock "
+						+ "was behind it")
 				.register(meters);
 	}
 
@@ -187,47 +186,45 @@ public class PostgresAuditEventStore implements AuditEventStore {
 	 *
 	 * <p>
 	 * Chain order is seq order, and retention drops whole occurred_at partitions.
-	 * If occurred_at ran backwards along the chain - a replica whose clock is a few
-	 * milliseconds behind another's, writing just after a month boundary - a row
-	 * would land in the older partition while its predecessor sits in the newer
-	 * one, and dropping the older partition would cut a hole in the retained chain
-	 * rather than a prefix, failing every later verification. Keeping occurred_at
-	 * non-decreasing along seq makes each partition a contiguous run of the chain.
-	 * Truncated to microseconds so the value hashed is the value that round-trips
-	 * from the timestamptz column.
+	 * If occurred_at ran backwards along the chain - a replica whose clock is
+	 * behind another's, writing just after a month boundary - a row would land in
+	 * the older partition while its predecessor sits in the newer one, and dropping
+	 * the older partition would cut a hole in the retained chain rather than a
+	 * prefix. Non-decreasing occurred_at also lets the verifier treat a backdated
+	 * row as one the Control Plane did not write. There is no exception: a writer
+	 * far behind still takes the head's time, and is counted and logged, because a
+	 * skewed clock is an operational fault while a cut chain is a false tamper
+	 * alarm. Truncated to microseconds so the value hashed is the value that
+	 * round-trips from the timestamptz column.
 	 */
 	private Instant appendTime(ChainHead head) {
 		Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
 		if (head.occurredAt() == null || !now.isBefore(head.occurredAt())) {
 			return now;
 		}
-		Instant stamped = notBeforeHead(now, head.occurredAt());
-		if (stamped.equals(now)) {
-			stampedWithOwnClock.increment();
-			warnClockLag(now, head.occurredAt());
+		Duration behind = Duration.between(now, head.occurredAt());
+		if (behind.compareTo(CLOCK_SKEW_THRESHOLD) > 0) {
+			behindOverThreshold.increment();
+			warnClockSkew(behind);
 		} else {
-			stampedWithHead.increment();
+			behindWithinThreshold.increment();
 		}
-		return stamped;
+		return head.occurredAt();
 	}
 
 	static Instant notBeforeHead(Instant now, Instant headOccurredAt) {
-		if (headOccurredAt == null || !now.isBefore(headOccurredAt)
-				|| Duration.between(now, headOccurredAt).compareTo(MAX_CLOCK_LAG) > 0) {
-			return now;
-		}
-		return headOccurredAt;
+		return headOccurredAt == null || !now.isBefore(headOccurredAt) ? now : headOccurredAt;
 	}
 
-	private void warnClockLag(Instant now, Instant headOccurredAt) {
-		long last = lastLagWarning.get();
+	private void warnClockSkew(Duration behind) {
+		long last = lastSkewWarning.get();
 		long nanos = System.nanoTime();
-		if (nanos - last >= LAG_WARNING_INTERVAL_NANOS && lastLagWarning.compareAndSet(last, nanos)) {
+		if (nanos - last >= SKEW_WARNING_INTERVAL_NANOS && lastSkewWarning.compareAndSet(last, nanos)) {
 			LOG.warn(
-					"this replica's clock is {} behind the newest audit event (more than {}); its audit events keep "
-							+ "their own time, so retention may later cut the audit chain mid-run. Check clock "
-							+ "synchronisation on every Control Plane replica.",
-					Duration.between(now, headOccurredAt), MAX_CLOCK_LAG);
+					"this replica's clock is {} behind the newest audit event (more than {}); its audit events are "
+							+ "stamped with that event's time instead. Check clock synchronisation (NTP) on every "
+							+ "Control Plane replica.",
+					behind, CLOCK_SKEW_THRESHOLD);
 		}
 	}
 
@@ -409,9 +406,39 @@ public class PostgresAuditEventStore implements AuditEventStore {
 	public Mono<AuditChainVerifier.Result> verifyChain() {
 		// Streamed: the walk holds two rows, not the table, and stops reading at the
 		// first failure.
-		return Mono.defer(() -> {
-			AuditChainVerifier.Walk walk = new AuditChainVerifier.Walk();
-			return events.findChainOrdered().takeWhile(walk::accept).then(Mono.fromSupplier(walk::result));
+		return startFromOldest().flatMap(
+				walk -> events.findChainOrdered().takeWhile(walk::accept).then(Mono.fromSupplier(walk::result)));
+	}
+
+	@Override
+	public Mono<ChainPage> verifyChain(Long fromSeq, String checkpointHash, int maxRows) {
+		if (maxRows < 1) {
+			return Mono.error(new IllegalArgumentException("maxRows must be at least 1"));
+		}
+		if (checkpointHash != null && fromSeq == null) {
+			return Mono.error(new IllegalArgumentException("a checkpoint hash needs its seq"));
+		}
+		Mono<AuditChainVerifier.Walk> start = fromSeq == null
+				? startFromOldest()
+				: Mono.just(checkpointHash == null
+						? new AuditChainVerifier.Walk()
+						: new AuditChainVerifier.Walk(fromSeq, checkpointHash));
+		long from = fromSeq == null ? Long.MIN_VALUE : fromSeq;
+		return start.flatMap(walk -> {
+			// One row past the page says whether the walk reached the head.
+			AtomicLong seen = new AtomicLong();
+			return events.findChainFrom(from, maxRows + 1)
+					.takeWhile(row -> seen.incrementAndGet() <= maxRows && walk.accept(row))
+					.then(Mono.fromSupplier(() -> {
+						AuditChainVerifier.Result result = walk.result();
+						return new ChainPage(result, result.valid() && seen.get() <= maxRows);
+					}));
 		});
+	}
+
+	/** A walk from the oldest row, anchored by the newest prune if there is one. */
+	private Mono<AuditChainVerifier.Walk> startFromOldest() {
+		return events.findNewestByAction(AuditChainVerifier.PRUNE_ACTION).map(AuditChainVerifier::fromOldest)
+				.switchIfEmpty(Mono.fromSupplier(() -> AuditChainVerifier.fromOldest(null)));
 	}
 }

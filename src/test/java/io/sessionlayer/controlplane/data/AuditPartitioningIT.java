@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.data;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.audit.AuditChainTestSupport;
 import io.sessionlayer.controlplane.data.runtime.AuditEvent;
 import io.sessionlayer.controlplane.data.runtime.AuditEventRepository;
 import io.sessionlayer.controlplane.data.runtime.RecordingRef;
@@ -16,6 +17,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.test.StepVerifier;
 
 class AuditPartitioningIT extends AbstractDataIT {
@@ -31,6 +33,9 @@ class AuditPartitioningIT extends AbstractDataIT {
 
 	@Autowired
 	private DatabaseClient db;
+
+	@Autowired
+	private TransactionalOperator tx;
 
 	private static Instant midMonth(int monthsFromNow) {
 		return YearMonth.now(ZoneOffset.UTC).plusMonths(monthsFromNow).atDay(15).atStartOfDay(ZoneOffset.UTC)
@@ -57,6 +62,13 @@ class AuditPartitioningIT extends AbstractDataIT {
 		return AuditEvent.create(when, actor, null, "probe", "success", null, null, null, null, null, null, null, null);
 	}
 
+	// Chained like every row, with the occurred_at the test needs. Past or now
+	// only: a future row would lift every later append's occurred_at in this
+	// shared database (AuditRetentionChainIT routes a future row in its own).
+	private AuditEvent append(Instant when, String actor) {
+		return AuditChainTestSupport.appendChained(db, tx, audits, auditAt(when, actor)).block();
+	}
+
 	private void ensure(int monthsFromNow) {
 		java.time.LocalDate d = YearMonth.now(ZoneOffset.UTC).plusMonths(monthsFromNow).atDay(1);
 		db.sql("SELECT runtime.audit_ensure_partition(:d)").bind("d", d).fetch().one().block();
@@ -64,16 +76,13 @@ class AuditPartitioningIT extends AbstractDataIT {
 
 	@Test
 	void rowsRouteToCorrectMonthlyPartitions() {
-		ensure(-5);
+		ensure(-14);
 		ensure(0);
-		ensure(2);
-		var past = audits.save(auditAt(midMonth(-5), "past")).block();
-		var now = audits.save(auditAt(midMonth(0), "now")).block();
-		var future = audits.save(auditAt(midMonth(2), "future")).block();
+		var past = append(midMonth(-14), "past");
+		var now = append(Instant.now(), "now");
 
-		assertThat(partitionForRow(past.id())).isEqualTo("runtime." + partitionOf(-5));
+		assertThat(partitionForRow(past.id())).isEqualTo("runtime." + partitionOf(-14));
 		assertThat(partitionForRow(now.id())).isEqualTo("runtime." + partitionOf(0));
-		assertThat(partitionForRow(future.id())).isEqualTo("runtime." + partitionOf(2));
 
 		assertThat(audits.findById(now.id()).block()).isNotNull();
 		assertThat(now.version()).isNotNull();
@@ -81,23 +90,46 @@ class AuditPartitioningIT extends AbstractDataIT {
 
 	@Test
 	void pruneDropsOldPartitionsAndKeepsInWindow() {
-		ensure(-5);
+		ensure(-16);
 		ensure(0);
-		var oldRow = audits.save(auditAt(midMonth(-5), "old")).block();
-		var keepRow = audits.save(auditAt(midMonth(0), "keep")).block();
-		assertThat(partitionCount(partitionOf(-5))).isEqualTo(1);
+		var oldRow = append(midMonth(-16), "old");
+		var keepRow = append(Instant.now(), "keep");
+		assertThat(partitionCount(partitionOf(-16))).isEqualTo(1);
 
-		Instant cutoff = YearMonth.now(ZoneOffset.UTC).minusMonths(4).atDay(1).atStartOfDay(ZoneOffset.UTC).toInstant();
-		ownerClient().sql("SELECT runtime.audit_prune_before(:c)").bind("c", cutoff).fetch().one().block();
+		// Outside the default 365-day retention window, which the prune enforces.
+		Instant cutoff = YearMonth.now(ZoneOffset.UTC).minusMonths(15).atDay(1).atStartOfDay(ZoneOffset.UTC)
+				.toInstant();
+		List<String> dropped = ownerClient().sql("SELECT unnest(runtime.audit_prune_before(:c)) AS name")
+				.bind("c", cutoff).map(row -> row.get("name", String.class)).all().collectList().block();
 
-		assertThat(partitionCount(partitionOf(-5))).isZero();
+		assertThat(dropped).contains(partitionOf(-16));
+		assertThat(partitionCount(partitionOf(-16))).isZero();
 		assertThat(audits.findById(oldRow.id()).block()).isNull();
 		assertThat(audits.findById(keepRow.id()).block()).isNotNull();
+		// The prune recorded itself in the chain, naming what it dropped.
+		AuditEvent prune = audits.findNewestByAction("audit.prune").block();
+		assertThat(prune.detail().get("dropped").asString()).contains(partitionOf(-16));
+		assertThat(prune.actor()).isEqualTo("db:" + POSTGRES.getUsername());
 
-		var fresh = audits.save(auditAt(midMonth(0), "fresh")).block();
+		var fresh = append(Instant.now(), "fresh");
 		assertThat(fresh).isNotNull();
 		StepVerifier.create(db.sql("UPDATE runtime.audit_event SET actor = 'x' WHERE id = :id").bind("id", fresh.id())
 				.fetch().rowsUpdated()).verifyError();
+	}
+
+	/**
+	 * W-85: the prune never reaches inside the configured audit retention window,
+	 * whatever cutoff the caller passes.
+	 */
+	@Test
+	void aPruneInsideTheRetentionWindowIsRefused() {
+		ensure(-2);
+		Instant cutoff = YearMonth.now(ZoneOffset.UTC).minusMonths(1).atDay(1).atStartOfDay(ZoneOffset.UTC)
+				.toInstant();
+
+		StepVerifier.create(ownerClient().sql("SELECT runtime.audit_prune_before(:c)").bind("c", cutoff).fetch()
+				.rowsUpdated()).verifyErrorMatches(e -> e.getMessage().contains("audit retention window"));
+		assertThat(partitionCount(partitionOf(-2))).isEqualTo(1);
 	}
 
 	@Test

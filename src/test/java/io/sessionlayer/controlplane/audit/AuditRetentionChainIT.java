@@ -5,8 +5,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactoryOptions;
+import io.sessionlayer.controlplane.audit.AuditChainVerifier.Anchor;
 import io.sessionlayer.controlplane.audit.AuditChainVerifier.Reason;
 import io.sessionlayer.controlplane.audit.AuditChainVerifier.Result;
+import io.sessionlayer.controlplane.audit.AuditEventStore.ChainPage;
 import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.data.runtime.AuditEvent;
 import io.sessionlayer.controlplane.data.runtime.AuditEventRepository;
@@ -35,17 +37,17 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * W-85: after retention drops the oldest audit partition, the retained chain
- * verifies from its first row, and a mutated row is still found.
+ * W-85: the audit chain survives retention as a verifiable suffix, and what is
+ * not the Control Plane's own writing is found.
  *
  * <p>
- * The drop happens at a month boundary that two replicas straddle: one
- * replica's clock is just past it, the other's just before it and behind. Its
- * row is stamped no earlier than the row it follows, so it lands in the
- * retained partition with its neighbours; stamped with its own clock, it would
- * sit in the dropped partition, and the drop would cut a hole in the chain
- * rather than a prefix. A database of its own, because a prune of chained rows
- * changes what every other chain test sees; the context closes with the class.
+ * One scenario, in order, on a database of its own (a prune of chained rows and
+ * deliberate tampering would break every other chain test): replicas straddle a
+ * month boundary with lagging clocks; retention drops the older month and
+ * records itself in the chain; the retained chain verifies from its first row,
+ * anchored on that record, in one walk or in pages; then a backdated append, a
+ * mutated row and a silent owner-level partition drop are each reported. The
+ * context closes with the class.
  */
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
@@ -87,73 +89,127 @@ class AuditRetentionChainIT {
 	private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
 
 	@Test
-	void theRetainedChainVerifiesFromItsFirstRowAndAMutatedRowIsFound() {
+	void theRetainedChainVerifiesFromItsAnchorAndWhatTheControlPlaneDidNotWriteIsFound() {
 		assertThat(events.findChainOrdered().collectList().block()).as("a fresh chain").isEmpty();
-		YearMonth dropped = YearMonth.now(ZoneOffset.UTC).minusMonths(3);
+		// Outside the default 365-day retention window, which the prune enforces.
+		YearMonth dropped = YearMonth.now(ZoneOffset.UTC).minusMonths(15);
 		YearMonth retained = dropped.plusMonths(1);
 		ensurePartition(dropped);
 		ensurePartition(retained);
 		Instant boundary = monthStart(retained);
 
+		// Replicas straddle the month boundary. "behind" is 20 ms behind "ahead",
+		// "farBehind" an hour: both are stamped with the head's time.
 		PostgresAuditEventStore early = replicaAt(boundary.minus(Duration.ofHours(1)));
 		PostgresAuditEventStore ahead = replicaAt(boundary.plusMillis(10));
 		PostgresAuditEventStore behind = replicaAt(boundary.minusMillis(10));
+		PostgresAuditEventStore farBehind = replicaAt(boundary.minus(Duration.ofHours(1)));
 		write(early, "old-1");
 		write(early, "old-2");
 		write(ahead, "kept-1");
 		write(behind, "kept-2");
 		write(ahead, "kept-3");
-		behind.recordAll(List
-				.of(AuditEventStore.AuditRecord.of("kept-4", null, "retention.probe", "success", null, null, Map.of())))
-				.block();
+		behind.recordAll(List.of(AuditEventStore.AuditRecord.of("kept-4", null, "retention.probe", "success", null,
+				null, Map.of()))).block();
+		write(farBehind, "kept-5");
+
 		Map<String, AuditEvent> byActor = events.findChainOrdered().collectList().block().stream()
 				.collect(Collectors.toMap(AuditEvent::actor, Function.identity()));
-		assertThat(byActor.get("kept-2").occurredAt()).as("stamped no earlier than the row it follows")
-				.isEqualTo(byActor.get("kept-1").occurredAt());
-		assertThat(byActor.get("kept-4").occurredAt()).as("a batch too").isEqualTo(byActor.get("kept-3").occurredAt());
-		assertThat(partitionOf(byActor.get("kept-2"))).isEqualTo("runtime." + partition(retained));
-		assertThat(partitionOf(byActor.get("kept-4"))).isEqualTo("runtime." + partition(retained));
+		Instant kept1At = byActor.get("kept-1").occurredAt();
+		assertThat(byActor.get("kept-2").occurredAt()).as("a lagging writer").isEqualTo(kept1At);
+		assertThat(byActor.get("kept-4").occurredAt()).as("a lagging batch").isEqualTo(kept1At);
+		assertThat(byActor.get("kept-5").occurredAt()).as("an hour behind, no exception").isEqualTo(kept1At);
+		for (String actor : List.of("kept-1", "kept-2", "kept-3", "kept-4", "kept-5")) {
+			assertThat(partitionOf(byActor.get(actor))).as(actor).isEqualTo("runtime." + partition(retained));
+		}
 		assertThat(partitionOf(byActor.get("old-2"))).isEqualTo("runtime." + partition(dropped));
-		assertThat(early.verifyChain().block().startsAtGenesis()).isTrue();
+		assertThat(clockBehind(false)).as("kept-2 and kept-4").isEqualTo(2.0);
+		assertThat(clockBehind(true)).as("kept-5, over the threshold").isEqualTo(1.0);
+		Result beforePrune = early.verifyChain().block();
+		assertThat(beforePrune.valid()).as(beforePrune.failure()).isTrue();
+		assertThat(beforePrune.anchor()).isEqualTo(Anchor.GENESIS);
 
-		List<String> pruned = owner().sql("SELECT unnest(runtime.audit_prune_before($1)) AS name").bind(0, boundary)
-				.map(row -> row.get("name", String.class)).all().collectList().block();
+		// Retention drops the older month and records itself in the chain.
+		List<String> pruned = owner().sql("SELECT unnest(runtime.audit_prune_before($1)) AS name")
+				.bind(0, boundary).map(row -> row.get("name", String.class)).all().collectList().block();
 		assertThat(pruned).contains(partition(dropped)).doesNotContain(partition(retained));
+		AuditEvent prune = events.findNewestByAction(AuditChainVerifier.PRUNE_ACTION).block();
+		assertThat(prune.actor()).isEqualTo("db:sessionlayer");
+		assertThat(prune.detail().get("boundary_seq").asString()).isEqualTo(byActor.get("kept-1").seq().toString());
+		assertThat(prune.detail().get("boundary_record_hash").asString())
+				.isEqualTo(byActor.get("kept-1").recordHash());
 
+		// The retained chain verifies from its anchored first row, and the
+		// database's own audit.prune row recomputes to its hash.
 		Result afterPrune = early.verifyChain().block();
-		assertThat(afterPrune.valid()).as("after the prune: %s", afterPrune.failure()).isTrue();
-		assertThat(afterPrune.startsAtGenesis()).isFalse();
+		assertThat(afterPrune.valid()).as(afterPrune.failure()).isTrue();
+		assertThat(afterPrune.anchor()).isEqualTo(Anchor.PRUNE_BOUNDARY);
 		assertThat(afterPrune.first().actor()).isEqualTo("kept-1");
-		assertThat(afterPrune.rows()).isEqualTo(4);
-		assertThat(afterPrune.head().actor()).isEqualTo("kept-4");
+		assertThat(afterPrune.rows()).isEqualTo(6);
+		assertThat(afterPrune.head().id()).isEqualTo(prune.id());
 
+		// The same walk in pages, each anchored on the previous page's head.
+		ChainPage first = early.verifyChain(null, null, 2).block();
+		assertThat(first.result().valid()).isTrue();
+		assertThat(first.complete()).isFalse();
+		AuditEvent pageHead = first.result().head();
+		assertThat(pageHead.actor()).isEqualTo("kept-2");
+		ChainPage rest = early.verifyChain(pageHead.seq(), pageHead.recordHash(), 100).block();
+		assertThat(rest.result().valid()).as(rest.result().failure()).isTrue();
+		assertThat(rest.result().anchor()).isEqualTo(Anchor.CHECKPOINT);
+		assertThat(rest.complete()).isTrue();
+		assertThat(rest.result().rows()).isEqualTo(5);
+		assertThat(early.verifyChain(pageHead.seq(), "0".repeat(64), 100).block().result().reason())
+				.isEqualTo(Reason.CHECKPOINT_MISMATCH);
+		assertThat(early.verifyChain(byActor.get("old-1").seq(), byActor.get("old-1").recordHash(), 100).block()
+				.result().reason()).as("a checkpoint the prune dropped").isEqualTo(Reason.CHECKPOINT_NOT_FOUND);
+
+		// A correctly chained row appended with an earlier occurred_at, as a holder
+		// of the runtime credential could: the Control Plane never writes one.
+		AuditEvent backdated = AuditChainTestSupport.appendChained(db, tx, events,
+				AuditEvent.create(boundary.plus(Duration.ofMinutes(1)), "backdated", null, "policy.update", "success",
+						null, null, null, null, null, null, null, null))
+				.block();
+		Result afterBackdate = early.verifyChain().block();
+		assertThat(afterBackdate.reason()).isEqualTo(Reason.OCCURRED_AT_DECREASING);
+		assertThat(afterBackdate.failedAt().id()).isEqualTo(backdated.id());
+
+		// A mutated retained row is found first, being earlier in the chain.
 		AuditEvent victim = byActor.get("kept-3");
 		owner().sql("BEGIN; SET LOCAL session_replication_role = replica; "
 				+ "UPDATE runtime.audit_event SET actor = 'mallory' WHERE id = '" + victim.id() + "'; COMMIT;").then()
 				.block();
-
 		Result afterTamper = early.verifyChain().block();
-		assertThat(afterTamper.valid()).isFalse();
 		assertThat(afterTamper.reason()).isEqualTo(Reason.RECORD_HASH_MISMATCH);
 		assertThat(afterTamper.failedAt().id()).isEqualTo(victim.id());
 		assertThat(afterTamper.rows()).isEqualTo(2);
 
-		// kept-2 and kept-4 were lifted to the head. A writer an hour behind is past
-		// the limit: it keeps its own time and counts for the AuditClockSkew alert.
-		assertThat(clockBehind("head")).isEqualTo(2.0);
-		assertThat(clockBehind("own")).isZero();
-		write(early, "late");
-		assertThat(clockBehind("own")).isEqualTo(1.0);
-	}
+		// The owner drops the retained month outside the prune function: nothing
+		// records it, and the oldest row is no longer the recorded boundary.
+		owner().sql("ALTER TABLE runtime.audit_event DETACH PARTITION runtime." + partition(retained) + "; DROP TABLE runtime."
+				+ partition(retained) + ";").then().block();
+		Result afterSilentDrop = early.verifyChain().block();
+		assertThat(afterSilentDrop.reason()).isEqualTo(Reason.PRUNE_BOUNDARY_MISMATCH);
+		assertThat(afterSilentDrop.failedAt().id()).isEqualTo(prune.id());
 
-	private double clockBehind(String stamped) {
-		return meters.get(PostgresAuditEventStore.CLOCK_BEHIND).tag(PostgresAuditEventStore.TAG_STAMPED, stamped)
-				.counter().count();
+		// Last, since a future row lifts every later stamp: rows route to future
+		// partitions too.
+		YearMonth future = YearMonth.now(ZoneOffset.UTC).plusMonths(2);
+		ensurePartition(future);
+		write(replicaAt(future.atDay(15).atStartOfDay(ZoneOffset.UTC).toInstant()), "future");
+		AuditEvent futureRow = events.findHead().block();
+		assertThat(futureRow.actor()).isEqualTo("future");
+		assertThat(partitionOf(futureRow)).isEqualTo("runtime." + partition(future));
 	}
 
 	private PostgresAuditEventStore replicaAt(Instant now) {
 		return new PostgresAuditEventStore(events, objectMapper, db, tx, forwarder, identities, meters,
 				Clock.fixed(now, ZoneOffset.UTC));
+	}
+
+	private double clockBehind(boolean overThreshold) {
+		return meters.get(PostgresAuditEventStore.CLOCK_BEHIND)
+				.tag(PostgresAuditEventStore.TAG_OVER_THRESHOLD, Boolean.toString(overThreshold)).counter().count();
 	}
 
 	private static void write(PostgresAuditEventStore store, String actor) {

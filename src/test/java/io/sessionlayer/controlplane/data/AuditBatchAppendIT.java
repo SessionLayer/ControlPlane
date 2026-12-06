@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.data;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.audit.AuditChainTestSupport;
 import io.sessionlayer.controlplane.audit.AuditChainVerifier;
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.audit.AuditEventStore.AuditRecord;
@@ -90,6 +91,7 @@ class AuditBatchAppendIT extends AbstractDataIT {
 
 	@Test
 	void aBatchIsOneContiguousRunOfTheChainInListOrder() {
+		AuditChainTestSupport.Checkpoint start = AuditChainTestSupport.checkpoint(audits);
 		UUID session = UUID.randomUUID();
 		List<AuditRecord> records = IntStream.range(0, 2500)
 				.mapToObj(i -> AuditRecord.builder("gw", "/srv/file-" + i, "sftp.write", "success").session(session)
@@ -104,13 +106,14 @@ class AuditBatchAppendIT extends AbstractDataIT {
 		for (int i = 1; i < batch.size(); i++) {
 			assertThat(batch.get(i).prevHash()).isEqualTo(batch.get(i - 1).recordHash());
 		}
-		assertThat(AuditChainVerifier.verify(audits.findChainOrdered().collectList().block()).valid()).isTrue();
+		assertThat(AuditChainVerifier.verify(AuditChainTestSupport.chainSince(audits, start)).valid()).isTrue();
 	}
 
 	// The chain lock is what keeps the run contiguous: concurrent single records
 	// land before or after it, never inside, and the chain still verifies.
 	@Test
 	void aBatchRacingSingleRecordsKeepsOneValidChain() {
+		AuditChainTestSupport.Checkpoint start = AuditChainTestSupport.checkpoint(audits);
 		UUID batchSession = UUID.randomUUID();
 		UUID singleSession = UUID.randomUUID();
 		List<AuditRecord> records = IntStream.range(0, 1500).mapToObj(
@@ -131,7 +134,7 @@ class AuditBatchAppendIT extends AbstractDataIT {
 		assertThat(inSeqOrder(singleSession)).hasSize(40)
 				.allSatisfy(single -> assertThat(single.seq() < first || single.seq() > last)
 						.as("single record seq %d outside the batch run [%d, %d]", single.seq(), first, last).isTrue());
-		assertThat(AuditChainVerifier.verify(audits.findChainOrdered().collectList().block()).valid()).isTrue();
+		assertThat(AuditChainVerifier.verify(AuditChainTestSupport.chainSince(audits, start)).valid()).isTrue();
 	}
 
 	@Test

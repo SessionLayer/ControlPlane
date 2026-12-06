@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.data;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.audit.AuditChainTestSupport;
 import io.sessionlayer.controlplane.data.runtime.AuditEvent;
 import io.sessionlayer.controlplane.data.runtime.AuditEventRepository;
 import io.sessionlayer.controlplane.data.runtime.Node;
@@ -10,12 +11,16 @@ import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.test.StepVerifier;
 
 class WriterRoleIT extends AbstractDataIT {
 
 	@Autowired
 	private DatabaseClient db;
+
+	@Autowired
+	private TransactionalOperator tx;
 
 	@Autowired
 	private AuditEventRepository audits;
@@ -54,8 +59,8 @@ class WriterRoleIT extends AbstractDataIT {
 
 	@Test
 	void cannotUpdateOrDeleteAuditEvent() {
-		audits.save(AuditEvent.create(Instant.now(), "writer-role", null, "probe", "success", null, null, null, null,
-				null, null, null, null)).block();
+		AuditChainTestSupport.appendChained(db, tx, audits, AuditEvent.create(Instant.now(), "writer-role", null,
+				"probe", "success", null, null, null, null, null, null, null, null)).block();
 		StepVerifier.create(db.sql("UPDATE runtime.audit_event SET actor = 'x'").then()).verifyError();
 		StepVerifier.create(db.sql("DELETE FROM runtime.audit_event").then()).verifyError();
 		String part = "runtime.audit_event_" + java.time.YearMonth.now(java.time.ZoneOffset.UTC)
@@ -90,8 +95,8 @@ class WriterRoleIT extends AbstractDataIT {
 
 	@Test
 	void canInsertAuditAndDoNormalCrud() {
-		var e = audits.save(AuditEvent.create(Instant.now(), "writer-role-ok", null, "login", "success", null, null,
-				null, null, null, null, null, null)).block();
+		var e = AuditChainTestSupport.appendChained(db, tx, audits, AuditEvent.create(Instant.now(), "writer-role-ok",
+				null, "login", "success", null, null, null, null, null, null, null, null)).block();
 		assertThat(audits.findById(e.id()).block()).isNotNull();
 
 		var n = nodes.save(

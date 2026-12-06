@@ -41,8 +41,25 @@ public interface AuditEventStore {
 
 	/**
 	 * Walks the whole retained chain from its oldest row, recomputing every hash.
+	 * The oldest row must be the newest prune's boundary, or the genesis row.
 	 */
 	Mono<AuditChainVerifier.Result> verifyChain();
+
+	/**
+	 * One page of a walk: from the oldest retained row (anchored as
+	 * {@link #verifyChain()} is) when {@code fromSeq} is null; else from the first
+	 * row at or after {@code fromSeq}, which must have exactly that seq and
+	 * recompute to {@code checkpointHash} when one is given. At most
+	 * {@code maxRows} rows.
+	 */
+	Mono<ChainPage> verifyChain(Long fromSeq, String checkpointHash, int maxRows);
+
+	/**
+	 * A page of a walk, and whether it verified through to the newest row of the
+	 * chain as read.
+	 */
+	record ChainPage(AuditChainVerifier.Result result, boolean complete) {
+	}
 
 	/**
 	 * Full dimension set. Producer must validate sourceIp (valid IP/CIDR literal)

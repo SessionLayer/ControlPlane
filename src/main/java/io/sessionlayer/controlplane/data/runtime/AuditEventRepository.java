@@ -4,6 +4,7 @@ import java.util.UUID;
 import org.springframework.data.r2dbc.repository.Query;
 import org.springframework.data.repository.reactive.ReactiveCrudRepository;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 public interface AuditEventRepository extends ReactiveCrudRepository<AuditEvent, UUID> {
 
@@ -14,12 +15,24 @@ public interface AuditEventRepository extends ReactiveCrudRepository<AuditEvent,
 	Flux<AuditEvent> findBySessionId(UUID sessionId);
 
 	/**
-	 * The hash-chained rows in {@code seq} order (the DB-assigned total order:
-	 * increasing, but not gapless - an aborted insert consumes a value, so the
-	 * linkage, not seq density, proves contiguity). Filtered to rows that carry a
-	 * {@code record_hash} (the chained rows) so a mix with any pre-chain history
-	 * verifies cleanly. Backs the {@code AuditChainVerifier} tamper-evidence check.
+	 * Every row in {@code seq} order (the DB-assigned total order: increasing, but
+	 * not gapless - an aborted insert consumes a value, so the linkage, not seq
+	 * density, proves contiguity). Every row is chained ({@code record_hash} and
+	 * {@code prev_hash} are NOT NULL), and none is filtered out, so the verifier
+	 * sees whatever search can show.
 	 */
-	@Query("SELECT * FROM runtime.audit_event WHERE record_hash IS NOT NULL ORDER BY seq")
+	@Query("SELECT * FROM runtime.audit_event ORDER BY seq")
 	Flux<AuditEvent> findChainOrdered();
+
+	/** At most {@code limit} rows from {@code fromSeq} on, in seq order. */
+	@Query("SELECT * FROM runtime.audit_event WHERE seq >= :fromSeq ORDER BY seq LIMIT :limit")
+	Flux<AuditEvent> findChainFrom(long fromSeq, int limit);
+
+	/** The newest row, by seq: the chain head. */
+	@Query("SELECT * FROM runtime.audit_event ORDER BY seq DESC LIMIT 1")
+	Mono<AuditEvent> findHead();
+
+	/** The newest row with this action, by seq. */
+	@Query("SELECT * FROM runtime.audit_event WHERE action = :action ORDER BY seq DESC LIMIT 1")
+	Mono<AuditEvent> findNewestByAction(String action);
 }
