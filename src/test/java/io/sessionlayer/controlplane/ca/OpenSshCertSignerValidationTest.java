@@ -1,7 +1,7 @@
 package io.sessionlayer.controlplane.ca;
 
+import static io.sessionlayer.controlplane.support.Prerequisites.require;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.sessionlayer.controlplane.ca.backend.local.Kek;
 import io.sessionlayer.controlplane.ca.backend.local.KekProvider;
@@ -71,7 +71,7 @@ class OpenSshCertSignerValidationTest {
 		ParsedCert parsed = parse(cert.blob());
 		assertThat(verifySignature(parsed, s.backend().publicKey())).isTrue();
 
-		assumeTrue(commandAvailable("ssh-keygen"), "ssh-keygen not available");
+		require(commandAvailable("ssh-keygen"), "ssh-keygen not available");
 		Path certFile = dir.resolve("inner-cert.pub");
 		Files.writeString(certFile, cert.certificateLine() + "\n");
 		String out = exec(dir, "ssh-keygen", "-L", "-f", certFile.toString()).stdout();
@@ -106,7 +106,7 @@ class OpenSshCertSignerValidationTest {
 
 	@Test
 	void criticalOptionsAndExtensionsMatchSshKeygen(@TempDir Path dir) throws Exception {
-		assumeTrue(commandAvailable("ssh-keygen"), "ssh-keygen not available");
+		require(commandAvailable("ssh-keygen"), "ssh-keygen not available");
 		// The options/extensions bytes are CA-independent, so ours must be
 		// byte-identical to the reference cert ssh-keygen signs with the same options.
 		exec(dir, "ssh-keygen", "-q", "-t", "ecdsa", "-b", "256", "-N", "", "-f", dir.resolve("ca").toString());
@@ -129,9 +129,9 @@ class OpenSshCertSignerValidationTest {
 
 	@Test
 	void throwawaySshdAcceptsTheCert(@TempDir Path dir) throws Exception {
-		assumeTrue(commandAvailable("ssh-keygen") && commandAvailable("ssh"), "openssh client not available");
+		require(commandAvailable("ssh-keygen") && commandAvailable("ssh"), "openssh client not available");
 		Path sshdPath = findSshd();
-		assumeTrue(sshdPath != null, "sshd not available");
+		require(sshdPath != null, "sshd not available");
 
 		Signer s = newLocalSigner();
 		// The cert principal is the current OS user so a non-root throwaway sshd can
@@ -161,7 +161,7 @@ class OpenSshCertSignerValidationTest {
 				.redirectErrorStream(true).redirectOutput(sshdLog.toFile()).start();
 		try {
 			boolean up = waitForListening(port, sshdLog);
-			assumeTrue(up && sshd.isAlive(), "throwaway sshd did not start in this environment");
+			require(up && sshd.isAlive(), "throwaway sshd did not start in this environment");
 
 			Exec ssh = exec(dir, 15, "ssh", "-F", "/dev/null", "-i", dir.resolve("subj").toString(), "-o",
 					"CertificateFile=" + dir.resolve("subj-cert.pub"), "-o", "UserKnownHostsFile=/dev/null", "-o",
