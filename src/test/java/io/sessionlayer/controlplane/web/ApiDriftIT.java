@@ -49,11 +49,10 @@ class ApiDriftIT extends AbstractAuthIT {
 			"trace");
 
 	/**
-	 * Specified, and implemented by other work items: revoking every pin of an
-	 * identity, and listing IdP group snapshots. Remove an entry once code answers
-	 * it.
+	 * Specified, and implemented by another work item (revoking every pin of an
+	 * identity). Remove an entry once code answers it.
 	 */
-	private static final Set<String> SPECIFIED_AHEAD_OF_CODE = Set.of("DELETE /v1/pins", "GET /v1/group-snapshots");
+	private static final Set<String> SPECIFIED_AHEAD_OF_CODE = Set.of("DELETE /v1/pins");
 
 	@Autowired
 	List<RequestMappingHandlerMapping> annotatedMappings;
