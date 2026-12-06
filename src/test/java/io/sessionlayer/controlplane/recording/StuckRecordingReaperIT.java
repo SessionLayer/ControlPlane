@@ -108,12 +108,16 @@ class StuckRecordingReaperIT extends AbstractRecordingIT {
 
 	@Test
 	void aRecentRecordingAndAFinalizedOneAreNeverTouched() {
-		SshSession ended = session(null, null);
-		endSession(ended.id(), LONG_AGO);
-		RecordingRef recent = recordingCreatedAt(ended.id(), Instant.now().minus(Duration.ofMinutes(5)));
+		SshSession forRecent = session(null, null);
+		endSession(forRecent.id(), LONG_AGO);
+		RecordingRef recent = recordingCreatedAt(forRecent.id(), Instant.now().minus(Duration.ofMinutes(5)));
+		SshSession forFinalized = session(null, null);
+		endSession(forFinalized.id(), LONG_AGO);
 		RecordingRef finalized = recordings
-				.save(RecordingRef.begin(UUID.randomUUID(), ended.id(), objectKey(ended.id()), "kms://customer-1",
-						"governance", Instant.now().plusSeconds(86_400)).finalized(null, null, null, null, "finalized"))
+				.save(RecordingRef
+						.begin(UUID.randomUUID(), forFinalized.id(), objectKey(forFinalized.id()), "kms://customer-1",
+								"governance", Instant.now().plusSeconds(86_400))
+						.finalized(null, null, null, null, "finalized"))
 				.block();
 		backdate(finalized.id(), LONG_AGO);
 
@@ -127,10 +131,11 @@ class StuckRecordingReaperIT extends AbstractRecordingIT {
 	void aBatchLargerThanOneFetchIsReapedWhole() {
 		// More rows than a reactive fetch requests at once: the audit writes share the
 		// reaping statement's connection, so they must not start while it streams.
-		SshSession session = session(null, null);
-		endSession(session.id(), LONG_AGO);
+		// A session holds at most one recording, so each gets its own.
 		List<RecordingRef> stuck = new ArrayList<>();
 		for (int i = 0; i < 40; i++) {
+			SshSession session = session(null, null);
+			endSession(session.id(), LONG_AGO);
 			stuck.add(recordingCreatedAt(session.id(), LONG_AGO));
 		}
 
