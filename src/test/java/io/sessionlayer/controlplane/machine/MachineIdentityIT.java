@@ -224,7 +224,7 @@ class MachineIdentityIT extends AbstractAuthIT {
 	}
 
 	private ServiceAccount seedAccount(String name) {
-		return serviceAccounts.save(ServiceAccount.create(name, "test", "private_key_jwt", null, "api")).block();
+		return serviceAccounts.save(ServiceAccount.create(name, "test", "private_key_jwt", "api")).block();
 	}
 
 	private String subjectOf(String token) throws Exception {

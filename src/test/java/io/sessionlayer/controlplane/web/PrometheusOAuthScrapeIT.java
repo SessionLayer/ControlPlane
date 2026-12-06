@@ -61,7 +61,7 @@ class PrometheusOAuthScrapeIT extends AbstractAuthIT {
 	@Test
 	void prometheusScrapesTheMetricsEndpointWithItsOAuthClient() throws Exception {
 		String name = "prometheus-scraper-" + UUID.randomUUID();
-		ServiceAccount sa = serviceAccounts.save(ServiceAccount.create(name, "scraper", "client_secret", null, "api"))
+		ServiceAccount sa = serviceAccounts.save(ServiceAccount.create(name, "scraper", "client_secret", "api"))
 				.block();
 		String secret = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, false, "admin").block()
 				.clientSecret();

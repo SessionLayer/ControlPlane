@@ -128,8 +128,7 @@ class ConfigRepositoryCrudIT extends AbstractDataIT {
 
 	@Test
 	void serviceAccountCrud() {
-		var sa = serviceAccounts
-				.save(ServiceAccount.create("ci-runner", "CI deploy bot", "private_key_jwt", "jwks://ref", "api"))
+		var sa = serviceAccounts.save(ServiceAccount.create("ci-runner", "CI deploy bot", "private_key_jwt", "api"))
 				.block();
 		assertThat(sa).isNotNull();
 		assertThat(serviceAccounts.findByName("ci-runner").block().authMethod()).isEqualTo("private_key_jwt");

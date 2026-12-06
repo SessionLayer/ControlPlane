@@ -78,8 +78,7 @@ class RestSecurityIT extends AbstractAuthIT {
 	}
 
 	private String machineTokenFor(String saName) {
-		ServiceAccount sa = serviceAccounts.save(ServiceAccount.create(saName, "test", "client_secret", null, "api"))
-				.block();
+		ServiceAccount sa = serviceAccounts.save(ServiceAccount.create(saName, "test", "client_secret", "api")).block();
 		var issued = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, false, "admin").block();
 		var token = machineIdentity.issueToken(new MachineIdentityService.TokenRequest("client_credentials", saName,
 				null, null, issued.clientSecret(), null), "203.0.113.30").block();

@@ -273,8 +273,8 @@ class OAuthTokenEndpointIT extends AbstractConfigApiIT {
 	}
 
 	private ServiceAccount account(String prefix) {
-		return serviceAccounts
-				.save(ServiceAccount.create(prefix + UUID.randomUUID(), "test", "client_secret", null, "api")).block();
+		return serviceAccounts.save(ServiceAccount.create(prefix + UUID.randomUUID(), "test", "client_secret", "api"))
+				.block();
 	}
 
 	private static KeyPair p256() throws Exception {

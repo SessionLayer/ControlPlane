@@ -51,7 +51,7 @@ Rows are machine-read: the first cell of every table row below is one action.
 | `device.approve` | A user approved a device flow at the verification page. |
 | `otp.issue` | An admin issued a single-use OTP. |
 | `otp.verify` | An OTP was presented at SSH authentication. |
-| `pin.create` | An admin pinned a key fingerprint to an identity. |
+| `pin.create` | A key fingerprint was pinned to an identity, or an existing pin was reissued. The detail's `origin` is `admin` for `POST /v1/pins`, or `auto` for the pin the Control Plane creates after an OTP or device-flow login; an `auto` pin's actor is the Gateway that brokered the login. |
 | `pin.resolve` | A pinned key authenticated an SSH connection. |
 | `pin.revoke` | A pin was revoked. |
 | `usercert.resolve` | A user SSH certificate was presented and resolved. |
@@ -64,7 +64,7 @@ Rows are machine-read: the first cell of every table row below is one action.
 
 | Action | Emitted when |
 |---|---|
-| `authz.decision` | A connect-time data-plane decision was made: `success` on allow, `denied` on deny. An allow carries the full snapshot: node, labels, capabilities, access model, source IP and correlation id. The detail's `group_membership` says how current the identity's IdP groups were (`fresh`, `stale`, `missing` or `machine`), `group_membership_unknown_deny` is `true` on a deny that only unknown membership caused, `group_membership_unknown_limit` is `true` on an allow whose session limits applied only because membership was unknown, and `group_membership_unknown_ignored` is `true` on a break-glass decision made while membership was unknown. |
+| `authz.decision` | A connect-time data-plane decision was made: `success` on allow, `denied` on deny. An allow carries the full snapshot: node, labels, capabilities, access model, source IP and correlation id. A deny carries its `reason`; when the reason is `LOCKED`, the detail's `lock_id` is the id of the lock that denied it, its `id` in `GET /v1/locks`. The detail's `group_membership` says how current the identity's IdP groups were (`fresh`, `stale`, `missing` or `machine`), `group_membership_unknown_deny` is `true` on a deny that only unknown membership caused, `group_membership_unknown_limit` is `true` on an allow whose session limits applied only because membership was unknown, and `group_membership_unknown_ignored` is `true` on a break-glass decision made while membership was unknown. |
 | `platform.authz` | A platform-RBAC permission check ran; the permission is the subject. |
 | `session.sign` | A session certificate was signed for an allowed connection. |
 | `session.end` | A session ended; the end reason is in the detail. |
@@ -192,7 +192,9 @@ underscored, however its URL path is spelled.
 | `ca.create` | A CA configuration was created. |
 | `ca.update` | A CA configuration was updated. |
 | `ca.delete` | A CA configuration was deleted. |
-| `ca.rotate` | A CA was rotated. |
+| `ca.rotate` | A CA rotation began: a new key was stored as `incoming`. |
+| `ca.promote` | An incoming CA was promoted to `active`; the previous active CA became `outgoing`. The detail's `incomingTrustedForSeconds` is how long the promoted key had been listed by the public-key export, from its `trustedSince` to the promote. |
+| `ca.drain` | An outgoing CA was drained to `expired` and left the trusted set. |
 | `service_account.create` | A service account was created. |
 | `service_account.update` | A service account was updated. |
 | `service_account.delete` | A service account was deleted. |
@@ -220,6 +222,13 @@ underscored, however its URL path is spelled.
 |---|---|
 | `audit.search` | Someone searched the audit stream; the query dimensions are in the detail. |
 | `audit.get` | Someone read one audit event. |
+| `audit.verify` | Someone verified the audit hash chain (`GET /v1/audit-chain/verification`). The outcome is `success` when every row walked verified and `failure` when the walk found a break; the detail carries the range walked and, on a failure, its reason and row. |
+
+## Audit retention
+
+| Action | Emitted when |
+|---|---|
+| `audit.prune` | Retention dropped audit partitions older than its cutoff. The database owner's prune function (`runtime.audit_prune_before`) writes this row into the chain itself, with actor `db:<role>` for the database role that ran it. The detail carries `cutoff`, `retention_days`, `dropped` (the partition names, comma-separated) and the boundary the oldest remaining row must match: `boundary_seq`, `boundary_prev_hash` and `boundary_record_hash`. All three are empty when no older row remains, and this row is then the oldest. A verification that starts at the oldest retained row checks it against the newest `audit.prune` row. |
 
 ## Reserved
 

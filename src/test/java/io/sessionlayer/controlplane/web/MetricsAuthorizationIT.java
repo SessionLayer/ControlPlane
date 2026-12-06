@@ -91,8 +91,7 @@ class MetricsAuthorizationIT extends AbstractAuthIT {
 	}
 
 	private String tokenWith(String saName, String... permissions) {
-		ServiceAccount sa = serviceAccounts.save(ServiceAccount.create(saName, "test", "client_secret", null, "api"))
-				.block();
+		ServiceAccount sa = serviceAccounts.save(ServiceAccount.create(saName, "test", "client_secret", "api")).block();
 		var issued = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, false, "admin").block();
 		if (permissions.length > 0) {
 			PlatformRole role = roles.save(

@@ -272,13 +272,14 @@ lock + generation counter (no join method is a standing bypass). Join-token
 **The access-models surface** (JIT + break-glass) spans three changes:
 
 1. **`OuterLegAuth` carries two break-glass RPCs** - `ResolveBreakglassKey` (a
-   registered FIDO2 `sk-ecdsa` PUBLIC key) and `ResolveBreakglassCode` (a
-   pre-issued single-use offline code) - the **IdP-independent** break-glass
-   authentication path (FIDO2 primary, offline codes fallback). Both are on
-   the identity/session (mTLS-required) tier, authenticate only (resolve
-   credential → `{identity, principals}` + a single-use `breakglass_token`),
-   and fail generically (`resolved = false`, no token) so the surface
-   discloses no existence. The `code` is a secret (never logged).
+   registered FIDO2 `sk-ecdsa` or `sk-ssh-ed25519` PUBLIC key) and
+   `ResolveBreakglassCode` (a pre-issued single-use offline code) - the
+   **IdP-independent** break-glass authentication path (FIDO2 primary, offline
+   codes fallback). Both are on the identity/session (mTLS-required) tier,
+   authenticate only (resolve credential → `{identity, principals}` + a
+   single-use `breakglass_token`), and fail generically (`resolved = false`,
+   no token) so the surface discloses no existence. The `code` is a secret
+   (never logged).
 2. **`AuthorizeRequest` carries `breakglass_token` (field 8).** Present only
    on a break-glass connect: the CP consumes it atomically, creates the
    `breakglass_activation`, fires the high-priority alert (on use), forces
@@ -560,6 +561,23 @@ derived from something.
    negotiation vectors are JSON now, and both Rust consumers vendor and run
    them.
 6. **`gateway-relay-v1` is EXPERIMENTAL** (High Availability, item 3).
+
+**Auto-pin** (FR-AUTH-10; gRPC stays `1.1`, URI major stays `v1`):
+`ResolveOtpResponse.pin_token` (field 2) and `PollDeviceFlowResponse.pin_token`
+(field 3) carry a single-use token minted by the resolution that authenticated
+the connection. `AuthorizeRequest.pin_public_key_fingerprint` (field 11) and
+`pin_token` (field 12) ask for one pin in the connection's first Authorize.
+- **Possession.** The fingerprint is that of a key whose signature the
+  Gateway verified in this connection; a merely offered key never qualifies.
+- **Who decides what.** On ALLOW the CP consumes the token, which is bound to
+  the calling Gateway, the identity and the source address, and creates or
+  reissues the pin. The CP, not the request, sets every term of the pin: the
+  source as a /32 (/64 for IPv6), an expiry no later than the grant, and the
+  decision's allowed logins as principals.
+- **Who can mint one.** The token is what limits pinning to OTP and
+  device-flow logins. A pin, certificate or break-glass login has none.
+- **What admins see.** `PinResource.origin` tells an admin pin from an auto
+  pin.
 
 ---
 

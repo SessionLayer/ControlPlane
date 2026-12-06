@@ -8,6 +8,7 @@ import io.sessionlayer.controlplane.api.model.CaPage;
 import io.sessionlayer.controlplane.api.model.CaPublicKey;
 import io.sessionlayer.controlplane.api.model.CaResource;
 import io.sessionlayer.controlplane.api.model.CaRotationState;
+import io.sessionlayer.controlplane.api.model.CaTrustedKey;
 import io.sessionlayer.controlplane.api.model.CreateCaRequest;
 import io.sessionlayer.controlplane.api.model.MtlsTrustAnchor;
 import io.sessionlayer.controlplane.api.model.Origin;
@@ -20,6 +21,7 @@ import io.sessionlayer.controlplane.configapi.CaConfigService;
 import io.sessionlayer.controlplane.configapi.IdempotencyService;
 import io.sessionlayer.controlplane.data.config.CaConfig;
 import io.sessionlayer.controlplane.platform.PlatformPermissions;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -132,9 +134,17 @@ public class CaController implements CasApi {
 	public Mono<ResponseEntity<CaPublicKey>> getCaPublicKey(CaKind caKind, ServerWebExchange exchange) {
 		return access.withPermission(PlatformPermissions.NODE_ENROLL,
 				subject -> publicKeys.activePublicKey(caKind.getValue())
-						.map(key -> ResponseEntity.ok(new CaPublicKey(CaKind.fromValue(key.caKind()),
-								CaAlgorithm.fromValue(key.algorithm()), CaRotationState.fromValue(key.rotationState()),
-								key.publicKeySpkiDer(), key.opensshPublicKey(), key.fingerprint()))));
+						.map(key -> ResponseEntity.ok(new CaPublicKey().caKind(CaKind.fromValue(key.caKind()))
+								.algorithm(CaAlgorithm.fromValue(key.algorithm()))
+								.rotationState(CaRotationState.fromValue(key.rotationState()))
+								.publicKeySpkiDer(key.publicKeySpkiDer()).opensshPublicKey(key.opensshPublicKey())
+								.fingerprint(key.fingerprint())
+								// The active key only: no incoming key exists before staged rotation (W-48).
+								.trusted(List.of(new CaTrustedKey()
+										.rotationState(CaRotationState.fromValue(key.rotationState()))
+										.algorithm(CaAlgorithm.fromValue(key.algorithm()))
+										.publicKeySpkiDer(key.publicKeySpkiDer())
+										.opensshPublicKey(key.opensshPublicKey()).fingerprint(key.fingerprint()))))));
 	}
 
 	private CaResource toResource(CaConfig ca) {
@@ -143,6 +153,8 @@ public class CaController implements CasApi {
 				CaRotationState.fromValue(ca.rotationState()), Origin.fromValue(ca.origin()), ca.version());
 		resource.setCreatedAt(ApiConversions.toOffset(ca.createdAt()));
 		resource.setUpdatedAt(ApiConversions.toOffset(ca.updatedAt()));
+		// A CA's key is trusted from its creation until staged rotation (W-48).
+		resource.setTrustedSince(ApiConversions.toOffset(ca.createdAt()));
 		return resource;
 	}
 

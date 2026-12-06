@@ -139,9 +139,9 @@ class ConstraintsIT extends AbstractDataIT {
 
 	@Test
 	void mtlsServiceAccountAuthMethodAndCredentialTypeRejected() {
-		expectCheck(serviceAccounts.save(ServiceAccount.create("svc-mtls", null, "mtls", null, "api")),
+		expectCheck(serviceAccounts.save(ServiceAccount.create("svc-mtls", null, "mtls", "api")),
 				"service_account_auth_method_check");
-		var sa = serviceAccounts.save(ServiceAccount.create("svc-key", null, "private_key_jwt", null, "api")).block();
+		var sa = serviceAccounts.save(ServiceAccount.create("svc-key", null, "private_key_jwt", "api")).block();
 		expectCheck(credentials.save(
 				ServiceAccountCredential.create(sa.id(), sa.name(), "mtls", "mtls:fp", "fp", Instant.now(), null)),
 				"service_account_credential_credential_type_check");
@@ -149,7 +149,7 @@ class ConstraintsIT extends AbstractDataIT {
 
 	@Test
 	void aPrivateKeyJwtCredentialStoresAPublicKeyNotAReference() {
-		var sa = serviceAccounts.save(ServiceAccount.create("svc-jwks", null, "private_key_jwt", null, "api")).block();
+		var sa = serviceAccounts.save(ServiceAccount.create("svc-jwks", null, "private_key_jwt", "api")).block();
 		expectCheck(
 				credentials.save(ServiceAccountCredential.create(sa.id(), sa.name(), "private_key_jwt",
 						"jwks:https://keys.example/jwks", null, Instant.now(), null)),
