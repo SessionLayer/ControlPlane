@@ -160,8 +160,12 @@ class LockFeedResyncIT extends AbstractMtlsIT {
 			properties.put("sessionlayer.ca.local.allow-dev-kek", "true");
 			properties.put("sessionlayer.audit.partition-maintenance.enabled", "false");
 			properties.put("sessionlayer.mtls.server.port", "0");
+			// As command-line arguments: builder properties are only defaults, which
+			// application.properties overrides.
+			String[] args = properties.entrySet().stream().map(e -> "--" + e.getKey() + "=" + e.getValue())
+					.toArray(String[]::new);
 			replicaB = new SpringApplicationBuilder(ControlplaneApplication.class).web(WebApplicationType.NONE)
-					.properties(properties).run();
+					.run(args);
 		}
 		return replicaB.getBean(GrpcMtlsServer.class).getPort();
 	}
