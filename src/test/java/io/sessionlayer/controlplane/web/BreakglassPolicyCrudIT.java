@@ -136,7 +136,7 @@ class BreakglassPolicyCrudIT extends AbstractConfigApiIT {
 				.header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
 				.bodyValue(Map.of("name", name, "alertTarget", "email://sec")).exchange().expectStatus().isEqualTo(422)
 				.expectBody().jsonPath("$.type")
-				.isEqualTo("https://docs.sessionlayer.example/problems/idempotency-key-conflict");
+				.isEqualTo("https://sessionlayer.github.io/problems/idempotency-key-conflict");
 	}
 
 	@Test

@@ -139,7 +139,7 @@ class GatewayEnrollmentTokenCrudIT extends AbstractAuthIT {
 				.contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of("gatewayName", "bad name!")).exchange()
 				.expectStatus().isBadRequest().expectHeader()
 				.contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON).expectBody().jsonPath("$.title")
-				.isEqualTo("Malformed request");
+				.isEqualTo("Bad Request").jsonPath("$.type").isEqualTo("about:blank");
 
 		Long minted = db.sql("SELECT count(*) AS c FROM runtime.gateway_enrollment_token WHERE gateway_name = :n")
 				.bind("n", "bad name!").map(row -> row.get("c", Long.class)).one().block();

@@ -98,7 +98,7 @@ class PinAndRuleDiagnosabilityIT extends AbstractAuthIT {
 						"nodeLabelSelector", Map.of(), "effect", "deny"))
 				.exchange().expectStatus().isBadRequest().expectHeader()
 				.contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON).expectBody().jsonPath("$.type")
-				.value(type -> assertThat((String) type).contains("problems/")).jsonPath("$.detail")
+				.isEqualTo("about:blank").jsonPath("$.detail")
 				.value(detail -> assertThat((String) detail).contains("principals"));
 	}
 

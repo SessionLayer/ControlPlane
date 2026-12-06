@@ -83,7 +83,7 @@ class CaCrudIT extends AbstractConfigApiIT {
 				.exchange().expectStatus().isEqualTo(422).expectHeader()
 				.contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON).expectBody().jsonPath("$.title")
 				.isEqualTo("Invalid configuration").jsonPath("$.type")
-				.isEqualTo("https://docs.sessionlayer.example/problems/validation-error");
+				.isEqualTo("https://sessionlayer.github.io/problems/validation-error");
 	}
 
 	@Test
@@ -245,7 +245,7 @@ class CaCrudIT extends AbstractConfigApiIT {
 				.contentType(MediaType.APPLICATION_JSON)
 				.bodyValue(caBody(name, "user", "local", "local:different", "ecdsa-p256")).exchange().expectStatus()
 				.isEqualTo(422).expectBody().jsonPath("$.type")
-				.isEqualTo("https://docs.sessionlayer.example/problems/idempotency-key-conflict");
+				.isEqualTo("https://sessionlayer.github.io/problems/idempotency-key-conflict");
 	}
 
 	@Test

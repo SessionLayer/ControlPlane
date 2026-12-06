@@ -1,28 +1,40 @@
 package io.sessionlayer.controlplane.web;
 
+import java.net.URI;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 
+/**
+ * The problem types of the REST contract
+ * ({@code contracts/openapi/problems.md}). The generic statuses are
+ * {@code about:blank} with the status phrase as title (RFC 9457 §4.2.1); only
+ * the two kinds of 422 a client must tell apart have a type of their own. A
+ * published type URI is never changed.
+ */
 public enum ApiProblemType {
 
-	VALIDATION("validation-error", 422, "Invalid configuration"), MALFORMED("malformed-request", 400,
-			"Malformed request"), NOT_FOUND("not-found", 404, "Resource not found"), CONFLICT("conflict", 409,
-					"Conflict"), IDEMPOTENCY_CONFLICT("idempotency-key-conflict", 422,
-							"Idempotency-Key reuse conflict");
+	VALIDATION("validation-error", 422, "Invalid configuration"), MALFORMED(null, 400, null), NOT_FOUND(null, 404,
+			null), CONFLICT(null, 409,
+					null), IDEMPOTENCY_CONFLICT("idempotency-key-conflict", 422, "Idempotency-Key reuse conflict");
 
-	private static final String BASE = "https://docs.sessionlayer.example/problems/";
+	static final String BASE = "https://sessionlayer.github.io/problems/";
 
-	private final String slug;
+	private final URI type;
 	private final int statusCode;
 	private final String title;
 
 	ApiProblemType(String slug, int statusCode, String title) {
-		this.slug = slug;
+		this.type = URI.create(slug == null ? "about:blank" : BASE + slug);
 		this.statusCode = statusCode;
-		this.title = title;
+		this.title = title == null ? HttpStatus.valueOf(statusCode).getReasonPhrase() : title;
+	}
+
+	public URI type() {
+		return type;
 	}
 
 	public String typeUri() {
-		return BASE + slug;
+		return type.toString();
 	}
 
 	public HttpStatusCode status() {

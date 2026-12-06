@@ -60,7 +60,7 @@ class ServiceAccountCrudIT extends AbstractConfigApiIT {
 				.exchange().expectStatus().isEqualTo(422).expectHeader()
 				.contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON).expectBody().jsonPath("$.title")
 				.isEqualTo("Invalid configuration").jsonPath("$.type")
-				.isEqualTo("https://docs.sessionlayer.example/problems/validation-error");
+				.isEqualTo("https://sessionlayer.github.io/problems/validation-error");
 	}
 
 	@Test
@@ -144,7 +144,7 @@ class ServiceAccountCrudIT extends AbstractConfigApiIT {
 				.header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
 				.bodyValue(saBody(name, "mtls", "jwks://issuer/keys", 9999)).exchange().expectStatus().isEqualTo(422)
 				.expectBody().jsonPath("$.type")
-				.isEqualTo("https://docs.sessionlayer.example/problems/idempotency-key-conflict");
+				.isEqualTo("https://sessionlayer.github.io/problems/idempotency-key-conflict");
 	}
 
 	@Test

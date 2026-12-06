@@ -1,6 +1,7 @@
 package io.sessionlayer.controlplane.web;
 
 import io.sessionlayer.controlplane.jit.JitException;
+import java.net.URI;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
@@ -20,7 +21,7 @@ class JitExceptionHandler {
 			case NOT_PENDING, ALREADY_ACTED, NOT_REVOCABLE -> HttpStatus.CONFLICT;
 		};
 		ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, failure.getMessage());
-		problem.setTitle("JIT request error");
+		problem.setType(URI.create("about:blank"));
 		return ResponseEntity.status(status).contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem);
 	}
 }

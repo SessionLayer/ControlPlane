@@ -172,7 +172,7 @@ class NodeHostAnchorsIT extends AbstractAuthIT {
 				.bodyValue(Map.of("name", "host-" + unique(), "address", "10.0.0.5:22", "pinnedHostKey", unknownType))
 				.exchange().expectStatus().isBadRequest().expectHeader()
 				.contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON).expectBody().jsonPath("$.title")
-				.isEqualTo("Node request rejected");
+				.isEqualTo("Bad Request");
 
 		UUID id = registerAgentless(token, Map.of("pinnedHostKey", pinnedHostKeyLine()));
 		putAnchors(token, id, Map.of("pinnedHostKey", unknownType)).expectStatus().isEqualTo(422).expectHeader()
@@ -191,7 +191,8 @@ class NodeHostAnchorsIT extends AbstractAuthIT {
 		// wrong, and a bare status integer holds none of it.
 		putAnchors(token, id, Map.of()).expectStatus().isEqualTo(422).expectHeader()
 				.contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON).expectBody().jsonPath("$.title")
-				.isEqualTo("Node request rejected").jsonPath("$.detail")
+				.isEqualTo("Invalid configuration").jsonPath("$.type")
+				.isEqualTo("https://sessionlayer.github.io/problems/validation-error").jsonPath("$.detail")
 				.isEqualTo("a host certificate or a pinned host key is required (no TOFU)");
 		putAnchors(token, id, Map.of("pinnedHostKey", "not-an-openssh-line")).expectStatus().isEqualTo(422).expectBody()
 				.jsonPath("$.detail").isEqualTo("a pinnedHostKey must be an OpenSSH \"<type> <base64>\" line");
@@ -210,7 +211,7 @@ class NodeHostAnchorsIT extends AbstractAuthIT {
 
 		putAnchors(token, UUID.randomUUID(), anchor).expectStatus().isNotFound().expectHeader()
 				.contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON).expectBody().jsonPath("$.title")
-				.isEqualTo("Node request rejected").jsonPath("$.detail")
+				.isEqualTo("Not Found").jsonPath("$.detail")
 				.value(detail -> assertThat((String) detail).contains("not found"));
 		client.get().uri("/v1/nodes/" + UUID.randomUUID() + "/host-anchors").header("Authorization", "Bearer " + token)
 				.exchange().expectStatus().isNotFound();

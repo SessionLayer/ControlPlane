@@ -117,7 +117,7 @@ class CapabilityDefCrudIT extends AbstractConfigApiIT {
 		client.post().uri("/v1/capability-defs").header("Authorization", "Bearer " + token)
 				.header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
 				.bodyValue(body("scp", "different")).exchange().expectStatus().isEqualTo(422).expectBody()
-				.jsonPath("$.type").isEqualTo("https://docs.sessionlayer.example/problems/idempotency-key-conflict");
+				.jsonPath("$.type").isEqualTo("https://sessionlayer.github.io/problems/idempotency-key-conflict");
 
 		delete(token, firstId);
 	}

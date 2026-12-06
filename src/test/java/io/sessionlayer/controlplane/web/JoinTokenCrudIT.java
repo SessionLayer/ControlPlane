@@ -69,7 +69,7 @@ class JoinTokenCrudIT extends AbstractAuthIT {
 				.contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of("nodeName", "bad name!")).exchange()
 				.expectStatus().isBadRequest().expectHeader()
 				.contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON).expectBody().jsonPath("$.title")
-				.isEqualTo("Invalid join token request");
+				.isEqualTo("Bad Request").jsonPath("$.type").isEqualTo("about:blank");
 	}
 
 	@Test

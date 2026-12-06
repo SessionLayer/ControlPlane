@@ -28,6 +28,25 @@ class RequestDeadlineFilterTest {
 		assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.GATEWAY_TIMEOUT);
 	}
 
+	// W-30: the 504 reaches the client as an RFC 9457 problem, not an empty body.
+	@Test
+	void theDeadline504IsAProblemDocumentBehindTheProblemFilter() {
+		RequestDeadlineProperties properties = new RequestDeadlineProperties();
+		properties.setRequestTimeout(Duration.ofMillis(100));
+		RequestDeadlineFilter deadline = new RequestDeadlineFilter(properties);
+		MockServerWebExchange exchange = MockServerWebExchange
+				.from(MockServerHttpRequest.get("/v1/audit-events").build());
+
+		new ProblemResponseFilter().filter(exchange, ex -> deadline.filter(ex, inner -> Mono.never()))
+				.block(Duration.ofSeconds(2));
+
+		assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.GATEWAY_TIMEOUT);
+		assertThat(exchange.getResponse().getHeaders().getContentType())
+				.isEqualTo(org.springframework.http.MediaType.APPLICATION_PROBLEM_JSON);
+		assertThat(exchange.getResponse().getBodyAsString().block(Duration.ofSeconds(2)))
+				.isEqualTo("{\"type\":\"about:blank\",\"title\":\"Gateway Timeout\",\"status\":504}");
+	}
+
 	@Test
 	void aRequestThatCompletesWellWithinTheDeadlineIsUntouched() {
 		RequestDeadlineProperties properties = new RequestDeadlineProperties();

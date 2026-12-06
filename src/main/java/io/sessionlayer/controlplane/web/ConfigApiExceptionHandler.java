@@ -1,6 +1,5 @@
 package io.sessionlayer.controlplane.web;
 
-import java.net.URI;
 import java.util.List;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
@@ -18,7 +17,7 @@ class ConfigApiExceptionHandler {
 	ResponseEntity<ProblemDetail> onApiProblem(ApiProblemException failure) {
 		ApiProblemType type = failure.type();
 		ProblemDetail problem = ProblemDetail.forStatusAndDetail(type.status(), failure.getMessage());
-		problem.setType(URI.create(type.typeUri()));
+		problem.setType(type.type());
 		problem.setTitle(type.title());
 		return ResponseEntity.status(type.status()).contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem);
 	}
@@ -48,7 +47,7 @@ class ConfigApiExceptionHandler {
 				? ApiProblemType.VALIDATION
 				: ApiProblemType.MALFORMED;
 		ProblemDetail problem = ProblemDetail.forStatusAndDetail(type.status(), detail);
-		problem.setType(URI.create(type.typeUri()));
+		problem.setType(type.type());
 		problem.setTitle(type.title());
 		return ResponseEntity.status(status).contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem);
 	}

@@ -127,13 +127,13 @@ class NodeCrudIT extends AbstractAuthIT {
 				.contentType(MediaType.APPLICATION_JSON)
 				.bodyValue(Map.of("name", "web-" + unique(), "address", "10.0.0.9:22")).exchange().expectStatus()
 				.isBadRequest().expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
-				.expectBody().jsonPath("$.title").isEqualTo("Node request rejected");
+				.expectBody().jsonPath("$.title").isEqualTo("Bad Request");
 		// The anchor is not an agentless-only rule: the Gateway runs the same no-TOFU
 		// verification on the inner leg whichever connector reached the node.
 		client.post().uri("/v1/nodes").header("Authorization", "Bearer " + token)
 				.contentType(MediaType.APPLICATION_JSON)
 				.bodyValue(Map.of("name", "agent-" + unique(), "connectorKind", "agent")).exchange().expectStatus()
-				.isBadRequest().expectBody().jsonPath("$.title").isEqualTo("Node request rejected");
+				.isBadRequest().expectBody().jsonPath("$.title").isEqualTo("Bad Request");
 	}
 
 	@Test
