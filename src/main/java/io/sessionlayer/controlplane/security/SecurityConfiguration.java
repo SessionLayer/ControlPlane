@@ -45,7 +45,7 @@ public class SecurityConfiguration {
 	// would
 	// also match the base path and expose begin unauthenticated.
 	static final String[] PUBLIC_PATHS = {"/v1/healthz", "/v1/version", "/actuator/health", "/actuator/health/**",
-			"/actuator/info", "/v1/auth/verify", "/v1/auth/callback"};
+			"/actuator/info", "/v1/auth/verify", "/v1/auth/verify/confirm", "/v1/auth/callback"};
 
 	// Both shapes are listed because management.endpoints.web.exposure.include
 	// exposes metrics AND prometheus - the same meters by two routes, so gating one

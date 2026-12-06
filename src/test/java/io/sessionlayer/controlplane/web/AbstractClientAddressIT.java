@@ -1,22 +1,35 @@
 package io.sessionlayer.controlplane.web;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import io.sessionlayer.controlplane.auth.Secrets;
 import io.sessionlayer.controlplane.support.AbstractAuthIT;
 import io.sessionlayer.controlplane.support.StubIdp;
 import java.net.URI;
+import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseCookie;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.reactive.server.EntityExchangeResult;
 import org.springframework.test.web.reactive.server.WebTestClient;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
+import org.springframework.web.reactive.function.BodyInserters;
 import org.springframework.web.util.UriComponentsBuilder;
 
 /**
@@ -106,10 +119,71 @@ abstract class AbstractClientAddressIT extends AbstractAuthIT {
 				.map(row -> Optional.ofNullable(row.get(0, String.class))).one().block();
 	}
 
-	/** Starts a sign-in at the verification page; returns the IdP authorize URL. */
-	URI beginSignIn(String path, String forwardedFor) {
-		return http.get().uri(path).headers(h -> forwardedFor(h, forwardedFor)).exchange().expectStatus().isFound()
-				.returnResult(Void.class).getResponseHeaders().getLocation();
+	/** A sign-in begun at the verification page, and the browser that began it. */
+	record SignIn(URI authorize, String binding) {
+	}
+
+	WebTestClient.ResponseSpec submitCode(String userCode, String forwardedFor, String origin) {
+		return http.post().uri("/v1/auth/verify").contentType(MediaType.APPLICATION_FORM_URLENCODED).headers(h -> {
+			forwardedFor(h, forwardedFor);
+			if (origin != null) {
+				h.setOrigin(origin);
+			}
+		}).body(BodyInserters.fromFormData("user_code", userCode)).exchange();
+	}
+
+	/** Enters a user code; returns the IdP authorize URL and the binding cookie. */
+	SignIn enterCode(String userCode, String forwardedFor) {
+		EntityExchangeResult<Void> result = submitCode(userCode, forwardedFor, null).expectStatus()
+				.isEqualTo(HttpStatus.SEE_OTHER).expectBody().isEmpty();
+		ResponseCookie binding = result.getResponseCookies().getFirst("sl_device_verify");
+		assertThat(binding).isNotNull();
+		return new SignIn(result.getResponseHeaders().getLocation(), binding.getValue());
+	}
+
+	/** The IdP's redirect back after {@code email} signed in there. */
+	WebTestClient.ResponseSpec callback(SignIn signIn, String email, String forwardedFor, boolean withBinding) {
+		Map<String, String> params = query(signIn.authorize());
+		String code = "code-" + UUID.randomUUID();
+		IDP.registerCode(code, "sub-" + UUID.randomUUID(), email, List.of(), "sessionlayer-cp", params.get("nonce"),
+				Instant.now().plusSeconds(300));
+		return http.get().uri("/v1/auth/callback?code={code}&state={state}", code, params.get("state")).headers(h -> {
+			forwardedFor(h, forwardedFor);
+			if (withBinding) {
+				h.add(HttpHeaders.COOKIE, "sl_device_verify=" + signIn.binding());
+			}
+		}).exchange();
+	}
+
+	/** The confirmation page of a callback that reached it. */
+	String confirmationPage(SignIn signIn, String email, String forwardedFor) {
+		return callback(signIn, email, forwardedFor, true).expectStatus().isOk().expectBody(String.class).returnResult()
+				.getResponseBody();
+	}
+
+	WebTestClient.ResponseSpec confirm(String page, String decision, String binding, String forwardedFor) {
+		return confirm(formValue(page, "login"), formValue(page, "confirm_token"), decision, binding, forwardedFor);
+	}
+
+	WebTestClient.ResponseSpec confirm(String login, String token, String decision, String binding,
+			String forwardedFor) {
+		MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
+		form.add("login", login);
+		form.add("confirm_token", token);
+		form.add("decision", decision);
+		return http.post().uri("/v1/auth/verify/confirm").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+				.headers(h -> {
+					forwardedFor(h, forwardedFor);
+					if (binding != null) {
+						h.add(HttpHeaders.COOKIE, "sl_device_verify=" + binding);
+					}
+				}).body(BodyInserters.fromFormData(form)).exchange();
+	}
+
+	static String formValue(String html, String name) {
+		Matcher matcher = Pattern.compile("name=\"" + name + "\" value=\"([^\"]*)\"").matcher(html);
+		assertThat(matcher.find()).as("form field %s in %s", name, html).isTrue();
+		return matcher.group(1);
 	}
 
 	/**

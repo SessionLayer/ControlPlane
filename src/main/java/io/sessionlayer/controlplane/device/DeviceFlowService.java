@@ -13,6 +13,7 @@ import io.sessionlayer.controlplane.oidc.OidcProperties;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.ObjectMapper;
@@ -61,30 +62,80 @@ public class DeviceFlowService {
 	}
 
 	public Mono<DeviceFlow> pendingByUserCode(String userCode) {
-		return deviceFlows.findByUserCodeHash(Secrets.sha256Hex(userCode))
-				.filter(f -> "pending".equals(f.status()) && f.expiresAt().isAfter(Instant.now()));
+		String normalized = normalizeUserCode(userCode);
+		if (normalized == null) {
+			return Mono.empty();
+		}
+		return deviceFlows.findByUserCodeHash(Secrets.sha256Hex(normalized)).filter(DeviceFlowService::isPending);
 	}
 
+	/**
+	 * The canonical {@code XXXX-XXXX} form of a user code as a person might type it
+	 * - any case, with or without the dash or spaces (RFC 8628 §6.1) - or
+	 * {@code null} if it cannot be one: eight characters of the base32 alphabet
+	 * {@link Secrets#randomUserCode()} draws from.
+	 */
+	public static String normalizeUserCode(String typed) {
+		if (typed == null || typed.length() > 32) {
+			return null;
+		}
+		StringBuilder code = new StringBuilder(9);
+		for (int i = 0; i < typed.length(); i++) {
+			char c = Character.toUpperCase(typed.charAt(i));
+			if (c == '-' || c == ' ') {
+				continue;
+			}
+			if (!(c >= 'A' && c <= 'Z' || c >= '2' && c <= '7')) {
+				return null;
+			}
+			code.append(c);
+		}
+		return code.length() == 8 ? code.insert(4, '-').toString() : null;
+	}
+
+	/** A flow the user can still approve or deny: pending and unexpired. */
+	public Mono<DeviceFlow> pending(UUID deviceFlowId) {
+		return deviceFlows.findById(deviceFlowId).filter(DeviceFlowService::isPending);
+	}
+
+	/**
+	 * Empty when the flow is no longer pending (already answered, expired, or
+	 * answered concurrently from another tab).
+	 */
 	public Mono<DeviceFlow> approve(UUID deviceFlowId, String identity, String approverSourceIp) {
-		return deviceFlows.findById(deviceFlowId).filter(f -> "pending".equals(f.status())).flatMap(flow -> {
-			Boolean match = correlate(approverSourceIp, flow.sourceIp());
+		return decide(deviceFlowId, identity, approverSourceIp, true);
+	}
+
+	/** The user refused the request on the confirmation page. */
+	public Mono<DeviceFlow> deny(UUID deviceFlowId, String identity, String approverSourceIp) {
+		return decide(deviceFlowId, identity, approverSourceIp, false);
+	}
+
+	private Mono<DeviceFlow> decide(UUID deviceFlowId, String identity, String approverSourceIp, boolean approved) {
+		return deviceFlows.findById(deviceFlowId).filter(DeviceFlowService::isPending).flatMap(flow -> {
+			Boolean match = sourceContextMatch(approverSourceIp, flow.sourceIp());
 			// Fail closed under enforcement: an indeterminate (null) correlation denies
 			// too, so an attacker cannot bypass the binding by blanking a source.
-			boolean deny = oidcProperties.getDevice().isEnforceSourceMatch() && !Boolean.TRUE.equals(match);
+			boolean enforced = approved && oidcProperties.getDevice().isEnforceSourceMatch()
+					&& !Boolean.TRUE.equals(match);
+			boolean deny = !approved || enforced;
 			ObjectNode context = objectMapper.createObjectNode();
 			context.put("approver_source_ip", approverSourceIp == null ? "" : approverSourceIp);
 			context.put("ssh_source_ip", flow.sourceIp() == null ? "" : flow.sourceIp());
 			DeviceFlow updated = deny
 					? flow.authorized(identity, Instant.now(), approverSourceIp, context, match).withStatus("denied")
 					: flow.authorized(identity, Instant.now(), approverSourceIp, context, match);
-			return deviceFlows.save(updated)
-					.flatMap(saved -> audit.record(AuditRecord
-							.builder(identity, identity, "device.approve", deny ? "denied" : "success")
-							.detail(Map.of("device_flow_id", deviceFlowId.toString(), "source_context_match",
-									String.valueOf(match), "enforced", String.valueOf(deny)))
-							.sourceIp(AuditSourceIp.isCanonicalLiteral(approverSourceIp) ? approverSourceIp : null)
-							.build()).thenReturn(saved));
-		});
+			return deviceFlows.save(updated).flatMap(saved -> audit.record(AuditRecord
+					.builder(identity, identity, "device.approve", deny ? "denied" : "success")
+					.detail(Map.of("device_flow_id", deviceFlowId.toString(), "decision", approved ? "approve" : "deny",
+							"source_context_match", String.valueOf(match), "enforced", String.valueOf(enforced)))
+					.sourceIp(AuditSourceIp.isCanonicalLiteral(approverSourceIp) ? approverSourceIp : null).build())
+					.thenReturn(saved));
+		}).onErrorResume(OptimisticLockingFailureException.class, raced -> Mono.empty());
+	}
+
+	private static boolean isPending(DeviceFlow flow) {
+		return "pending".equals(flow.status()) && flow.expiresAt().isAfter(Instant.now());
 	}
 
 	public Mono<Status> poll(String deviceCode) {
@@ -105,7 +156,12 @@ public class DeviceFlowService {
 	public static final class RateLimited extends RuntimeException {
 	}
 
-	private static Boolean correlate(String approverIp, String sshIp) {
+	/**
+	 * Whether the approving browser and the SSH client look like one network: the
+	 * same address, or for IPv4 the same /24. {@code null} when either is unknown
+	 * or malformed. A deny-only signal, never evidence of identity.
+	 */
+	public static Boolean sourceContextMatch(String approverIp, String sshIp) {
 		if (approverIp == null || approverIp.isBlank() || sshIp == null || sshIp.isBlank()) {
 			return null;
 		}
