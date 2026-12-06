@@ -13,9 +13,9 @@ import java.util.Base64;
  * {@code sk-ssh-ed25519@openssh.com}, in the wire format of OpenSSH
  * PROTOCOL.u2f, whose FIDO application is UTF-8 and starts with {@code ssh:}
  * (OpenSSH refuses any other at key generation). Only the structure is checked
- * here. The Gateway verifies the
- * possession signature against the key, and its user-presence and
- * user-verification flags, before it asks the Control Plane to resolve it.
+ * here. The Gateway verifies the possession signature against the key, and its
+ * user-presence and user-verification flags, before it asks the Control Plane
+ * to resolve it.
  */
 public final class SkPublicKey {
 

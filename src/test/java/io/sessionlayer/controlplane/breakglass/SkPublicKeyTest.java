@@ -102,8 +102,8 @@ class SkPublicKeyTest {
 		// "ssh:" then bytes that are not UTF-8: a lenient decoder would turn them
 		// into U+FFFD and accept the key.
 		byte[] notUtf8 = {'s', 's', 'h', ':', (byte) 0xC3, 0x28};
-		byte[] blob = new SshWriter().writeString(SkPublicKey.SK_ED25519).writeString(new byte[32])
-				.writeString(notUtf8).toByteArray();
+		byte[] blob = new SshWriter().writeString(SkPublicKey.SK_ED25519).writeString(new byte[32]).writeString(notUtf8)
+				.toByteArray();
 		assertThatThrownBy(() -> SkPublicKey.parse(blob)).isInstanceOf(IllegalArgumentException.class)
 				.hasMessageContaining("UTF-8");
 	}
