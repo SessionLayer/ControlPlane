@@ -1,6 +1,10 @@
 package io.sessionlayer.controlplane.web;
 
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.ConstraintViolationException;
+import jakarta.validation.Path;
 import java.util.List;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
@@ -42,6 +46,20 @@ class ConfigApiExceptionHandler {
 		return problem(failure.getStatusCode().value(), reasonOf(failure));
 	}
 
+	/**
+	 * The generated API interfaces are {@code @Validated}, so a parameter outside
+	 * its contract bounds (a {@code maxLength}, the {@code limit} range) is refused
+	 * by the method-validation proxy before the controller runs. That is the
+	 * caller's malformed request, not a server error. The detail names the
+	 * parameter and the bound, never the value.
+	 */
+	@ExceptionHandler(ConstraintViolationException.class)
+	ResponseEntity<ProblemDetail> onConstraintViolation(ConstraintViolationException failure) {
+		String detail = failure.getConstraintViolations().stream().map(ConfigApiExceptionHandler::describe).sorted()
+				.reduce((a, b) -> a + "; " + b).orElse("the request could not be read");
+		return problem(HttpStatus.BAD_REQUEST.value(), detail);
+	}
+
 	private static ResponseEntity<ProblemDetail> problem(int status, String detail) {
 		ApiProblemType type = status == ApiProblemType.VALIDATION.status().value()
 				? ApiProblemType.VALIDATION
@@ -50,6 +68,18 @@ class ConfigApiExceptionHandler {
 		problem.setType(type.type());
 		problem.setTitle(type.title());
 		return ResponseEntity.status(status).contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem);
+	}
+
+	// The property path of a parameter violation is method.parameter; only the
+	// parameter is the caller's business.
+	private static String describe(ConstraintViolation<?> violation) {
+		String parameter = "request";
+		for (Path.Node node : violation.getPropertyPath()) {
+			if (node.getName() != null) {
+				parameter = node.getName();
+			}
+		}
+		return parameter + ": " + violation.getMessage();
 	}
 
 	private static String describe(FieldError error) {
