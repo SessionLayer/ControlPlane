@@ -18,6 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.reactive.server.WebTestClient;
 
 class CaCrudIT extends AbstractConfigApiIT {
 
@@ -283,25 +284,85 @@ class CaCrudIT extends AbstractConfigApiIT {
 	}
 
 	@Test
-	void rotateProducesNewActiveWithoutLeakingPrivateMaterial() {
+	void rotateStopsAtIncomingWithoutLeakingPrivateMaterial() {
 		String admin = "svc-ca-rotate-" + UUID.randomUUID();
 		String token = tokenWith(admin, PlatformPermissions.CA_MANAGE, PlatformPermissions.CA_ROTATE);
 		String id = create(token, caBody("ca-" + UUID.randomUUID(), "session", "local", "local:seed", "ecdsa-p256"));
 
-		client.post().uri("/v1/cas/" + id + "/rotate").header("Authorization", "Bearer " + token)
-				.contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of()).exchange().expectStatus().isOk()
-				.expectBody().jsonPath("$.caKind").isEqualTo("session").jsonPath("$.rotationState").isEqualTo("active")
-				.jsonPath("$.id").value(newId -> assertThat(newId).isNotEqualTo(id)).jsonPath("$.keyReference")
-				.value(ref -> assertThat((String) ref).doesNotContain("PRIVATE KEY"));
+		Map<?, ?> incoming = rotate(token, id);
 
+		assertThat(incoming.get("caKind")).isEqualTo("session");
+		assertThat(incoming.get("rotationState")).isEqualTo("incoming");
+		assertThat(incoming.get("id")).isNotEqualTo(id);
+		assertThat(incoming.get("trustedSince")).isEqualTo(incoming.get("createdAt"));
+		assertThat((String) incoming.get("keyReference")).doesNotContain("PRIVATE KEY");
 		client.get().uri("/v1/cas/" + id).header("Authorization", "Bearer " + token).exchange().expectStatus().isOk()
-				.expectBody().jsonPath("$.rotationState").isEqualTo("outgoing");
+				.expectBody().jsonPath("$.rotationState").isEqualTo("active");
 		List<AuditEvent> audit = auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block();
 		assertThat(audit).anySatisfy(e -> assertThat(e.action()).isEqualTo("ca.rotate"));
+
+		// One incoming CA per kind: the refusal names the pending CA and both ways out.
+		client.post().uri("/v1/cas/" + id + "/rotate").header("Authorization", "Bearer " + token)
+				.contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of()).exchange().expectStatus().isEqualTo(409)
+				.expectBody().jsonPath("$.detail").value(detail -> assertThat((String) detail)
+						.contains("/v1/cas/" + incoming.get("id") + "/promote").contains("DELETE"));
 
 		String manageOnly = tokenWith("svc-ca-mng2-" + UUID.randomUUID(), PlatformPermissions.CA_MANAGE);
 		client.post().uri("/v1/cas/" + id + "/rotate").header("Authorization", "Bearer " + manageOnly)
 				.contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of()).exchange().expectStatus().isForbidden();
+	}
+
+	@Test
+	void promoteAndDrainFinishARotationAndAreAudited() {
+		String admin = "svc-ca-steps-" + UUID.randomUUID();
+		String token = tokenWith(admin, PlatformPermissions.CA_MANAGE, PlatformPermissions.CA_ROTATE);
+		String original = create(token,
+				caBody("ca-" + UUID.randomUUID(), "session", "local", "local:seed", "ecdsa-p256"));
+		String incoming = (String) rotate(token, original).get("id");
+
+		String manageOnly = tokenWith("svc-ca-mng3-" + UUID.randomUUID(), PlatformPermissions.CA_MANAGE);
+		step(manageOnly, incoming, "promote", null).expectStatus().isForbidden();
+		step(token, original, "promote", null).expectStatus().isEqualTo(409);
+		step(token, incoming, "drain", null).expectStatus().isEqualTo(409);
+
+		step(token, incoming, "promote", null).expectStatus().isOk().expectBody().jsonPath("$.rotationState")
+				.isEqualTo("active").jsonPath("$.trustedSince").isNotEmpty();
+		client.get().uri("/v1/cas/" + original).header("Authorization", "Bearer " + token).exchange().expectStatus()
+				.isOk().expectBody().jsonPath("$.rotationState").isEqualTo("outgoing");
+		step(token, incoming, "promote", null).expectStatus().isEqualTo(409);
+
+		// Session certificates the outgoing key signed live 5 minutes from the promote.
+		step(token, original, "drain", Map.of()).expectStatus().isEqualTo(409).expectBody().jsonPath("$.detail")
+				.value(detail -> assertThat((String) detail).contains("can be drained from").contains("force"));
+		step(manageOnly, original, "drain", Map.of("force", true)).expectStatus().isForbidden();
+		step(token, original, "drain", Map.of("force", true)).expectStatus().isOk().expectBody()
+				.jsonPath("$.rotationState").isEqualTo("expired");
+		step(token, original, "drain", Map.of("force", true)).expectStatus().isEqualTo(409);
+
+		List<AuditEvent> audit = auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block();
+		assertThat(audit).anySatisfy(e -> {
+			assertThat(e.action()).isEqualTo("ca.promote");
+			assertThat(e.subject()).isEqualTo(incoming);
+			assertThat(e.detail().toString()).contains("incomingTrustedForSeconds");
+		}).anySatisfy(e -> {
+			assertThat(e.action()).isEqualTo("ca.drain");
+			assertThat(e.subject()).isEqualTo(original);
+			assertThat(e.detail().toString()).contains("forced");
+		});
+	}
+
+	private Map<?, ?> rotate(String token, String id) {
+		return client.post().uri("/v1/cas/" + id + "/rotate").header("Authorization", "Bearer " + token)
+				.contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of()).exchange().expectStatus().isOk()
+				.expectBody(Map.class).returnResult().getResponseBody();
+	}
+
+	private WebTestClient.ResponseSpec step(String token, String id, String step, Map<String, Object> body) {
+		WebTestClient.RequestBodySpec request = client.post().uri("/v1/cas/" + id + "/" + step).header("Authorization",
+				"Bearer " + token);
+		return body == null
+				? request.exchange()
+				: request.contentType(MediaType.APPLICATION_JSON).bodyValue(body).exchange();
 	}
 
 	private String create(String token, Map<String, Object> body) {

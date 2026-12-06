@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.testnode;
 
 import java.nio.file.Path;
 import java.util.Base64;
+import java.util.List;
 import org.testcontainers.containers.Container;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
@@ -36,6 +37,15 @@ public final class TestSshNode {
 	public static void installCertificate(GenericContainer<?> node, String path, String certificateLine)
 			throws Exception {
 		node.copyFileToContainer(Transferable.of(certificateLine + "\n"), path);
+	}
+
+	/**
+	 * Replaces the node's {@code TrustedUserCAKeys} file with {@code lines}, as an
+	 * operator's configuration management would. sshd reads the file at each
+	 * authentication, so the next handshake sees the new set.
+	 */
+	public static void trustUserCas(GenericContainer<?> node, List<String> lines) throws Exception {
+		node.copyFileToContainer(Transferable.of(String.join("\n", lines) + "\n"), "/etc/ssh/trusted_user_ca.pub");
 	}
 
 	public static String handshake(GenericContainer<?> node, String keyPath, String certPath, String user)

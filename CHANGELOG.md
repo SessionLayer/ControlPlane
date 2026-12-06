@@ -56,6 +56,41 @@ break-glass, `group_membership_unknown_ignored`. New metrics
 `sessionlayer.groups.snapshot.no_claim` and
 `sessionlayer.groups.snapshot.capture_failed`.
 
+### CA rotation is staged
+
+`POST /v1/cas/{caId}/rotate` used to store a new key and make it the signing key
+in one step, so a new session-CA key signed certificates before any node
+trusted it, and every session was refused until nodes caught up. A rotation now
+stops at `incoming`: the new key is trusted and exported, and signs nothing.
+
+1. **Rotate.** `POST /v1/cas/{caId}/rotate` stores the new key as `incoming`. A
+   kind has one incoming CA at a time; a second rotation is a `409` until the
+   first is promoted, or abandoned with `DELETE /v1/cas/{caId}`.
+2. **Distribute.** `GET /v1/cas/{caKind}/public-key` now carries `trusted`:
+   every key the kind trusts, active first. Install every line in each node's
+   `TrustedUserCAKeys` (session CA) or each client's `@cert-authority` entries
+   (host CA). The Control Plane cannot see those files, and the Agent does not
+   manage them: how long your configuration management takes to reach every
+   node is the minimum wait before the next step. Each CA's `trustedSince`
+   says when its key was first exported.
+3. **Promote.** `POST /v1/cas/{caId}/promote` makes the incoming CA active and
+   the active CA `outgoing`. The `ca.promote` audit detail records
+   `incomingTrustedForSeconds`, how long the key had been exported.
+4. **Drain.** `POST /v1/cas/{caId}/drain` moves the outgoing CA to `expired`,
+   out of the trusted set. It waits until certificates the outgoing key signed
+   have expired, counted from the promote: 5 minutes for the session CA,
+   `sessionlayer.mtls.host-cert-ttl` (1 hour by default) for the host CA,
+   because Gateways present host certificates the old key signed until they
+   expire and ProxyJump clients need the old `@cert-authority` line until then,
+   and no wait for the user-facing CA. An earlier drain is a `409` naming when
+   it is allowed; `{"force": true}` drains at once, for a key believed
+   compromised. Then remove the drained line from nodes and clients.
+
+**Before you upgrade:** a script that rotated a CA and expected the new key to be
+signing must now call `promote` after distributing the key, and `drain` after
+the wait. New audit actions `ca.promote` and `ca.drain`; `ca.rotate` now means a
+rotation began.
+
 ### A key-service signature fails inside the Gateway's deadline
 
 A signature by Azure Key Vault, AWS KMS or Vault could take 45 to 60 seconds to

@@ -128,6 +128,8 @@ class CaLifecycleIT {
 				.block(Duration.ofSeconds(10));
 		assertThat(p384.algorithm()).isEqualTo("ecdsa-p384");
 		assertThat(curveFieldSizeBits(publicKeyOf(p384))).isEqualTo(384);
+		// A rotation stops at incoming, and a kind has one incoming CA at a time.
+		rotationService.promote("host").block(Duration.ofSeconds(10));
 
 		CaConfig again = caConfigService.rotate(p384.id(), "it-actor", null, null, null).block(Duration.ofSeconds(10));
 		assertThat(again.algorithm()).isEqualTo("ecdsa-p384");

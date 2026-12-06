@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 import io.sessionlayer.controlplane.ca.backend.azure.AzureKeyVaultCaProvisioner;
 import io.sessionlayer.controlplane.ca.backend.azure.AzureKeyVaultSignerFactory;
 import io.sessionlayer.controlplane.configapi.CaConfigService;
+import io.sessionlayer.controlplane.configapi.CaRotationStepService;
 import io.sessionlayer.controlplane.data.config.CaConfig;
 import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterial;
@@ -55,6 +56,8 @@ class AzureKeyVaultRotationIT extends AbstractAuthIT {
 	@Autowired
 	private CaConfigService caConfigService;
 	@Autowired
+	private CaRotationStepService rotationSteps;
+	@Autowired
 	private CaConfigRepository caConfigs;
 	@Autowired
 	private CaKeyMaterialRepository caKeyMaterials;
@@ -91,8 +94,10 @@ class AzureKeyVaultRotationIT extends AbstractAuthIT {
 		when(azureFactory.fetchPublicKey(any())).thenReturn(publicKey);
 		UUID id = seedActiveLocalCa();
 
-		CaConfig active = caConfigService.rotate(id, ACTOR, "azure_keyvault",
+		CaConfig incoming = caConfigService.rotate(id, ACTOR, "azure_keyvault",
 				"https://myvault.vault.azure.net/keys/session-ca/" + VERSION, "ecdsa-p256").block();
+		assertThat(incoming.rotationState()).isEqualTo("incoming");
+		CaConfig active = rotationSteps.promote(incoming.id(), ACTOR).block();
 
 		assertThat(active.backend()).isEqualTo("azure_keyvault");
 		assertThat(active.keyReference()).isEqualTo("https://myvault.vault.azure.net/keys/session-ca/" + VERSION);

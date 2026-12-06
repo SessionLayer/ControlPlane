@@ -141,6 +141,13 @@ public class CaConfigService {
 		}).switchIfEmpty(Mono.defer(() -> deleteAndAudit(id, actor, null)));
 	}
 
+	/**
+	 * Begins a rotation of {@code id}'s kind: provisions (or adopts) the new key
+	 * and stores it as the kind's {@code incoming} CA, which is trusted but signs
+	 * nothing. {@link CaRotationStepService#promote} makes it active once the
+	 * operator has distributed it. A kind has at most one incoming CA, so a second
+	 * rotation is refused before any key is provisioned.
+	 */
 	public Mono<CaConfig> rotate(UUID id, String actor, String backend, String keyReference, String algorithm) {
 		return get(id).flatMap(existing -> {
 			String kind = existing.caKind();
@@ -152,29 +159,39 @@ public class CaConfigService {
 			// for a key-service backend and writes nothing, so it has no atomicity need
 			// with the audit record below, and no R2DBC connection sits open across a
 			// call to an external service.
-			return rotation
-					.provisionIncoming(kind, kind + "-" + UUID.randomUUID(), resolvedBackend, resolvedKeyReference,
-							resolvedAlgorithm)
+			return requireNoIncoming(kind)
+					.then(Mono.defer(() -> rotation.provisionIncoming(kind, kind + "-" + UUID.randomUUID(),
+							resolvedBackend, resolvedKeyReference, resolvedAlgorithm)))
 					.onErrorMap(CaRotationService.NoProvisionerForBackend.class,
 							e -> ApiProblemException.conflict(e.getMessage()))
 					.onErrorMap(CaKeyProvisioner.KeyRefused.class, e -> ApiProblemException.conflict(e.getMessage()))
 					.flatMap(provisioned -> {
-						// Atomic: persisting the new key, promoting it, and the audit commit
-						// happen in one transaction (the inner CaRotationService tx joins this
-						// outer one, REQUIRED), so a signing-key rotation can never stand
-						// without its audit record.
-						Mono<CaConfig> rotated = rotation
-								.persistIncoming(provisioned).then(rotation.promote(kind)).then(
-										caConfigs.findByCaKindAndRotationState(kind, ACTIVE))
-								.flatMap(active -> audit.recordChange(actor, active.id().toString(), "ca.rotate",
-										Map.of("kind", kind), existing, active).thenReturn(active));
-						return tx.transactional(rotated)
+						// Atomic: storing the new key and the audit commit happen in one
+						// transaction (the inner CaRotationService tx joins this outer one,
+						// REQUIRED), so a rotation can never begin without its audit record.
+						Mono<CaConfig> begun = rotation.persistIncoming(provisioned)
+								.flatMap(incoming -> audit.recordChange(actor, incoming.id().toString(), "ca.rotate",
+										Map.of("kind", kind), existing, incoming).thenReturn(incoming));
+						return tx.transactional(begun)
 								.onErrorMap(CaRotationService.KeyBacksAnotherKind.class,
 										e -> ApiProblemException.conflict(e.getMessage()))
 								.onErrorMap(DataIntegrityViolationException.class, e -> ApiProblemException
 										.conflict("a concurrent rotation of the '" + kind + "' CA is in progress"));
 					});
 		});
+	}
+
+	/**
+	 * Refuses a rotation while one is pending, naming the incoming CA and both ways
+	 * out. The incoming-per-kind unique index refuses the same race this check
+	 * cannot see.
+	 */
+	private Mono<Void> requireNoIncoming(String kind) {
+		return caConfigs.findByCaKindAndRotationState(kind, "incoming")
+				.flatMap(incoming -> Mono.<Void>error(ApiProblemException.conflict("the '" + kind
+						+ "' kind already has an incoming CA (" + incoming.id() + "): promote it with POST /v1/cas/"
+						+ incoming.id() + "/promote, or abandon the rotation with DELETE /v1/cas/" + incoming.id())))
+				.then();
 	}
 
 	private Mono<Void> deleteAndAudit(UUID id, String actor, CaConfig before) {

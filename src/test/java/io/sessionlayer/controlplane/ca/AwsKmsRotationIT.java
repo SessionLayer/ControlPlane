@@ -9,6 +9,7 @@ import io.sessionlayer.controlplane.ca.backend.aws.LocalKms;
 import io.sessionlayer.controlplane.ca.cert.CertificateProfiles;
 import io.sessionlayer.controlplane.ca.key.SshEcdsaPublicKeys;
 import io.sessionlayer.controlplane.configapi.CaConfigService;
+import io.sessionlayer.controlplane.configapi.CaRotationStepService;
 import io.sessionlayer.controlplane.data.config.CaConfig;
 import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterial;
@@ -47,6 +48,8 @@ class AwsKmsRotationIT extends AbstractAuthIT {
 	@Autowired
 	private CaConfigService caConfigService;
 	@Autowired
+	private CaRotationStepService rotationSteps;
+	@Autowired
 	private CaSignerService signerService;
 	@Autowired
 	private CaConfigRepository caConfigs;
@@ -66,6 +69,12 @@ class AwsKmsRotationIT extends AbstractAuthIT {
 				"local:seed-" + UUID.randomUUID(), "ecdsa-p256").block().id();
 	}
 
+	/** Rotates the session kind onto {@code keyArn} and promotes it. */
+	private void rotateOntoKms(String keyArn) {
+		CaConfig incoming = caConfigService.rotate(seedActiveLocalCa(), ACTOR, "aws_kms", keyArn, "ecdsa-p256").block();
+		rotationSteps.promote(incoming.id(), ACTOR).block();
+	}
+
 	private static ECPublicKey kmsPublicKey(String keyArn) throws Exception {
 		byte[] spki = LocalKms.admin().getPublicKey(request -> request.keyId(keyArn)).publicKey().asByteArray();
 		return (ECPublicKey) KeyFactory.getInstance("EC").generatePublic(new X509EncodedKeySpec(spki));
@@ -82,7 +91,9 @@ class AwsKmsRotationIT extends AbstractAuthIT {
 		String keyArn = LocalKms.createSigningKey();
 		UUID seeded = seedActiveLocalCa();
 
-		CaConfig active = caConfigService.rotate(seeded, ACTOR, "aws_kms", keyArn, "ecdsa-p256").block();
+		CaConfig incoming = caConfigService.rotate(seeded, ACTOR, "aws_kms", keyArn, "ecdsa-p256").block();
+		assertThat(incoming.rotationState()).isEqualTo("incoming");
+		CaConfig active = rotationSteps.promote(incoming.id(), ACTOR).block();
 
 		assertThat(active.backend()).isEqualTo("aws_kms");
 		assertThat(active.keyReference()).isEqualTo(keyArn);
@@ -100,7 +111,7 @@ class AwsKmsRotationIT extends AbstractAuthIT {
 	@Test
 	void theRotatedCaIssuesCertificatesSignedByTheKmsHeldKey() throws Exception {
 		String keyArn = LocalKms.createSigningKey();
-		caConfigService.rotate(seedActiveLocalCa(), ACTOR, "aws_kms", keyArn, "ecdsa-p256").block();
+		rotateOntoKms(keyArn);
 
 		SshCertSigner signer = signerService.activeSigner("session").block(Duration.ofSeconds(10));
 		OpenSshCertificate certificate = signer.signCertificate(
@@ -120,7 +131,7 @@ class AwsKmsRotationIT extends AbstractAuthIT {
 	@Test
 	void aKmsKeyThatStopsSigningNeverDegradesToTheLocalBackend() throws Exception {
 		String keyArn = LocalKms.createSigningKey();
-		caConfigService.rotate(seedActiveLocalCa(), ACTOR, "aws_kms", keyArn, "ecdsa-p256").block();
+		rotateOntoKms(keyArn);
 		// Read before disabling: KMS refuses GetPublicKey on a disabled key too.
 		byte[] adoptedKey = kmsPublicKey(keyArn).getEncoded();
 		LocalKms.disable(keyArn);

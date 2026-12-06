@@ -22,6 +22,7 @@ import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterial;
 import io.sessionlayer.controlplane.web.ApiProblemException;
 import io.sessionlayer.controlplane.web.ApiProblemType;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -297,6 +298,7 @@ class CaConfigServiceValidationTest {
 		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
 		CaRotationService rotation = mock(CaRotationService.class);
 		when(caConfigs.findById(id)).thenReturn(Mono.just(activeSessionCa(id)));
+		when(caConfigs.findByCaKindAndRotationState("session", "incoming")).thenReturn(Mono.empty());
 		when(rotation.provisionIncoming(eq("session"), any(), eq("vault"), eq(VAULT_REFERENCE), eq("ecdsa-p256")))
 				.thenReturn(Mono.error(new CaKeyProvisioner.KeyRefused(
 						"the Vault role ssh-session/roles/session must set allow_user_key_ids=true")));
@@ -326,8 +328,7 @@ class CaConfigServiceValidationTest {
 				.thenReturn(Mono.just(provisioned));
 		when(rotation.persistIncoming(provisioned))
 				.thenReturn(Mono.error(new CaRotationService.KeyBacksAnotherKind("session", "user")));
-		when(rotation.promote("session")).thenReturn(Mono.empty());
-		when(caConfigs.findByCaKindAndRotationState("session", "active")).thenReturn(Mono.just(existing));
+		when(caConfigs.findByCaKindAndRotationState("session", "incoming")).thenReturn(Mono.empty());
 		when(tx.transactional(ArgumentMatchers.<Mono<CaConfig>>any())).thenAnswer(call -> call.getArgument(0));
 
 		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
@@ -352,9 +353,10 @@ class CaConfigServiceValidationTest {
 		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
 		CaRotationService rotation = mock(CaRotationService.class);
 		when(caConfigs.findById(id)).thenReturn(Mono.just(activeSessionCa(id)));
-		// provisionIncoming errors before persistIncoming/promote/audit are ever
-		// reached (flatMap defers, unlike a `.then(...)` argument), so none of those
-		// need stubbing here.
+		when(caConfigs.findByCaKindAndRotationState("session", "incoming")).thenReturn(Mono.empty());
+		// provisionIncoming errors before persistIncoming/audit are ever reached
+		// (flatMap defers, unlike a `.then(...)` argument), so neither needs stubbing
+		// here.
 		when(rotation.provisionIncoming(eq("session"), any(), eq("azure_keyvault"), any(), eq("ecdsa-p256")))
 				.thenReturn(Mono.error(new CaRotationService.NoProvisionerForBackend("azure_keyvault")));
 
@@ -378,27 +380,82 @@ class CaConfigServiceValidationTest {
 		CaConfig incoming = new CaConfig(UUID.randomUUID(), "session-ca-2", "session", "local", "local:x", "ecdsa-p256",
 				"incoming", "default", null, null, null);
 		CaKeyProvisioner.Provisioned provisioned = provisioned(incoming);
-		CaConfig promoted = new CaConfig(incoming.id(), "session-ca-2", "session", "local", "local:x", "ecdsa-p256",
-				"active", "api", 0L, null, null);
 
 		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
 		CaRotationService rotation = mock(CaRotationService.class);
 		AuditEventStore audit = mock(AuditEventStore.class);
 		TransactionalOperator tx = mock(TransactionalOperator.class);
 		when(caConfigs.findById(id)).thenReturn(Mono.just(existing));
+		when(caConfigs.findByCaKindAndRotationState("session", "incoming")).thenReturn(Mono.empty());
 		when(rotation.provisionIncoming(eq("session"), any(), eq("local"), eq("local:x"), eq("ecdsa-p256")))
 				.thenReturn(Mono.just(provisioned));
 		when(rotation.persistIncoming(provisioned)).thenReturn(Mono.just(incoming));
-		when(rotation.promote("session")).thenReturn(Mono.empty());
-		when(caConfigs.findByCaKindAndRotationState("session", "active")).thenReturn(Mono.just(promoted));
 		when(audit.recordChange(any(), any(), any(), any(), any(), any())).thenReturn(Mono.empty());
 		when(tx.transactional(ArgumentMatchers.<Mono<CaConfig>>any())).thenAnswer(call -> call.getArgument(0));
 
 		CaConfig result = new CaConfigService(caConfigs, rotation, null, audit, tx, null, null, null)
 				.rotate(id, ACTOR, null, null, null).block();
 
-		assertThat(result).isEqualTo(promoted);
+		assertThat(result).isEqualTo(incoming);
 		verify(rotation).provisionIncoming(eq("session"), any(), eq("local"), eq("local:x"), eq("ecdsa-p256"));
+	}
+
+	/**
+	 * A rotation stops at {@code incoming}: the new key is trusted but signs
+	 * nothing until the operator promotes it, so nodes can learn it first.
+	 */
+	@Test
+	void rotateStoresTheNewKeyAsIncomingAndPromotesNothing() {
+		UUID id = UUID.randomUUID();
+		CaConfig existing = activeSessionCa(id);
+		CaConfig incoming = new CaConfig(UUID.randomUUID(), "session-ca-2", "session", "local", "local:x", "ecdsa-p256",
+				"incoming", "api", 0L, null, null);
+		CaKeyProvisioner.Provisioned provisioned = provisioned(incoming);
+		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
+		CaRotationService rotation = mock(CaRotationService.class);
+		AuditEventStore audit = mock(AuditEventStore.class);
+		TransactionalOperator tx = mock(TransactionalOperator.class);
+		when(caConfigs.findById(id)).thenReturn(Mono.just(existing));
+		when(caConfigs.findByCaKindAndRotationState("session", "incoming")).thenReturn(Mono.empty());
+		when(rotation.provisionIncoming(eq("session"), any(), eq("local"), eq("local:x"), eq("ecdsa-p256")))
+				.thenReturn(Mono.just(provisioned));
+		when(rotation.persistIncoming(provisioned)).thenReturn(Mono.just(incoming));
+		when(audit.recordChange(any(), any(), any(), any(), any(), any())).thenReturn(Mono.empty());
+		when(tx.transactional(ArgumentMatchers.<Mono<CaConfig>>any())).thenAnswer(call -> call.getArgument(0));
+
+		CaConfig result = new CaConfigService(caConfigs, rotation, null, audit, tx, null, null, null)
+				.rotate(id, ACTOR, null, null, null).block();
+
+		assertThat(result.rotationState()).isEqualTo("incoming");
+		verify(rotation, never()).promote(any());
+		verify(audit).recordChange(ACTOR, incoming.id().toString(), "ca.rotate", Map.of("kind", "session"), existing,
+				incoming);
+	}
+
+	/**
+	 * A kind has at most one incoming CA. A second rotation is refused before any
+	 * key is provisioned, and the refusal names the pending CA and both ways out.
+	 */
+	@Test
+	void rotateRefusesWhileARotationIsPendingBeforeProvisioningAnything() {
+		UUID id = UUID.randomUUID();
+		UUID pendingId = UUID.randomUUID();
+		CaConfig pending = new CaConfig(pendingId, "session-ca-2", "session", "local", "local:x", "ecdsa-p256",
+				"incoming", "api", 0L, null, null);
+		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
+		CaRotationService rotation = mock(CaRotationService.class);
+		when(caConfigs.findById(id)).thenReturn(Mono.just(activeSessionCa(id)));
+		when(caConfigs.findByCaKindAndRotationState("session", "incoming")).thenReturn(Mono.just(pending));
+
+		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
+				() -> new CaConfigService(caConfigs, rotation, null, null, null, null, null, null)
+						.rotate(id, ACTOR, null, null, null).block());
+
+		assertThat(problem).isNotNull();
+		assertThat(problem.type()).isEqualTo(ApiProblemType.CONFLICT);
+		assertThat(problem.getMessage()).contains("/v1/cas/" + pendingId + "/promote")
+				.contains("DELETE /v1/cas/" + pendingId);
+		verifyNoInteractions(rotation);
 	}
 
 	private static CaKeyProvisioner.Provisioned provisioned(CaConfig config) {
@@ -415,8 +472,6 @@ class CaConfigServiceValidationTest {
 		CaConfig incoming = new CaConfig(UUID.randomUUID(), "session-ca-2", "session", "azure_keyvault",
 				newKeyReference, "ecdsa-p256", "incoming", "default", null, null, null);
 		CaKeyProvisioner.Provisioned provisioned = provisioned(incoming);
-		CaConfig promoted = new CaConfig(incoming.id(), "session-ca-2", "session", "azure_keyvault", newKeyReference,
-				"ecdsa-p256", "active", "api", 0L, null, null);
 
 		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
 		CaRotationService rotation = mock(CaRotationService.class);
@@ -426,8 +481,7 @@ class CaConfigServiceValidationTest {
 		when(rotation.provisionIncoming(eq("session"), any(), eq("azure_keyvault"), eq(newKeyReference),
 				eq("ecdsa-p256"))).thenReturn(Mono.just(provisioned));
 		when(rotation.persistIncoming(provisioned)).thenReturn(Mono.just(incoming));
-		when(rotation.promote("session")).thenReturn(Mono.empty());
-		when(caConfigs.findByCaKindAndRotationState("session", "active")).thenReturn(Mono.just(promoted));
+		when(caConfigs.findByCaKindAndRotationState("session", "incoming")).thenReturn(Mono.empty());
 		when(audit.recordChange(any(), any(), any(), any(), any(), any())).thenReturn(Mono.empty());
 		when(tx.transactional(ArgumentMatchers.<Mono<CaConfig>>any())).thenAnswer(call -> call.getArgument(0));
 
