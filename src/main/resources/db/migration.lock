@@ -1,0 +1,5 @@
+# Schema freeze lock (W-61). One line per migration, in version order:
+#   <sha256>  <file>
+# After the freeze a line is never changed or removed; a new migration appends one.
+frozen: false
+85ae75c9907e3a6cd83737212b077ee462240ee31ad5e4921dfa85e6b35a3a33  V1__baseline.sql

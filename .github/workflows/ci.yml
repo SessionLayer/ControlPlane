@@ -36,6 +36,24 @@ jobs:
       - name: Verify vendored contracts match pinned upstream
         run: ./scripts/vendor-contracts.sh --check
 
+      # W-61 (EC-13): after the schema freeze at rc.1, a landed migration is never
+      # edited, reordered or deleted, and a schema change is a new, higher V<n>
+      # migration appended to src/main/resources/db/migration.lock. Until the lock
+      # says `frozen: true` this only reports. On a pull request the lock must
+      # extend the base branch's lock, append-only.
+      - name: Schema freeze (migration.lock)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 -m unittest discover -s scripts/migrations -p 'test_*.py'
+          base=()
+          if [ -n "$BASE_SHA" ] && git fetch -q --no-tags --depth=1 origin "$BASE_SHA" \
+              && git cat-file -e "$BASE_SHA:src/main/resources/db/migration.lock" 2>/dev/null; then
+            git show "$BASE_SHA:src/main/resources/db/migration.lock" > "$RUNNER_TEMP/base-migration.lock"
+            base=(--base-lock "$RUNNER_TEMP/base-migration.lock")
+          fi
+          python3 scripts/migrations/check_migrations.py "${base[@]}"
+
       - name: Set up JDK 25 (Corretto)
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
