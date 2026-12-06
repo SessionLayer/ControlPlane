@@ -42,8 +42,8 @@ class KmsSdkContractIT {
 
 	@BeforeAll
 	static void adoptAKmsKey() {
-		factory = new AwsKmsSignerFactory(LocalStackKms.properties());
-		keyArn = LocalStackKms.createSigningKey();
+		factory = new AwsKmsSignerFactory(LocalKms.properties());
+		keyArn = LocalKms.createSigningKey();
 		key = KmsKeyArn.parse(keyArn, factory.anchor());
 		publicKey = factory.fetchPublicKey(key);
 	}
@@ -61,7 +61,7 @@ class KmsSdkContractIT {
 	 */
 	@Test
 	void getPublicKeyEchoesTheFullArnAndResolvesTheKeyThatSigns() throws Exception {
-		GetPublicKeyResponse response = LocalStackKms.admin().getPublicKey(request -> request.keyId(keyArn));
+		GetPublicKeyResponse response = LocalKms.admin().getPublicKey(request -> request.keyId(keyArn));
 
 		assertThat(response.keyId()).isEqualTo(keyArn);
 		assertThat(response.keySpec()).isEqualTo(KeySpec.ECC_NIST_P256);
@@ -105,7 +105,7 @@ class KmsSdkContractIT {
 		assertThatThrownBy(() -> EcdsaSignatures.fromDer(p1363)).isInstanceOf(IllegalArgumentException.class);
 
 		try (KmsEndpoint endpoint = KmsEndpoint.returningSignature(keyArn, p1363);
-				AwsKmsSignerFactory pointed = new AwsKmsSignerFactory(LocalStackKms.propertiesFor(endpoint.url()))) {
+				AwsKmsSignerFactory pointed = new AwsKmsSignerFactory(LocalKms.propertiesFor(endpoint.url()))) {
 			assertThatThrownBy(() -> pointed.signerFor(key, publicKey).signDigestDer(digest))
 					.isInstanceOf(KmsSigningException.class)
 					.hasMessageContaining("does not verify against the pinned public key");
@@ -120,18 +120,18 @@ class KmsSdkContractIT {
 	 */
 	@Test
 	void aSignatureRealKmsMadeWithAnotherKeyIsRefusedByThePinnedKeyGuard() {
-		KmsKeyArn other = KmsKeyArn.parse(LocalStackKms.createSigningKey(), factory.anchor());
+		KmsKeyArn other = KmsKeyArn.parse(LocalKms.createSigningKey(), factory.anchor());
 
 		KmsSigner signer = factory.signerFor(other, publicKey);
 
 		assertThatThrownBy(() -> signer.signDigestDer(digestOf("wrong-key"))).isInstanceOf(KmsSigningException.class)
 				.hasMessageContaining("does not verify against the pinned public key")
-				.hasMessageContaining(other.redacted()).hasMessageNotContaining(LocalStackKms.ACCOUNT_ID);
+				.hasMessageContaining(other.redacted()).hasMessageNotContaining(LocalKms.ACCOUNT_ID);
 	}
 
 	@Test
 	void anUnreachableKmsFailsClosed() throws Exception {
-		AwsKmsProperties properties = LocalStackKms.propertiesFor(closedEndpoint());
+		AwsKmsProperties properties = LocalKms.propertiesFor(closedEndpoint());
 		properties.setTimeout(Duration.ofSeconds(2));
 
 		try (AwsKmsSignerFactory pointed = new AwsKmsSignerFactory(properties)) {
@@ -142,17 +142,17 @@ class KmsSdkContractIT {
 	}
 
 	/**
-	 * LocalStack's community edition evaluates no IAM policy - a request carrying
-	 * an invalid credential is served exactly as a valid one is - so the rejection
-	 * is the one response here that a local KMS cannot produce. The SDK's own error
-	 * unmarshaller turns the wire form into the {@link KmsException} the guard sees
-	 * in production.
+	 * local-kms evaluates no IAM policy and checks no request signature - a request
+	 * carrying an invalid credential is served exactly as a valid one is - so the
+	 * rejection is the one response here that a local KMS cannot produce. The SDK's
+	 * own error unmarshaller turns the wire form into the {@link KmsException} the
+	 * guard sees in production.
 	 */
 	@Test
 	void aRejectedCredentialFailsClosed() throws Exception {
 		try (KmsEndpoint endpoint = KmsEndpoint.returningError(400, "UnrecognizedClientException",
 				"The security token included in the request is invalid.");
-				AwsKmsSignerFactory pointed = new AwsKmsSignerFactory(LocalStackKms.propertiesFor(endpoint.url()))) {
+				AwsKmsSignerFactory pointed = new AwsKmsSignerFactory(LocalKms.propertiesFor(endpoint.url()))) {
 
 			Throwable thrown = catchThrowable(
 					() -> pointed.signerFor(key, publicKey).signDigestDer(digestOf("credential-rejected")));
@@ -171,28 +171,28 @@ class KmsSdkContractIT {
 	 */
 	@Test
 	void aDisabledKeyFailsClosedWithoutWritingTheAccountIdIntoTheFailure() {
-		KmsKeyArn disabled = KmsKeyArn.parse(LocalStackKms.createSigningKey(), factory.anchor());
+		KmsKeyArn disabled = KmsKeyArn.parse(LocalKms.createSigningKey(), factory.anchor());
 		ECPublicKey pinned = factory.fetchPublicKey(disabled);
-		LocalStackKms.disable(disabled.keyArn());
+		LocalKms.disable(disabled.keyArn());
 
 		Throwable thrown = catchThrowable(
 				() -> factory.signerFor(disabled, pinned).signDigestDer(digestOf("key-disabled")));
 
 		assertThat(thrown).isInstanceOf(KmsSigningException.class).hasMessageContaining(disabled.redacted())
 				.hasCauseInstanceOf(DisabledException.class);
-		assertThat(thrown.getCause()).hasMessageContaining(LocalStackKms.ACCOUNT_ID);
-		assertThat(thrown.getMessage()).doesNotContain(LocalStackKms.ACCOUNT_ID);
+		assertThat(thrown.getCause()).hasMessageContaining(LocalKms.ACCOUNT_ID);
+		assertThat(thrown.getMessage()).doesNotContain(LocalKms.ACCOUNT_ID);
 	}
 
 	@Test
 	void aKeyPendingDeletionFailsClosed() {
-		KmsKeyArn doomed = KmsKeyArn.parse(LocalStackKms.createSigningKey(), factory.anchor());
+		KmsKeyArn doomed = KmsKeyArn.parse(LocalKms.createSigningKey(), factory.anchor());
 		ECPublicKey pinned = factory.fetchPublicKey(doomed);
-		LocalStackKms.scheduleDeletion(doomed.keyArn());
+		LocalKms.scheduleDeletion(doomed.keyArn());
 
 		assertThatThrownBy(() -> factory.signerFor(doomed, pinned).signDigestDer(digestOf("key-pending-deletion")))
 				.isInstanceOf(KmsSigningException.class).hasMessageContaining(doomed.redacted())
-				.hasCauseInstanceOf(KmsInvalidStateException.class).hasMessageNotContaining(LocalStackKms.ACCOUNT_ID);
+				.hasCauseInstanceOf(KmsInvalidStateException.class).hasMessageNotContaining(LocalKms.ACCOUNT_ID);
 	}
 
 	/**
@@ -200,17 +200,16 @@ class KmsSdkContractIT {
 	 * {@code ECDSA_SHA_384}. Reaching this at all means the key behind an adopted
 	 * ARN changed shape after adoption refused that shape, so what is under test is
 	 * that no signature comes back - which holds whether the service refuses the
-	 * algorithm or answers with one the pinned key cannot verify. Against
-	 * LocalStack it is the second: it signs and reports {@code ECDSA_SHA_256}
-	 * regardless, so here the pinned-key verification is the guard that fires.
+	 * algorithm or answers with one the pinned key cannot verify. local-kms, like
+	 * AWS, does the first: it refuses with {@code InvalidKeyUsageException}.
 	 */
 	@Test
 	void signingWithAnAlgorithmTheKeyDoesNotOfferFailsClosed() {
-		KmsKeyArn p384 = KmsKeyArn.parse(LocalStackKms.createKey(KeySpec.ECC_NIST_P384), factory.anchor());
+		KmsKeyArn p384 = KmsKeyArn.parse(LocalKms.createKey(KeySpec.ECC_NIST_P384), factory.anchor());
 
 		assertThatThrownBy(() -> factory.signerFor(p384, publicKey).signDigestDer(digestOf("wrong-algorithm")))
 				.isInstanceOf(KmsSigningException.class).hasMessageContaining(p384.redacted())
-				.hasMessageNotContaining(LocalStackKms.ACCOUNT_ID);
+				.hasMessageNotContaining(LocalKms.ACCOUNT_ID);
 	}
 
 	/**
@@ -224,7 +223,7 @@ class KmsSdkContractIT {
 		byte[] truncated = Arrays.copyOf(der, der.length - 8);
 
 		try (KmsEndpoint endpoint = KmsEndpoint.returningSignature(keyArn, truncated);
-				AwsKmsSignerFactory pointed = new AwsKmsSignerFactory(LocalStackKms.propertiesFor(endpoint.url()))) {
+				AwsKmsSignerFactory pointed = new AwsKmsSignerFactory(LocalKms.propertiesFor(endpoint.url()))) {
 			assertThatThrownBy(() -> pointed.signerFor(key, publicKey).signDigestDer(digest))
 					.isInstanceOf(KmsSigningException.class)
 					.hasMessageContaining("does not verify against the pinned public key");
@@ -239,9 +238,9 @@ class KmsSdkContractIT {
 	 */
 	@Test
 	void aRefusedSignatureLeavesTheCaBackendWithNothingToNormalize() {
-		KmsKeyArn disabled = KmsKeyArn.parse(LocalStackKms.createSigningKey(), factory.anchor());
+		KmsKeyArn disabled = KmsKeyArn.parse(LocalKms.createSigningKey(), factory.anchor());
 		ECPublicKey pinned = factory.fetchPublicKey(disabled);
-		LocalStackKms.disable(disabled.keyArn());
+		LocalKms.disable(disabled.keyArn());
 		KmsCaBackend backend = new KmsCaBackend(CaKeyType.ECDSA_NISTP256, factory.signerFor(disabled, pinned));
 
 		assertThatThrownBy(() -> backend.sign("to-be-signed".getBytes(StandardCharsets.UTF_8)))
@@ -250,7 +249,7 @@ class KmsSdkContractIT {
 
 	@Test
 	void theProvisionerAdoptsARealKmsKeyAndPersistsNoPrivateMaterial() {
-		String arn = LocalStackKms.createSigningKey();
+		String arn = LocalKms.createSigningKey();
 
 		CaKeyProvisioner.Provisioned provisioned = new AwsKmsCaProvisioner(factory)
 				.provision(new CaKeyProvisioner.Request("session", "session-ca-kms", "active", arn, "ecdsa-p256"));
@@ -267,19 +266,19 @@ class KmsSdkContractIT {
 
 	@Test
 	void theProvisionerRefusesAKeyThatCannotProduceEcdsaSha256() {
-		KmsKeyArn rsa = KmsKeyArn.parse(LocalStackKms.createKey(KeySpec.RSA_2048), factory.anchor());
+		KmsKeyArn rsa = KmsKeyArn.parse(LocalKms.createKey(KeySpec.RSA_2048), factory.anchor());
 
 		assertThatThrownBy(() -> factory.fetchPublicKey(rsa)).isInstanceOf(IllegalStateException.class)
 				.hasMessageContaining("not ECC_NIST_P256").hasMessageContaining(rsa.redacted())
-				.hasMessageNotContaining(LocalStackKms.ACCOUNT_ID);
+				.hasMessageNotContaining(LocalKms.ACCOUNT_ID);
 	}
 
 	@Test
 	void anAliasIsRefusedEvenThoughKmsWouldServeIt() {
-		String arn = LocalStackKms.createSigningKey();
-		String alias = LocalStackKms.createAlias(arn);
+		String arn = LocalKms.createSigningKey();
+		String alias = LocalKms.createAlias(arn);
 
-		assertThat(LocalStackKms.admin().getPublicKey(request -> request.keyId(alias)).keyId()).isEqualTo(arn);
+		assertThat(LocalKms.admin().getPublicKey(request -> request.keyId(alias)).keyId()).isEqualTo(arn);
 
 		assertThatThrownBy(() -> new AwsKmsCaProvisioner(factory)
 				.provision(new CaKeyProvisioner.Request("session", "session-ca-alias", "active", alias, "ecdsa-p256")))

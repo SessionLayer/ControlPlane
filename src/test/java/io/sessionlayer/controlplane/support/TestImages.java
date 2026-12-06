@@ -23,6 +23,11 @@ public final class TestImages {
 	 */
 	public static final String SEAWEEDFS = "chrislusf/seaweedfs@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d";
 
+	/**
+	 * {@code nsmithuk/local-kms:3}: the KMS the {@code aws_kms} tests run against.
+	 */
+	public static final String LOCAL_KMS = "nsmithuk/local-kms@sha256:360d7377b6f3687c89a622236791e4fa3f7316366267b437829edbdfa8a5fc60";
+
 	private TestImages() {
 	}
 }

@@ -1,8 +1,11 @@
 package io.sessionlayer.controlplane.ca.backend.aws;
 
+import io.sessionlayer.controlplane.support.TestImages;
 import java.net.URI;
 import java.util.UUID;
-import org.testcontainers.localstack.LocalStackContainer;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.utility.DockerImageName;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
@@ -12,39 +15,48 @@ import software.amazon.awssdk.services.kms.model.KeySpec;
 import software.amazon.awssdk.services.kms.model.KeyUsageType;
 
 /**
- * The local KMS the {@code aws_kms} integration tests run against. LocalStack's
- * KMS generates real asymmetric keys and produces real ECDSA signatures over
+ * The local KMS the {@code aws_kms} integration tests run against: local-kms,
+ * which generates real asymmetric keys and produces real ECDSA signatures over
  * the real AWS protocol, so those tests exercise the genuine SDK path - SigV4
  * request signing, endpoint resolution, the credential chain, DER response
  * handling - rather than a double of the {@link KmsSigner} seam.
  *
  * <p>
- * Three fidelity gaps matter when reading a test that works around one. The
- * community edition evaluates no IAM policy, so a request carrying invalid
- * credentials is served exactly as a valid one is and a rejected credential
- * cannot originate here. Its {@code GetPublicKey} answers for a disabled key,
- * where AWS raises {@code DisabledException}. And it signs a P-384 key under
- * {@code ECDSA_SHA_256} and reports the result as {@code ECDSA_SHA_256}, where
- * AWS accepts only an algorithm the key's own {@code SigningAlgorithms} lists.
- * Everything the tests do rely on matches AWS: a DER {@code SEQUENCE} from
- * {@code Sign}, the full key ARN echoed as {@code KeyId} by both {@code Sign}
- * and {@code GetPublicKey}, {@code DisabledException} for a disabled key,
- * {@code KMSInvalidStateException} for one pending deletion, and alias
- * resolution.
+ * One fidelity gap matters when reading a test that works around it: local-kms
+ * evaluates no IAM policy and checks no request signature, so a request
+ * carrying invalid credentials is served exactly as a valid one is and a
+ * rejected credential cannot originate here. Everything the tests do rely on
+ * matches AWS: a DER {@code SEQUENCE} from {@code Sign} over a
+ * {@code DIGEST}-type message, the full key ARN echoed as {@code KeyId} by both
+ * {@code Sign} and {@code GetPublicKey}, {@code KeySpec} and
+ * {@code SigningAlgorithms} in {@code GetPublicKey}, {@code DisabledException}
+ * for a disabled key (from {@code GetPublicKey} as well as {@code Sign}),
+ * {@code KMSInvalidStateException} for one pending deletion,
+ * {@code InvalidKeyUsageException} for an algorithm the key does not offer, and
+ * alias resolution.
  */
-public final class LocalStackKms {
+public final class LocalKms {
 
-	/** Every ARN LocalStack issues is under this account. */
+	/** Every ARN this KMS issues is under this account. */
 	public static final String ACCOUNT_ID = "000000000000";
 
+	private static final String REGION = "us-east-1";
+	private static final int PORT = 8080;
+
+	// local-kms checks no signature, so any credential will do; these only have to
+	// be present for the SDK to sign at all.
+	private static final String ACCESS_KEY = "test";
+	private static final String SECRET_KEY = "test";
+
 	@SuppressWarnings("resource")
-	private static final LocalStackContainer CONTAINER = new LocalStackContainer("localstack/localstack:4")
-			.withServices("kms")
-			// Left to itself LocalStack resolves api.localstack.cloud and starts its own
-			// DNS server during boot. On a host that cannot reach either, readiness goes
-			// from seconds to minutes and presents as a hung container rather than as a
-			// name-resolution failure.
-			.withEnv("DNS_ADDRESS", "0").withEnv("SKIP_SSL_CERT_DOWNLOAD", "1").withEnv("DISABLE_EVENTS", "1");
+	private static final GenericContainer<?> CONTAINER = new GenericContainer<>(
+			DockerImageName.parse(TestImages.LOCAL_KMS))
+			// The image defaults to account 111122223333 and eu-west-2. The account has
+			// to differ from the foreign one AwsKmsRotationIT names, and the region has
+			// to be the one the clients below sign for, since ARNs carry both.
+			.withEnv("KMS_ACCOUNT_ID", ACCOUNT_ID).withEnv("KMS_REGION", REGION).withExposedPorts(PORT)
+			// Any request reaching the server gets an answer; a GET is refused as 405.
+			.waitingFor(Wait.forHttp("/").forPort(PORT).forStatusCode(405));
 
 	private static final KmsClient ADMIN;
 
@@ -52,25 +64,23 @@ public final class LocalStackKms {
 		CONTAINER.start();
 		// AwsKmsSignerFactory builds a DefaultCredentialsProvider and exposes no seam
 		// for credentials, deliberately. System properties are that chain's first
-		// link, so this is how the container's credentials reach the production
+		// link, so this is how the fixture's credentials reach the production
 		// factory: through the real chain rather than around it.
-		System.setProperty("aws.accessKeyId", CONTAINER.getAccessKey());
-		System.setProperty("aws.secretAccessKey", CONTAINER.getSecretKey());
-		ADMIN = KmsClient.builder().region(Region.of(CONTAINER.getRegion())).endpointOverride(CONTAINER.getEndpoint())
-				.credentialsProvider(StaticCredentialsProvider
-						.create(AwsBasicCredentials.create(CONTAINER.getAccessKey(), CONTAINER.getSecretKey())))
-				.build();
+		System.setProperty("aws.accessKeyId", ACCESS_KEY);
+		System.setProperty("aws.secretAccessKey", SECRET_KEY);
+		ADMIN = KmsClient.builder().region(Region.of(REGION)).endpointOverride(endpoint()).credentialsProvider(
+				StaticCredentialsProvider.create(AwsBasicCredentials.create(ACCESS_KEY, SECRET_KEY))).build();
 	}
 
-	private LocalStackKms() {
+	private LocalKms() {
 	}
 
 	public static URI endpoint() {
-		return CONTAINER.getEndpoint();
+		return URI.create("http://" + CONTAINER.getHost() + ":" + CONTAINER.getMappedPort(PORT));
 	}
 
 	public static String region() {
-		return CONTAINER.getRegion();
+		return REGION;
 	}
 
 	/**

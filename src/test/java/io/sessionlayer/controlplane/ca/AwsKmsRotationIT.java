@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.sessionlayer.controlplane.ca.backend.aws.AwsKmsSigner.KmsSigningException;
-import io.sessionlayer.controlplane.ca.backend.aws.LocalStackKms;
+import io.sessionlayer.controlplane.ca.backend.aws.LocalKms;
 import io.sessionlayer.controlplane.ca.cert.CertificateProfiles;
 import io.sessionlayer.controlplane.ca.key.SshEcdsaPublicKeys;
 import io.sessionlayer.controlplane.configapi.CaConfigService;
@@ -37,9 +37,9 @@ class AwsKmsRotationIT extends AbstractAuthIT {
 	@DynamicPropertySource
 	static void kms(DynamicPropertyRegistry registry) {
 		registry.add("sessionlayer.ca.aws.enabled", () -> "true");
-		registry.add("sessionlayer.ca.aws.region", LocalStackKms::region);
-		registry.add("sessionlayer.ca.aws.account-id", () -> LocalStackKms.ACCOUNT_ID);
-		registry.add("sessionlayer.ca.aws.endpoint-override", () -> LocalStackKms.endpoint().toString());
+		registry.add("sessionlayer.ca.aws.region", LocalKms::region);
+		registry.add("sessionlayer.ca.aws.account-id", () -> LocalKms.ACCOUNT_ID);
+		registry.add("sessionlayer.ca.aws.endpoint-override", () -> LocalKms.endpoint().toString());
 		registry.add("sessionlayer.ca.aws.allow-endpoint-override", () -> "true");
 		registry.add("sessionlayer.ca.aws.allow-insecure-endpoint", () -> "true");
 	}
@@ -67,7 +67,7 @@ class AwsKmsRotationIT extends AbstractAuthIT {
 	}
 
 	private static ECPublicKey kmsPublicKey(String keyArn) throws Exception {
-		byte[] spki = LocalStackKms.admin().getPublicKey(request -> request.keyId(keyArn)).publicKey().asByteArray();
+		byte[] spki = LocalKms.admin().getPublicKey(request -> request.keyId(keyArn)).publicKey().asByteArray();
 		return (ECPublicKey) KeyFactory.getInstance("EC").generatePublic(new X509EncodedKeySpec(spki));
 	}
 
@@ -79,7 +79,7 @@ class AwsKmsRotationIT extends AbstractAuthIT {
 
 	@Test
 	void rotatingOntoAwsKmsAdoptsTheRealKeyAndStoresNoPrivateMaterial() throws Exception {
-		String keyArn = LocalStackKms.createSigningKey();
+		String keyArn = LocalKms.createSigningKey();
 		UUID seeded = seedActiveLocalCa();
 
 		CaConfig active = caConfigService.rotate(seeded, ACTOR, "aws_kms", keyArn, "ecdsa-p256").block();
@@ -99,7 +99,7 @@ class AwsKmsRotationIT extends AbstractAuthIT {
 
 	@Test
 	void theRotatedCaIssuesCertificatesSignedByTheKmsHeldKey() throws Exception {
-		String keyArn = LocalStackKms.createSigningKey();
+		String keyArn = LocalKms.createSigningKey();
 		caConfigService.rotate(seedActiveLocalCa(), ACTOR, "aws_kms", keyArn, "ecdsa-p256").block();
 
 		SshCertSigner signer = signerService.activeSigner("session").block(Duration.ofSeconds(10));
@@ -119,14 +119,15 @@ class AwsKmsRotationIT extends AbstractAuthIT {
 	 */
 	@Test
 	void aKmsKeyThatStopsSigningNeverDegradesToTheLocalBackend() throws Exception {
-		String keyArn = LocalStackKms.createSigningKey();
+		String keyArn = LocalKms.createSigningKey();
 		caConfigService.rotate(seedActiveLocalCa(), ACTOR, "aws_kms", keyArn, "ecdsa-p256").block();
-		LocalStackKms.disable(keyArn);
+		// Read before disabling: KMS refuses GetPublicKey on a disabled key too.
+		byte[] adoptedKey = kmsPublicKey(keyArn).getEncoded();
+		LocalKms.disable(keyArn);
 
 		SshCertSigner signer = signerService.activeSigner("session").block(Duration.ofSeconds(10));
 
-		assertThat(SshEcdsaPublicKeys.parse(signer.caPublicKeyBlob()).getEncoded())
-				.isEqualTo(kmsPublicKey(keyArn).getEncoded());
+		assertThat(SshEcdsaPublicKeys.parse(signer.caPublicKeyBlob()).getEncoded()).isEqualTo(adoptedKey);
 		Throwable thrown = catchThrowable(() -> signer.signCertificate(
 				new CertificateRequest(subjectKey(), CertificateProfiles.innerLegSessionCert("sess-kms-down",
 						"alice@corp", "deploy", "10.0.0.0/8", Set.of("shell"), 8L, Instant.now()))));
@@ -136,7 +137,7 @@ class AwsKmsRotationIT extends AbstractAuthIT {
 
 	@Test
 	void anAliasReferenceIsRefusedAtRotationAndWritesNothing() {
-		String alias = LocalStackKms.createAlias(LocalStackKms.createSigningKey());
+		String alias = LocalKms.createAlias(LocalKms.createSigningKey());
 		UUID seeded = seedActiveLocalCa();
 		long before = caConfigs.count().block();
 
@@ -151,8 +152,7 @@ class AwsKmsRotationIT extends AbstractAuthIT {
 
 	@Test
 	void anArnInAnotherAccountIsRefusedAtRotationAndWritesNothing() {
-		String foreign = "arn:aws:kms:" + LocalStackKms.region()
-				+ ":111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab";
+		String foreign = "arn:aws:kms:" + LocalKms.region() + ":111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab";
 		UUID seeded = seedActiveLocalCa();
 		long before = caConfigs.count().block();
 
