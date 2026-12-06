@@ -9,7 +9,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 public abstract class AbstractAuthIT {
 
 	@SuppressWarnings("resource")
-	protected static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
+	protected static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(TestImages.POSTGRES)
 			.withDatabaseName("sessionlayer").withUsername("sessionlayer").withPassword("sessionlayer");
 
 	static {

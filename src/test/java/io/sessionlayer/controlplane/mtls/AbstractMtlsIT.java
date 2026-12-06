@@ -23,6 +23,7 @@ import io.sessionlayer.controlplane.grpc.v1.SessionSigningGrpc;
 import io.sessionlayer.controlplane.grpc.v1.SignContext;
 import io.sessionlayer.controlplane.grpc.v1.SignSessionCertificateRequest;
 import io.sessionlayer.controlplane.grpc.v1.SignSessionCertificateResponse;
+import io.sessionlayer.controlplane.support.TestImages;
 import java.math.BigInteger;
 import java.security.KeyPair;
 import java.security.PublicKey;
@@ -42,7 +43,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 abstract class AbstractMtlsIT {
 
 	@SuppressWarnings("resource") // shared singleton; stopped by Ryuk at JVM exit
-	static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
+	static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(TestImages.POSTGRES)
 			.withDatabaseName("sessionlayer").withUsername("sessionlayer").withPassword("sessionlayer");
 
 	static {

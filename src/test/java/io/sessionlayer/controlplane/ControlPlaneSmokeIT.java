@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.support.TestImages;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
@@ -20,7 +21,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
 		// Ephemeral mTLS gRPC port: the full production boot (incl. the mTLS server) is
 		// exercised, but on an OS-assigned port so cached test contexts never clash on
-		// :9090. The WORM health contributor is disabled here (no MinIO in this smoke
+		// :9090. The WORM health contributor is disabled here (no store in this smoke
 		// context) so the root /actuator/health reflects the real Postgres wiring, not
 		// an
 		// (expected) unreachable store; the indicator's verdict is unit-tested
@@ -29,7 +30,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 class ControlPlaneSmokeIT {
 
 	@Container
-	static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
+	static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(TestImages.POSTGRES)
 			.withDatabaseName("sessionlayer").withUsername("sessionlayer").withPassword("sessionlayer");
 
 	@DynamicPropertySource

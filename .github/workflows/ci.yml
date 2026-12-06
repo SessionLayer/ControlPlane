@@ -9,6 +9,11 @@ name: ci
 on:
   push:
   pull_request:
+  # Nightly, so main is re-checked without a commit: a newly published
+  # advisory fails the dependency audit, and a test image that stops pulling
+  # fails the integration tests, the day it happens rather than on the next PR.
+  schedule:
+    - cron: '23 3 * * *'
 
 permissions:
   contents: read
@@ -59,6 +64,21 @@ jobs:
 
       - name: Contract lint (buf + redocly)
         run: ./contracts/lint.sh
+
+      # Known-vulnerability audit of the full Maven dependency tree: OSV-Scanner
+      # resolves pom.xml transitively (parent, imported BOMs, every scope) from
+      # Maven Central and fails on any OSV advisory. It runs even when an earlier
+      # step failed, so a red build still reports both verdicts. An accepted
+      # finding belongs in osv-scanner.toml with a reason, never in a flag here.
+      - name: Dependency audit (OSV-Scanner)
+        if: ${{ !cancelled() }}
+        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        with:
+          scan-args: |-
+            scan
+            source
+            --lockfile=pom.xml
+            --data-source=native
 
   image:
     runs-on: ubuntu-latest

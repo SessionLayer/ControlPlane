@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.data;
 
 import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactoryOptions;
+import io.sessionlayer.controlplane.support.TestImages;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -12,7 +13,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 abstract class AbstractDataIT {
 
 	@SuppressWarnings("resource") // shared singleton; stopped by Ryuk at JVM exit, not per-class
-	static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
+	static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(TestImages.POSTGRES)
 			.withDatabaseName("sessionlayer").withUsername("sessionlayer").withPassword("sessionlayer");
 
 	static {
