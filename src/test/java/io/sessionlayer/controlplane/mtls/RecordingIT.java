@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.grpc.ManagedChannel;
 import io.grpc.StatusRuntimeException;
 import io.netty.handler.ssl.SslContext;
+import io.sessionlayer.controlplane.audit.AuditChainVerifier;
 import io.sessionlayer.controlplane.data.config.DpRule;
 import io.sessionlayer.controlplane.data.config.DpRuleRepository;
 import io.sessionlayer.controlplane.data.config.OperatorSettings;
@@ -274,6 +275,95 @@ class RecordingIT extends AbstractMtlsIT {
 		AuditEvent sftp = events.stream().filter(e -> e.action().equals("sftp.write")).findFirst().orElseThrow();
 		assertThat(sftp.detail().get("path").asString()).isEqualTo("/etc/app.conf");
 		assertThat(sftp.detail().get("direction").asString()).isEqualTo("upload");
+		// Nothing was left out, so the finalize event claims no omission.
+		AuditEvent finalized = events.stream().filter(e -> e.action().equals("recording.finalize")).findFirst()
+				.orElseThrow();
+		assertThat(finalized.detail().has("sftp_audit_omitted")).isFalse();
+		assertThat(finalized.detail().has("tunnel_audit_omitted")).isFalse();
+	}
+
+	// W-44: a busy SFTP session's finalize used to exceed the 64 KiB inbound cap,
+	// so the gRPC layer refused it before the CP ever saw it and the recording
+	// stayed non-terminal with no file-transfer audit at all.
+	@Test
+	void aFinalizeWithAThousandFileTransfersFitsAndRecordsWhatTheGatewayLeftOut() {
+		configureCustomerKey("kms://customer-1", "governance");
+		String identity = "oscar-" + unique();
+		UUID nodeId = seedProdNode();
+		seedAllow(identity, List.of("deploy"), List.of("shell", "sftp"));
+		EnrolledGateway gateway = enroll("gw-bulk-" + unique());
+		UUID sessionId = UUID.randomUUID();
+		AuthorizeResponse authz = authorize(gateway, identity, nodeId, "deploy", "10.0.0.5", sessionId);
+		BeginRecordingResponse begin = beginRecording(gateway, authz.getRecordingToken());
+
+		FinalizeRecordingRequest.Builder builder = FinalizeRecordingRequest.newBuilder()
+				.setRecordingId(begin.getRecordingId()).setStatus(RecordingStatus.RECORDING_STATUS_FINALIZED)
+				.setHashChainHead("sha256:" + "a".repeat(64)).setContentDigest("sha256:" + "b".repeat(64))
+				.setByteLen(1 << 20).setSftpAuditOmitted(17).setTunnelAuditOmitted(3);
+		for (int i = 0; i < 1000; i++) {
+			builder.addSftpAudit(FileTransferAudit.newBuilder().setOperation("write")
+					.setPath(String.format("/srv/releases/2026-12-06/build-%04d/artifact.tar.gz", i))
+					.setDirection("upload").setSize(4096L + i).setSha256(String.format("sha256:%064x", i)).build());
+		}
+		FinalizeRecordingRequest finalize = builder.build();
+		assertThat(finalize.getSerializedSize()).isGreaterThan(2 * 64 * 1024).isLessThan(4 * 1024 * 1024);
+
+		assertThat(finalizeRecording(gateway, finalize).getStatus())
+				.isEqualTo(RecordingStatus.RECORDING_STATUS_FINALIZED);
+
+		assertThat(recordings.findBySessionId(sessionId).block().status()).isEqualTo("finalized");
+		List<AuditEvent> events = audits.findBySessionId(sessionId).collectList().block();
+		assertThat(events.stream().filter(e -> e.action().equals("sftp.write")).count()).isEqualTo(1000L);
+		AuditEvent finalized = events.stream().filter(e -> e.action().equals("recording.finalize")).findFirst()
+				.orElseThrow();
+		assertThat(finalized.detail().get("sftp_audit_omitted").asString()).isEqualTo("17");
+		assertThat(finalized.detail().get("tunnel_audit_omitted").asString()).isEqualTo("3");
+	}
+
+	// The contract's bound: 4096 file-transfer and 4096 tunnel entries. The Gateway
+	// gives FinalizeRecording a 10 s deadline and retries the whole call on expiry,
+	// and a call that overruns rolls back, so the finalize must complete in one
+	// attempt inside it - with every row on one valid chain, in capture order.
+	@Test
+	void aFinalizeAtTheContractBoundCompletesInsideTheGatewayDeadline() {
+		configureCustomerKey("kms://customer-1", "governance");
+		String identity = "peter-" + unique();
+		UUID nodeId = seedProdNode();
+		seedAllow(identity, List.of("deploy"), List.of("shell", "sftp", "port_forward_local"));
+		EnrolledGateway gateway = enroll("gw-bound-" + unique());
+		UUID sessionId = UUID.randomUUID();
+		AuthorizeResponse authz = authorize(gateway, identity, nodeId, "deploy", "10.0.0.5", sessionId);
+		BeginRecordingResponse begin = beginRecording(gateway, authz.getRecordingToken());
+
+		FinalizeRecordingRequest.Builder builder = FinalizeRecordingRequest.newBuilder()
+				.setRecordingId(begin.getRecordingId()).setStatus(RecordingStatus.RECORDING_STATUS_FINALIZED)
+				.setHashChainHead("sha256:" + "a".repeat(64)).setContentDigest("sha256:" + "b".repeat(64))
+				.setByteLen(1 << 24);
+		for (int i = 0; i < 4096; i++) {
+			builder.addSftpAudit(FileTransferAudit.newBuilder().setOperation("write")
+					.setPath(String.format("/srv/releases/build-%04d/artifact.tar.gz", i)).setDirection("upload")
+					.setSize(4096L + i).setSha256(String.format("sha256:%064x", i)).build());
+			builder.addTunnelAudit(TunnelAudit.newBuilder().setCapability("port_forward_local").setDirection("local")
+					.setTarget(String.format("db-%04d.internal:5432", i)).setBytesIn(2048).setBytesOut(512)
+					.setDurationSeconds(30).build());
+		}
+		FinalizeRecordingRequest finalize = builder.build();
+		assertThat(finalize.getSerializedSize()).isLessThan(4 * 1024 * 1024);
+
+		FinalizeRecordingResponse response = onChannel(gateway, channel -> RecordingGrpc.newBlockingStub(channel)
+				.withDeadlineAfter(10, java.util.concurrent.TimeUnit.SECONDS).finalizeRecording(finalize));
+		assertThat(response.getStatus()).isEqualTo(RecordingStatus.RECORDING_STATUS_FINALIZED);
+
+		List<AuditEvent> events = audits.findBySessionId(sessionId).collectList().block().stream()
+				.sorted(java.util.Comparator.comparing(AuditEvent::seq)).toList();
+		List<String> transfers = events.stream().filter(e -> e.action().equals("sftp.write")).map(AuditEvent::subject)
+				.toList();
+		List<String> tunnels = events.stream().filter(e -> e.action().equals("port_forward.closed"))
+				.map(AuditEvent::subject).toList();
+		assertThat(transfers).hasSize(4096).first().isEqualTo("/srv/releases/build-0000/artifact.tar.gz");
+		assertThat(transfers).isEqualTo(finalize.getSftpAuditList().stream().map(FileTransferAudit::getPath).toList());
+		assertThat(tunnels).isEqualTo(finalize.getTunnelAuditList().stream().map(TunnelAudit::getTarget).toList());
+		assertThat(AuditChainVerifier.verify(audits.findChainOrdered().collectList().block()).valid()).isTrue();
 	}
 
 	// Tunnel audit rows are metadata-only; a capability outside the forwarding

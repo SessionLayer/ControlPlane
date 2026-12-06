@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.JsonNode;
 
@@ -16,6 +17,16 @@ public interface AuditEventStore {
 	}
 
 	Mono<Void> record(AuditRecord record);
+
+	/**
+	 * Append the records as one contiguous run of the chain, in list order: the
+	 * same rows and links that one {@link #record(AuditRecord)} per element would
+	 * write, for a caller that writes thousands at once (a FinalizeRecording's
+	 * audit lists). An implementation may do it in far fewer round trips.
+	 */
+	default Mono<Void> recordAll(List<AuditRecord> records) {
+		return Flux.fromIterable(records).concatMap(this::record).then();
+	}
 
 	/**
 	 * Append a config-change event capturing before/after state. The two objects

@@ -59,7 +59,7 @@ class RecordingFinalizeRetryTest {
 				sshSessions, sessionLeases, recordings, nodes, worm, audit, tx);
 
 		StepVerifier.create(
-				service.finalizeRecording(gatewayId, recordingId, "finalized", null, null, null, 42, null, null))
+				service.finalizeRecording(gatewayId, recordingId, "finalized", null, null, null, 42, null, null, 0, 0))
 				.expectNext("finalized").verifyComplete();
 
 		verify(sshSessions, times(1)).save(any(SshSession.class));
