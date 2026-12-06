@@ -121,17 +121,15 @@ class ConfigRepositoryCrudIT extends AbstractDataIT {
 
 	@Test
 	void breakglassPolicyCrud() {
-		var bg = breakglassPolicies
-				.save(BreakglassPolicy.create("bg-default", true, "pagerduty://sev1", true, "fido2", "api")).block();
+		var bg = breakglassPolicies.save(BreakglassPolicy.create("bg-default", "api")).block();
 		assertThat(bg).isNotNull();
-		assertThat(bg.recordingStrict()).isTrue();
-		assertThat(bg.authPath()).isEqualTo("fido2");
+		assertThat(breakglassPolicies.findByName("bg-default").block().id()).isEqualTo(bg.id());
 	}
 
 	@Test
 	void serviceAccountCrud() {
 		var sa = serviceAccounts
-				.save(ServiceAccount.create("ci-runner", "CI deploy bot", "private_key_jwt", "jwks://ref", 900, "api"))
+				.save(ServiceAccount.create("ci-runner", "CI deploy bot", "private_key_jwt", "jwks://ref", "api"))
 				.block();
 		assertThat(sa).isNotNull();
 		assertThat(serviceAccounts.findByName("ci-runner").block().authMethod()).isEqualTo("private_key_jwt");

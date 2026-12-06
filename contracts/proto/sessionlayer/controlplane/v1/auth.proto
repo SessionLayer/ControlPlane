@@ -101,6 +101,9 @@ message ResolvedIdentity {
   // May be empty (e.g. device flow, where RBAC alone decides the logins).
   repeated string principals = 3;
 
+  // Not set by the Control Plane: group membership for SSH authorization is the
+  // Control Plane's own per-identity snapshot, never a list that travels through
+  // the Gateway. Kept so the field number is never reused.
   repeated string groups = 4;
 }
 

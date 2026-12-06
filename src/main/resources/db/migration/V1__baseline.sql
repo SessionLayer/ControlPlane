@@ -184,15 +184,28 @@ BEGIN
         OR NEW.encryption_key_ref IS DISTINCT FROM OLD.encryption_key_ref
         OR (OLD.hash_chain_head IS NOT NULL AND NEW.hash_chain_head IS DISTINCT FROM OLD.hash_chain_head)
         OR (OLD.content_digest IS NOT NULL AND NEW.content_digest IS DISTINCT FROM OLD.content_digest)
-        OR (OLD.object_version_id IS NOT NULL AND NEW.object_version_id IS DISTINCT FROM OLD.object_version_id) THEN
-        RAISE EXCEPTION 'recording_ref provenance (session_id/object_key/encryption_key_ref/hash_chain_head/content_digest/object_version_id) is write-once'
+        OR (OLD.object_version_id IS NOT NULL AND NEW.object_version_id IS DISTINCT FROM OLD.object_version_id)
+        OR NEW.kid IS DISTINCT FROM OLD.kid
+        OR NEW.container_format IS DISTINCT FROM OLD.container_format THEN
+        RAISE EXCEPTION 'recording_ref provenance (session_id/object_key/encryption_key_ref/hash_chain_head/content_digest/object_version_id/kid/container_format) is write-once'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    -- Readers anchor a recording's authenticity on these values, so once the
+    -- recording is terminal none of them may change, including from NULL.
+    IF OLD.status <> 'recording'
+        AND (NEW.status IS DISTINCT FROM OLD.status
+            OR NEW.size_bytes IS DISTINCT FROM OLD.size_bytes
+            OR NEW.hash_chain_head IS DISTINCT FROM OLD.hash_chain_head
+            OR NEW.content_digest IS DISTINCT FROM OLD.content_digest
+            OR NEW.object_version_id IS DISTINCT FROM OLD.object_version_id) THEN
+        RAISE EXCEPTION 'recording_ref status/size_bytes/hash_chain_head/content_digest/object_version_id are write-once after finalize'
             USING ERRCODE = 'restrict_violation';
     END IF;
     RETURN NEW;
 END;
 $$;
 
-COMMENT ON FUNCTION runtime.enforce_recording_ref_write_once() IS 'Makes recording provenance columns write-once.';
+COMMENT ON FUNCTION runtime.enforce_recording_ref_write_once() IS 'Makes recording provenance columns write-once, and the finalize anchors (status, size, chain head, digest, object version) immutable once the recording is terminal.';
 
 CREATE FUNCTION runtime.is_ip_or_cidr(value text) RETURNS boolean
     LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE
@@ -228,19 +241,14 @@ SET default_table_access_method = heap;
 CREATE TABLE config.breakglass_policy (
     id uuid NOT NULL,
     name text NOT NULL,
-    recording_strict boolean DEFAULT true NOT NULL,
-    alert_target text NOT NULL,
-    review_required boolean DEFAULT true NOT NULL,
-    auth_path text DEFAULT 'fido2'::text NOT NULL,
     origin text DEFAULT 'default'::text NOT NULL,
     version bigint DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT breakglass_policy_auth_path_check CHECK ((auth_path = ANY (ARRAY['fido2'::text, 'offline_code'::text]))),
     CONSTRAINT breakglass_policy_origin_check CHECK ((origin = ANY (ARRAY['api'::text, 'ui'::text, 'default'::text])))
 );
 
-COMMENT ON TABLE config.breakglass_policy IS 'Break-glass - recording-strict, alert, review, IdP-independent auth path.';
+COMMENT ON TABLE config.breakglass_policy IS 'Named break-glass policy each activation references. No settings: strict recording, the alert event, review and both auth paths are fixed behaviour.';
 
 CREATE TABLE config.ca_config (
     id uuid NOT NULL,
@@ -254,7 +262,7 @@ CREATE TABLE config.ca_config (
     version bigint DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT ca_config_algorithm_check CHECK ((algorithm = ANY (ARRAY['ecdsa-p256'::text, 'ecdsa-p384'::text, 'ecdsa-p521'::text, 'ed25519'::text, 'rsa-2048'::text, 'rsa-4096'::text]))),
+    CONSTRAINT ca_config_algorithm_check CHECK ((algorithm = ANY (ARRAY['ecdsa-p256'::text, 'ecdsa-p384'::text, 'ecdsa-p521'::text]))),
     CONSTRAINT ca_config_backend_check CHECK ((backend = ANY (ARRAY['local'::text, 'aws_kms'::text, 'azure_keyvault'::text, 'vault'::text]))),
     CONSTRAINT ca_config_ca_kind_check CHECK ((ca_kind = ANY (ARRAY['user'::text, 'session'::text, 'host'::text, 'mtls'::text]))),
     CONSTRAINT ca_config_key_reference_check CHECK (((key_reference !~~ '%PRIVATE KEY%'::text) AND (key_reference !~~ '%BEGIN %'::text))),
@@ -383,7 +391,7 @@ CREATE TABLE config.operator_settings (
     CONSTRAINT operator_settings_origin_check CHECK ((origin = ANY (ARRAY['api'::text, 'ui'::text, 'default'::text]))),
     CONSTRAINT operator_settings_otp_ttl_seconds_check CHECK (((otp_ttl_seconds >= 60) AND (otp_ttl_seconds <= 300))),
     CONSTRAINT operator_settings_recording_key_ref_check CHECK (((recording_key_ref IS NULL) OR ((recording_key_ref !~~ '%PRIVATE KEY%'::text) AND (recording_key_ref !~~ '%BEGIN %'::text)))),
-    CONSTRAINT operator_settings_recording_key_seal_algorithm_check CHECK ((recording_key_seal_algorithm = ANY (ARRAY['ecies_p256'::text, 'rsa_oaep_sha256'::text]))),
+    CONSTRAINT operator_settings_recording_key_seal_algorithm_check CHECK ((recording_key_seal_algorithm = 'ecies_p256'::text)),
     CONSTRAINT operator_settings_recording_retention_days_check CHECK ((recording_retention_days >= 1)),
     CONSTRAINT operator_settings_singleton_check CHECK ((singleton = true))
 );
@@ -392,7 +400,7 @@ COMMENT ON TABLE config.operator_settings IS 'Singleton cluster settings (KEK re
 
 COMMENT ON COLUMN config.operator_settings.recording_customer_public_key IS 'Customer PUBLIC key (DER SubjectPublicKeyInfo) the Gateway seals the per-recording data key to. NULL => recording un-provisioned => BeginRecording fails closed. Public material only (the CP never holds the private half).';
 
-COMMENT ON COLUMN config.operator_settings.recording_key_seal_algorithm IS 'How the per-recording data key is sealed to the customer key: ecies_p256 (default) | rsa_oaep_sha256.';
+COMMENT ON COLUMN config.operator_settings.recording_key_seal_algorithm IS 'How the per-recording data key is sealed to the customer key: ecies_p256, the only algorithm.';
 
 COMMENT ON COLUMN config.operator_settings.recording_key_ref IS 'Operator reference to the customer key (persisted into recording_ref.encryption_key_ref; never key material).';
 
@@ -448,15 +456,13 @@ CREATE TABLE config.service_account (
     description text,
     auth_method text DEFAULT 'private_key_jwt'::text NOT NULL,
     key_reference text,
-    token_ttl_seconds integer,
     origin text DEFAULT 'default'::text NOT NULL,
     version bigint DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT service_account_auth_method_check CHECK ((auth_method = ANY (ARRAY['private_key_jwt'::text, 'mtls'::text, 'client_secret'::text]))),
+    CONSTRAINT service_account_auth_method_check CHECK ((auth_method = ANY (ARRAY['private_key_jwt'::text, 'client_secret'::text]))),
     CONSTRAINT service_account_key_reference_check CHECK (((key_reference IS NULL) OR (key_reference !~~ '%PRIVATE KEY%'::text))),
-    CONSTRAINT service_account_origin_check CHECK ((origin = ANY (ARRAY['api'::text, 'ui'::text, 'default'::text]))),
-    CONSTRAINT service_account_token_ttl_seconds_check CHECK (((token_ttl_seconds IS NULL) OR (token_ttl_seconds > 0)))
+    CONSTRAINT service_account_origin_check CHECK ((origin = ANY (ARRAY['api'::text, 'ui'::text, 'default'::text])))
 );
 
 COMMENT ON TABLE config.service_account IS 'Machine-consumer definition. Issued credentials live in RUNTIME.';
@@ -812,7 +818,7 @@ CREATE TABLE runtime.gateway_identity (
     status_changed_at timestamp with time zone,
     prev_fingerprint text,
     CONSTRAINT gateway_identity_generation_check CHECK ((generation >= 0)),
-    CONSTRAINT gateway_identity_join_method_check CHECK ((join_method = ANY (ARRAY['token'::text, 'oidc'::text, 'mtls'::text]))),
+    CONSTRAINT gateway_identity_join_method_check CHECK ((join_method = 'token'::text)),
     CONSTRAINT gateway_identity_mtls_identity_ref_check CHECK ((mtls_identity_ref !~~ '%PRIVATE KEY%'::text)),
     CONSTRAINT gateway_identity_status_check CHECK ((status = ANY (ARRAY['active'::text, 'locked'::text, 'revoked'::text]))),
     CONSTRAINT gateway_identity_validity_ordered CHECK (((not_after IS NULL) OR (issued_at IS NULL) OR (not_after > issued_at)))
@@ -1052,10 +1058,14 @@ CREATE TABLE runtime.recording_ref (
     deleted_by text,
     legal_hold_reason text,
     object_version_id text,
+    kid text,
+    container_format text DEFAULT 'slrec2'::text NOT NULL,
+    CONSTRAINT recording_ref_container_format_check CHECK ((container_format = 'slrec2'::text)),
     CONSTRAINT recording_ref_content_digest_check CHECK (((content_digest IS NULL) OR (content_digest ~ '^sha256:[0-9a-f]{64}$'::text))),
     CONSTRAINT recording_ref_delete_mode_check CHECK (((delete_mode IS NULL) OR (delete_mode = ANY (ARRAY['retention'::text, 'governance'::text])))),
     CONSTRAINT recording_ref_encryption_key_ref_check CHECK (((encryption_key_ref !~~ '%PRIVATE KEY%'::text) AND (encryption_key_ref !~~ '%BEGIN %'::text))),
     CONSTRAINT recording_ref_format_check CHECK ((format = 'asciicast-v2'::text)),
+    CONSTRAINT recording_ref_kid_check CHECK (((kid IS NULL) OR (kid ~ '^[0-9a-f]{64}$'::text))),
     CONSTRAINT recording_ref_size_bytes_check CHECK (((size_bytes IS NULL) OR (size_bytes >= 0))),
     CONSTRAINT recording_ref_status_check CHECK ((status = ANY (ARRAY['recording'::text, 'finalized'::text, 'truncated'::text, 'failed'::text]))),
     CONSTRAINT recording_ref_worm_mode_check CHECK (((worm_mode IS NULL) OR (worm_mode = ANY (ARRAY['compliance'::text, 'governance'::text]))))
@@ -1078,6 +1088,10 @@ COMMENT ON COLUMN runtime.recording_ref.delete_mode IS 'How the object was delet
 COMMENT ON COLUMN runtime.recording_ref.deleted_by IS 'The recording:delete-privileged actor for a governance delete (NULL for automated retention prune).';
 
 COMMENT ON COLUMN runtime.recording_ref.legal_hold_reason IS 'Optional reason captured when a legal hold is placed (blocks retention prune + governance delete).';
+
+COMMENT ON COLUMN runtime.recording_ref.kid IS 'SLREC2 key id: lowercase hex SHA-256 of the canonical SubjectPublicKeyInfo of the customer key handed out at BeginRecording. Write-once (recording_ref_write_once trigger).';
+
+COMMENT ON COLUMN runtime.recording_ref.container_format IS 'Container the object is sealed in (slrec2). Write-once (recording_ref_write_once trigger).';
 
 COMMENT ON COLUMN runtime.recording_ref.object_version_id IS 'Object-store version id of the finalized ciphertext object; replay/export pin it so a later shadow PUT to the same key is never served. Write-once once set (recording_ref_write_once trigger).';
 
@@ -1116,7 +1130,7 @@ CREATE TABLE runtime.service_account_credential (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT sac_validity_ordered CHECK (((not_after IS NULL) OR (not_after > issued_at))),
-    CONSTRAINT service_account_credential_credential_type_check CHECK ((credential_type = ANY (ARRAY['private_key_jwt'::text, 'mtls'::text, 'client_secret'::text]))),
+    CONSTRAINT service_account_credential_credential_type_check CHECK ((credential_type = ANY (ARRAY['private_key_jwt'::text, 'client_secret'::text]))),
     CONSTRAINT service_account_credential_secret_hash_check CHECK (((secret_hash !~~ '%PRIVATE KEY%'::text) AND (secret_hash !~~ '%BEGIN %'::text))),
     CONSTRAINT service_account_credential_status_check CHECK ((status = ANY (ARRAY['active'::text, 'revoked'::text])))
 );

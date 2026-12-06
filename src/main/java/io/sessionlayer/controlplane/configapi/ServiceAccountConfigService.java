@@ -42,20 +42,20 @@ public class ServiceAccountConfigService {
 	}
 
 	public Mono<ServiceAccount> create(String actor, String name, String description, String authMethod,
-			String keyReference, Integer tokenTtlSeconds) {
-		validate(keyReference, tokenTtlSeconds);
+			String keyReference) {
+		validate(keyReference);
 		ServiceAccount account = ServiceAccount.create(name, description,
-				authMethod == null ? DEFAULT_AUTH_METHOD : authMethod, keyReference, tokenTtlSeconds, ORIGIN_API);
+				authMethod == null ? DEFAULT_AUTH_METHOD : authMethod, keyReference, ORIGIN_API);
 		return persist(null, account, actor, "service_account.create", name);
 	}
 
 	public Mono<ServiceAccount> update(UUID id, String actor, Long expectedVersion, String description,
-			String authMethod, String keyReference, Integer tokenTtlSeconds) {
-		validate(keyReference, tokenTtlSeconds);
+			String authMethod, String keyReference) {
+		validate(keyReference);
 		return get(id).flatMap(existing -> {
 			requireVersion(expectedVersion, existing.version());
 			ServiceAccount updated = new ServiceAccount(existing.id(), existing.name(), description,
-					authMethod == null ? existing.authMethod() : authMethod, keyReference, tokenTtlSeconds, ORIGIN_API,
+					authMethod == null ? existing.authMethod() : authMethod, keyReference, ORIGIN_API,
 					existing.version(), existing.createdAt(), existing.updatedAt());
 			return persist(existing, updated, actor, "service_account.update", existing.name());
 		});
@@ -83,12 +83,9 @@ public class ServiceAccountConfigService {
 						e -> ApiProblemException.conflict("a service account named '" + name + "' already exists"));
 	}
 
-	private static void validate(String keyReference, Integer tokenTtlSeconds) {
+	private static void validate(String keyReference) {
 		if (keyReference != null && keyReference.contains("PRIVATE KEY")) {
 			throw ApiProblemException.validation("keyReference must be a public reference, not private material");
-		}
-		if (tokenTtlSeconds != null && tokenTtlSeconds <= 0) {
-			throw ApiProblemException.validation("tokenTtlSeconds must be > 0");
 		}
 	}
 

@@ -153,15 +153,16 @@ class AgentNodeHostAnchorIT extends AbstractAuthIT {
 	}
 
 	private String tokenWith(String saName, String... permissions) {
-		ServiceAccount sa = serviceAccounts
-				.save(ServiceAccount.create(saName, "test", "client_secret", null, null, "api")).block();
-		var issued = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, null, null, "admin").block();
+		ServiceAccount sa = serviceAccounts.save(ServiceAccount.create(saName, "test", "client_secret", null, "api"))
+				.block();
+		var issued = machineIdentity.issueCredential(sa.id(), "client_secret", null, null, null, false, "admin")
+				.block();
 		PlatformRole role = roles.save(
 				PlatformRole.create("agent-anchor-role-" + UUID.randomUUID(), List.of(permissions), "test", "default"))
 				.block();
 		bindings.save(RoleBinding.create(role.id(), "user", saName, null, "default")).block();
 		var token = machineIdentity.issueToken(new MachineIdentityService.TokenRequest("client_credentials", saName,
-				null, null, issued.clientSecret(), null), null, "203.0.113.30").block();
+				null, null, issued.clientSecret(), null), "203.0.113.30").block();
 		return token.accessToken();
 	}
 

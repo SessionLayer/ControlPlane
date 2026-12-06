@@ -14,7 +14,10 @@ tagged, and is vendored by every consumer - including `ControlPlane`.
 contracts/
 ├── openapi/                 # REST contract (OpenAPI 3.1)
 │   ├── openapi.yaml         #   the Control Plane's full REST surface
+│   ├── problems.md          #   catalog of the RFC 9457 problem types
 │   └── README.md            #   how the spec is consumed by codegen, and its carve-outs
+├── audit/
+│   └── actions.md           # closed catalog of the audit-event `action` values
 ├── proto/                   # gRPC contracts (protobuf, buf-managed)
 │   ├── buf.yaml             #   buf module: lint + breaking-change rules
 │   ├── buf.gen.yaml         #   canonical (reference) codegen plugin set
@@ -25,6 +28,8 @@ contracts/
 │   ├── agent-gateway-v1.md  # Agent <-> Gateway wire-protocol SPECIFICATION
 │   ├── gateway-relay-v1.md  # Gateway <-> Gateway peer-relay SPECIFICATION
 │   └── conformance/         # golden frames + provenance, and the generator
+├── recording/
+│   └── slrec-v2.md          # session-recording container (SLREC2) SPECIFICATION
 ├── redocly.yaml             # OpenAPI linter config (Redocly CLI)
 ├── lint.sh                  # single entrypoint: buf lint + buf breaking + redocly lint
 ├── VERSIONING.md            # the N-1 compatibility policy
@@ -35,10 +40,10 @@ contracts/
 
 | Repo | Consumes | How it generates |
 |---|---|---|
-| **ControlPlane** (Java) | `proto/` (server), `openapi/` (server interfaces) | `protobuf-maven-plugin` + `protoc-gen-grpc-java`; `openapi-generator-maven-plugin` (spring/webflux) - build fails on drift |
-| **Gateway** (Rust) | `proto/` (client + the agent/gateway payloads) | `tonic-prost-build` in `build.rs` against a vendored copy of `proto/` |
+| **ControlPlane** (Java) | `proto/` (server), `openapi/` (server interfaces), `recording/` (customer-key canonical form; the anchors it records) | `protobuf-maven-plugin` + `protoc-gen-grpc-java`; `openapi-generator-maven-plugin` (spring/webflux) - build fails on drift |
+| **Gateway** (Rust) | `proto/` (client + the agent/gateway payloads), `recording/` (writes SLREC2) | `tonic-prost-build` in `build.rs` against a vendored copy of `proto/` |
 | **Agent** (Rust) | `proto/` (`common`/`agent` types, the wire payloads), `wire/` (spec) | `tonic-prost-build` in `build.rs` |
-| **Dashboard** (TS) | `openapi/` | `openapi-typescript` + `openapi-fetch`; CI fails if the checked-in client drifts |
+| **Dashboard** (TS) | `openapi/`, `recording/` (reads SLREC2 in the browser) | `openapi-typescript` + `openapi-fetch`; CI fails if the checked-in client drifts |
 
 Each consumer vendors a committed copy rather than referencing this repo by
 path: every repo must build standalone, and a committed vendored copy keeps
@@ -63,4 +68,6 @@ The contract is **frozen** for consumers: a consumer never edits its vendored
 copy. A contract change is authored here, goes through the versioning procedure
 in `VERSIONING.md`, is released under a new tag, and is then adopted by each
 consumer as a reviewed `contracts.lock` bump plus a re-vendor. Breaking changes
-are mechanically caught by `buf breaking`.
+are mechanically caught: proto by `buf breaking`, OpenAPI by the `oasdiff` gate
+in `scripts/openapi-breaking.py`, which admits a break only when
+`BREAKING-CHANGES.md` accepts it.

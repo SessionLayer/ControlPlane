@@ -87,19 +87,19 @@ class CaCrudIT extends AbstractConfigApiIT {
 	}
 
 	@Test
-	void azureKeyvaultWithEd25519RejectedPreCommit() {
+	void azureKeyvaultWithP384RejectedPreCommit() {
 		String token = tokenWith("svc-ca-d6-" + UUID.randomUUID(), PlatformPermissions.CA_MANAGE);
 
-		// Azure Key Vault has no Ed25519 key type -> 422. azure_keyvault
+		// The Azure Key Vault signer signs with P-256 only -> 422. azure_keyvault
 		// itself is a real, signer-backed backend now, so this must fail on the
 		// algorithm, not on "no signer in this build" (that would mean the backend
 		// capability flip regressed).
 		client.post().uri("/v1/cas").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
-				.bodyValue(
-						caBody("ca-" + UUID.randomUUID(), "user", "azure_keyvault", "azurekv://vault/key", "ed25519"))
+				.bodyValue(caBody("ca-" + UUID.randomUUID(), "user", "azure_keyvault", "azurekv://vault/key",
+						"ecdsa-p384"))
 				.exchange().expectStatus().isEqualTo(422).expectBody().jsonPath("$.title")
 				.isEqualTo("Invalid configuration").jsonPath("$.detail").value(detail -> assertThat((String) detail)
-						.contains("ed25519").doesNotContain("no signer in this build"));
+						.contains("ecdsa-p384").doesNotContain("no signer in this build"));
 	}
 
 	@Test
@@ -191,17 +191,20 @@ class CaCrudIT extends AbstractConfigApiIT {
 	}
 
 	@Test
-	void p521IsCreatableAndAnUnsignableAlgorithmIsRefused() {
+	void p521IsCreatableAndAlgorithmsOutsideTheContractAreRefused() {
 		String token = tokenWith("svc-ca-alg-" + UUID.randomUUID(), PlatformPermissions.CA_MANAGE);
 
 		client.post().uri("/v1/cas").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
 				.bodyValue(caBody("ca-" + UUID.randomUUID(), "user", "local", "local:p521", "ecdsa-p521")).exchange()
 				.expectStatus().isCreated().expectBody().jsonPath("$.algorithm").isEqualTo("ecdsa-p521");
 
-		client.post().uri("/v1/cas").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
-				.bodyValue(caBody("ca-" + UUID.randomUUID(), "host", "local", "local:ed", "ed25519")).exchange()
-				.expectStatus().isEqualTo(422).expectBody().jsonPath("$.detail")
-				.value(detail -> assertThat((String) detail).contains("ed25519"));
+		// ed25519 and RSA left the CaAlgorithm enum: no backend signs them.
+		for (String removed : List.of("ed25519", "rsa-2048", "rsa-4096")) {
+			client.post().uri("/v1/cas").header("Authorization", "Bearer " + token)
+					.contentType(MediaType.APPLICATION_JSON)
+					.bodyValue(caBody("ca-" + UUID.randomUUID(), "host", "local", "local:x", removed)).exchange()
+					.expectStatus().isBadRequest();
+		}
 	}
 
 	@Test

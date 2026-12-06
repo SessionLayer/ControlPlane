@@ -13,9 +13,9 @@ import org.springframework.http.MediaType;
 
 class ServiceAccountCrudIT extends AbstractConfigApiIT {
 
-	private Map<String, Object> saBody(String name, String authMethod, String keyReference, Integer tokenTtlSeconds) {
+	private Map<String, Object> saBody(String name, String authMethod, String keyReference) {
 		return Map.of("name", name, "description", "test account", "authMethod", authMethod, "keyReference",
-				keyReference, "tokenTtlSeconds", tokenTtlSeconds);
+				keyReference);
 	}
 
 	@Test
@@ -25,10 +25,12 @@ class ServiceAccountCrudIT extends AbstractConfigApiIT {
 		String name = "sa-" + UUID.randomUUID();
 
 		client.post().uri("/v1/service-accounts").header("Authorization", "Bearer " + token)
-				.contentType(MediaType.APPLICATION_JSON).bodyValue(saBody(name, "mtls", "jwks://issuer/keys", 3600))
+				.contentType(MediaType.APPLICATION_JSON).bodyValue(saBody(name, "client_secret", "jwks://issuer/keys"))
 				.exchange().expectStatus().isCreated().expectBody().jsonPath("$.id").isNotEmpty().jsonPath("$.name")
-				.isEqualTo(name).jsonPath("$.authMethod").isEqualTo("mtls").jsonPath("$.tokenTtlSeconds")
-				.isEqualTo(3600).jsonPath("$.origin").isEqualTo("api").jsonPath("$.version").isEqualTo(0)
+				.isEqualTo(name).jsonPath("$.authMethod").isEqualTo("client_secret")
+				// every machine token has the Control Plane's TTL; there is no per-account one
+				.jsonPath("$.tokenTtlSeconds").doesNotExist().jsonPath("$.origin").isEqualTo("api")
+				.jsonPath("$.version").isEqualTo(0)
 				// the definition never carries an issued secret
 				.jsonPath("$.clientSecret").doesNotExist().jsonPath("$.secret").doesNotExist();
 
@@ -56,7 +58,7 @@ class ServiceAccountCrudIT extends AbstractConfigApiIT {
 		client.post().uri("/v1/service-accounts").header("Authorization", "Bearer " + token)
 				.contentType(MediaType.APPLICATION_JSON)
 				.bodyValue(saBody("sa-" + UUID.randomUUID(), "private_key_jwt",
-						"-----BEGIN PRIVATE KEY-----\nMIIB...\n-----END PRIVATE KEY-----", 3600))
+						"-----BEGIN PRIVATE KEY-----\nMIIB...\n-----END PRIVATE KEY-----"))
 				.exchange().expectStatus().isEqualTo(422).expectHeader()
 				.contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON).expectBody().jsonPath("$.title")
 				.isEqualTo("Invalid configuration").jsonPath("$.type")
@@ -64,13 +66,14 @@ class ServiceAccountCrudIT extends AbstractConfigApiIT {
 	}
 
 	@Test
-	void nonPositiveTokenTtlRejectedPreCommit() {
-		String token = tokenWith("svc-sa-ttl-" + UUID.randomUUID(), PlatformPermissions.USER_MANAGE);
+	void mtlsIsNotAnAuthMethod() {
+		String token = tokenWith("svc-sa-mtls-" + UUID.randomUUID(), PlatformPermissions.USER_MANAGE);
 
+		// REST client certificates are gone (Q-5=a), and with them the mtls method.
 		client.post().uri("/v1/service-accounts").header("Authorization", "Bearer " + token)
 				.contentType(MediaType.APPLICATION_JSON)
-				.bodyValue(saBody("sa-" + UUID.randomUUID(), "client_secret", "jwks://x", 0)).exchange().expectStatus()
-				.isEqualTo(422).expectBody().jsonPath("$.title").isEqualTo("Invalid configuration");
+				.bodyValue(saBody("sa-" + UUID.randomUUID(), "mtls", "jwks://x")).exchange().expectStatus()
+				.isBadRequest();
 	}
 
 	@Test
@@ -78,7 +81,7 @@ class ServiceAccountCrudIT extends AbstractConfigApiIT {
 		String noneToken = tokenWith("svc-sa-none-" + UUID.randomUUID());
 		client.post().uri("/v1/service-accounts").header("Authorization", "Bearer " + noneToken)
 				.contentType(MediaType.APPLICATION_JSON)
-				.bodyValue(saBody("sa-" + UUID.randomUUID(), "mtls", "jwks://x", 60)).exchange().expectStatus()
+				.bodyValue(saBody("sa-" + UUID.randomUUID(), "client_secret", "jwks://x")).exchange().expectStatus()
 				.isForbidden();
 		client.get().uri("/v1/service-accounts").header("Authorization", "Bearer " + noneToken).exchange()
 				.expectStatus().isForbidden();
@@ -92,29 +95,27 @@ class ServiceAccountCrudIT extends AbstractConfigApiIT {
 	void getUpdateDeleteRoundTripWithOptimisticConcurrency() {
 		String token = tokenWith("svc-sa-rt-" + UUID.randomUUID(), PlatformPermissions.USER_MANAGE);
 		String name = "sa-" + UUID.randomUUID();
-		String id = create(token, saBody(name, "mtls", "jwks://issuer/keys", 3600));
+		String id = create(token, saBody(name, "client_secret", "jwks://issuer/keys"));
 
 		client.get().uri("/v1/service-accounts/" + id).header("Authorization", "Bearer " + token).exchange()
-				.expectStatus().isOk().expectBody().jsonPath("$.tokenTtlSeconds").isEqualTo(3600);
+				.expectStatus().isOk().expectBody().jsonPath("$.name").isEqualTo(name);
 
 		client.put().uri("/v1/service-accounts/" + id).header("Authorization", "Bearer " + token)
 				.contentType(MediaType.APPLICATION_JSON)
-				.bodyValue(Map.of("description", "updated", "authMethod", "client_secret", "keyReference", "jwks://new",
-						"tokenTtlSeconds", 7200, "version", 0))
-				.exchange().expectStatus().isOk().expectBody().jsonPath("$.tokenTtlSeconds").isEqualTo(7200)
-				.jsonPath("$.authMethod").isEqualTo("client_secret").jsonPath("$.name").isEqualTo(name)
-				.jsonPath("$.origin").isEqualTo("api").jsonPath("$.version").isEqualTo(1);
+				.bodyValue(Map.of("description", "updated", "authMethod", "private_key_jwt", "keyReference",
+						"jwks://new", "version", 0))
+				.exchange().expectStatus().isOk().expectBody().jsonPath("$.authMethod").isEqualTo("private_key_jwt")
+				.jsonPath("$.name").isEqualTo(name).jsonPath("$.origin").isEqualTo("api").jsonPath("$.version")
+				.isEqualTo(1);
 
 		client.put().uri("/v1/service-accounts/" + id).header("Authorization", "Bearer " + token)
-				.contentType(MediaType.APPLICATION_JSON)
-				.bodyValue(Map.of("description", "again", "tokenTtlSeconds", 7200, "version", 1)).exchange()
-				.expectStatus().isOk().expectBody().jsonPath("$.authMethod").isEqualTo("client_secret")
+				.contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of("description", "again", "version", 1))
+				.exchange().expectStatus().isOk().expectBody().jsonPath("$.authMethod").isEqualTo("private_key_jwt")
 				.jsonPath("$.version").isEqualTo(2);
 
 		client.put().uri("/v1/service-accounts/" + id).header("Authorization", "Bearer " + token)
-				.contentType(MediaType.APPLICATION_JSON)
-				.bodyValue(Map.of("description", "stale", "tokenTtlSeconds", 60, "version", 0)).exchange()
-				.expectStatus().isEqualTo(409);
+				.contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of("description", "stale", "version", 0))
+				.exchange().expectStatus().isEqualTo(409);
 
 		client.delete().uri("/v1/service-accounts/" + id).header("Authorization", "Bearer " + token).exchange()
 				.expectStatus().isNoContent();
@@ -129,7 +130,7 @@ class ServiceAccountCrudIT extends AbstractConfigApiIT {
 		String token = tokenWith("svc-sa-idem-" + UUID.randomUUID(), PlatformPermissions.USER_MANAGE);
 		String name = "sa-" + UUID.randomUUID();
 		String key = "idem-" + UUID.randomUUID();
-		Map<String, Object> body = saBody(name, "mtls", "jwks://issuer/keys", 3600);
+		Map<String, Object> body = saBody(name, "client_secret", "jwks://issuer/keys");
 
 		String firstId = client.post().uri("/v1/service-accounts").header("Authorization", "Bearer " + token)
 				.header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).bodyValue(body).exchange()
@@ -142,8 +143,8 @@ class ServiceAccountCrudIT extends AbstractConfigApiIT {
 
 		client.post().uri("/v1/service-accounts").header("Authorization", "Bearer " + token)
 				.header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
-				.bodyValue(saBody(name, "mtls", "jwks://issuer/keys", 9999)).exchange().expectStatus().isEqualTo(422)
-				.expectBody().jsonPath("$.type")
+				.bodyValue(saBody(name, "client_secret", "jwks://issuer/changed")).exchange().expectStatus()
+				.isEqualTo(422).expectBody().jsonPath("$.type")
 				.isEqualTo("https://sessionlayer.github.io/problems/idempotency-key-conflict");
 	}
 
@@ -151,7 +152,7 @@ class ServiceAccountCrudIT extends AbstractConfigApiIT {
 	void cursorPaginationReturnsAStableForwardCursor() {
 		String token = tokenWith("svc-sa-page-" + UUID.randomUUID(), PlatformPermissions.USER_MANAGE);
 		for (int i = 0; i < 3; i++) {
-			create(token, saBody("sa-" + UUID.randomUUID(), "mtls", "jwks://x", 60));
+			create(token, saBody("sa-" + UUID.randomUUID(), "client_secret", "jwks://x"));
 		}
 
 		@SuppressWarnings("unchecked")

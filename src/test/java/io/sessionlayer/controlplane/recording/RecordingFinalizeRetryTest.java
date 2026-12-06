@@ -45,7 +45,7 @@ class RecordingFinalizeRetryTest {
 				List.of("shell"), null, "rule", null, null, 0L, Instant.now().plusSeconds(3600), Instant.now());
 		SshSession ended = live.ended(Instant.now(), "closed");
 		RecordingRef ref = RecordingRef.begin(recordingId, live.id(), "recordings/x.cast.enc", "key-ref", "governance",
-				Instant.now().plusSeconds(86400));
+				Instant.now().plusSeconds(86400), null);
 
 		when(recordings.findById(recordingId)).thenReturn(Mono.just(ref));
 		when(sshSessions.findById(live.id())).thenReturn(Mono.just(live)).thenReturn(Mono.just(ended));

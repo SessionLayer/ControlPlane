@@ -6,7 +6,6 @@ import io.sessionlayer.controlplane.oidc.IdTokenValidator;
 import io.sessionlayer.controlplane.oidc.IdpJwtDecoder;
 import io.sessionlayer.controlplane.oidc.OidcProperties;
 import io.sessionlayer.controlplane.oidc.ResolvedIdentity;
-import io.sessionlayer.controlplane.security.mtls.MtlsAuthenticationConverter;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,8 +23,9 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtIssuerReactiveAuthenticationManagerResolver;
 import org.springframework.security.oauth2.server.resource.authentication.JwtReactiveAuthenticationManager;
+import org.springframework.security.oauth2.server.resource.web.server.authentication.ServerBearerTokenAuthenticationConverter;
 import org.springframework.security.web.server.SecurityWebFilterChain;
-import org.springframework.security.web.server.authentication.AuthenticationWebFilter;
+import org.springframework.security.web.server.authentication.ServerAuthenticationConverter;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
@@ -37,15 +37,12 @@ public class SecurityConfiguration {
 
 	private static final Logger LOG = LoggerFactory.getLogger(SecurityConfiguration.class);
 
-	// NOTE: the device namespace is NOT wild-carded. `/v1/auth/device/poll` is
-	// public
-	// (the opaque device code is its authenticator) but `/v1/auth/device` (begin)
-	// is
-	// mTLS-gated (Gateway-only) per the contract - a `/v1/auth/device/**` glob
-	// would
-	// also match the base path and expose begin unauthenticated.
+	private static final java.util.Set<String> OAUTH_ENDPOINTS = java.util.Set.of("/v1/oauth2/token",
+			"/.well-known/oauth-authorization-server");
+
 	static final String[] PUBLIC_PATHS = {"/v1/healthz", "/v1/version", "/actuator/health", "/actuator/health/**",
-			"/actuator/info", "/v1/auth/verify", "/v1/auth/verify/confirm", "/v1/auth/callback"};
+			"/actuator/info", "/v1/auth/verify", "/v1/auth/verify/confirm", "/v1/auth/callback",
+			"/.well-known/oauth-authorization-server"};
 
 	// Both shapes are listed because management.endpoints.web.exposure.include
 	// exposes metrics AND prometheus - the same meters by two routes, so gating one
@@ -60,35 +57,41 @@ public class SecurityConfiguration {
 	}
 
 	@Bean
-	SecurityWebFilterChain restSecurityFilterChain(ServerHttpSecurity http, MtlsAuthenticationConverter mtlsConverter,
+	SecurityWebFilterChain restSecurityFilterChain(ServerHttpSecurity http,
 			ReactiveAuthenticationManagerResolver<ServerWebExchange> jwtManagerResolver, SecurityProperties security,
 			PasswordEncoder passwordEncoder, MetricsAuthorizationManager metricsAuthorization) {
 		http.csrf(ServerHttpSecurity.CsrfSpec::disable).formLogin(ServerHttpSecurity.FormLoginSpec::disable)
 				.logout(ServerHttpSecurity.LogoutSpec::disable).httpBasic(ServerHttpSecurity.HttpBasicSpec::disable)
 				.authorizeExchange(ex -> ex.pathMatchers(PUBLIC_PATHS).permitAll()
 						.pathMatchers(HttpMethod.POST, "/v1/oauth2/token", "/v1/auth/backchannel-logout",
-								"/v1/bootstrap/claim", "/v1/auth/device/poll")
+								"/v1/bootstrap/claim")
 						.permitAll().pathMatchers(METRICS_PATHS).access(metricsAuthorization).anyExchange()
 						.authenticated())
-				.oauth2ResourceServer(oauth2 -> oauth2.authenticationManagerResolver(jwtManagerResolver))
-				.addFilterAt(mtlsAuthenticationFilter(mtlsConverter), SecurityWebFiltersOrder.AUTHENTICATION);
+				.oauth2ResourceServer(oauth2 -> oauth2.authenticationManagerResolver(jwtManagerResolver)
+						.bearerTokenConverter(bearerTokensOutsideOAuthEndpoints()));
 
 		SecurityProperties.BasicAuth basic = security.getBasicAuth();
 		basic.validateIfEnabled();
 		if (basic.isEnabled()) {
-			LOG.warn(
-					"HTTP Basic escape hatch ENABLED: a discouraged, non-first-class scheme. "
-							+ "It is gated to CIDRs {} and MUST sit behind mTLS. Disable it in normal operation.",
-					basic.getAllowedCidrs());
+			LOG.warn("HTTP Basic escape hatch ENABLED: a discouraged operator fallback that is not part of the API "
+					+ "contract. It admits only requests from the source CIDRs {}. Disable it in normal "
+					+ "operation.", basic.getAllowedCidrs());
 			http.addFilterAt(new BasicEscapeHatchFilter(basic, passwordEncoder), SecurityWebFiltersOrder.HTTP_BASIC);
 		}
 		return http.build();
 	}
 
-	private AuthenticationWebFilter mtlsAuthenticationFilter(MtlsAuthenticationConverter converter) {
-		AuthenticationWebFilter filter = new AuthenticationWebFilter((ReactiveAuthenticationManager) Mono::just);
-		filter.setServerAuthenticationConverter(converter);
-		return filter;
+	/**
+	 * The token endpoint authenticates clients itself (RFC 6749 §2.3) and answers a
+	 * bad Authorization header with invalid_client; a bearer token is not a client
+	 * credential, so the resource server must not intercept it there with a Bearer
+	 * challenge. Everywhere else bearer tokens are read as usual.
+	 */
+	private static ServerAuthenticationConverter bearerTokensOutsideOAuthEndpoints() {
+		ServerBearerTokenAuthenticationConverter bearer = new ServerBearerTokenAuthenticationConverter();
+		return exchange -> OAUTH_ENDPOINTS.contains(exchange.getRequest().getPath().pathWithinApplication().value())
+				? Mono.empty()
+				: bearer.convert(exchange);
 	}
 
 	/** Unknown issuer → no manager → fail-closed token rejection. */

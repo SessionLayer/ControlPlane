@@ -17,13 +17,20 @@ and CI fails if the generated artifacts drift from the spec:
   `git diff --exit-code` is the CI drift check.
 
 Error bodies are **RFC 9457** (`application/problem+json`, `ProblemDetails`),
-with one documented exception: `POST /v1/bootstrap/claim`'s non-`200`
-responses are a plain `{"status": "..."}` object, matching
-`BootstrapService.ClaimOutcome` as actually implemented
-(`ControlPlane/.../bootstrap/BootstrapController.java`) rather than the
-platform's normal problem-document convention - this is a pre-existing
-inconsistency in that one handler, called out here rather than silently
-generalized away or silently left undocumented.
+`401`, `403`, `404` and `504` included. A problem's `type` is `about:blank`
+unless the status code alone is ambiguous; [`problems.md`](problems.md) is the
+catalog of the custom types, and the source of the pages their URIs resolve to
+under `https://sessionlayer.github.io/problems/`. There are two documented
+exceptions:
+
+- `POST /v1/oauth2/token` answers `400` and `401` with the RFC 6749 §5.2 error
+  object, because OAuth client libraries parse that shape.
+- `POST /v1/bootstrap/claim`'s non-`200` responses are a plain
+  `{"status": "..."}` object, matching `BootstrapService.ClaimOutcome` as
+  actually implemented (`ControlPlane/.../bootstrap/BootstrapController.java`)
+  rather than the platform's normal problem-document convention - a
+  pre-existing inconsistency in that one handler, called out here rather than
+  silently generalized away or silently left undocumented.
 
 ## Endpoints outside this contract (deliberate carve-outs)
 
@@ -41,7 +48,7 @@ TypeScript client:
   - the OIDC Back-Channel Logout 1.0 IdP-to-RP webhook. Its request is
   `application/x-www-form-urlencoded` per that spec (not this contract's JSON
   convention), and its authentication is the signed `logout_token` JWT itself
-  (verified via `idpJwtDecoder`), not a bearer/mTLS scheme this contract
+  (verified via `idpJwtDecoder`), not a bearer scheme this contract
   declares.
 
 These are protocol-mandated, unauthenticated-by-bearer-scheme endpoints whose
@@ -55,32 +62,31 @@ belongs in `openapi.yaml` at that point.
 `POST /v1/bootstrap/claim` is **not** a carve-out - it is a genuine JSON
 operation and is documented in `openapi.yaml` like any other.
 
-## Security schemes (declared now, used later)
+## Security schemes
 
-Three first-class schemes are declared so later operations reference them
-without changing the contract shape:
+The REST surface has two schemes, and every operation that is not public
+accepts either:
 
-- `oidcBearer` - OIDC/JWT bearer (the ID token is the auth proof).
-- `clientCredentials` - OAuth 2.0 client-credentials for machine consumers.
-- `mtls` - mutual-TLS client certificate (`type: mutualTLS`).
+- `oidcBearer` - OIDC/JWT bearer (the ID token is the authentication proof).
+- `clientCredentials` - a bearer token from the OAuth 2.0 client-credentials
+  token endpoint, `POST /v1/oauth2/token`, for machine consumers.
 
-HTTP Basic is intentionally **absent** - it is not a first-class scheme on this
-surface, and no operation may declare it.
+The token endpoint itself, its RFC 8414 metadata, the probes and the bootstrap
+claim are public (`security: []`). A client authenticates to the token endpoint
+the way OAuth defines, with `private_key_jwt`, `client_secret_basic` or
+`client_secret_post`; that is OAuth client authentication on one endpoint, not
+an API scheme.
 
-### `mutualTLS` codegen note
+REST does not accept client certificates. TLS terminates upstream of the
+Control Plane, and mutual TLS is the scheme of the gRPC plane only
+(`VERSIONING.md` §7).
 
-`openapi-generator` 7.23 (the latest release) cannot model OpenAPI 3.1's
-`type: mutualTLS` scheme: `DefaultCodegen.fromSecurity()` logs a non-fatal
-`[ERROR] Unknown type mutualTLS ...` and emits no security metadata for it.
-Because our generation uses `annotationLibrary=none` / `documentationProvider=none`,
-security schemes are **documentation-only** and never appear in generated code -
-so `mtls`-secured operations (e.g. `POST /v1/oauth2/token`, `POST /v1/auth/device`)
-already generate compiling interfaces; mTLS is enforced by the Spring Security
-client-cert filter, not by generated annotations. The contract keeps the correct
-`type: mutualTLS`, and `.mvn/jvm.config` silences the redundant `DefaultCodegen`
-logger so the build log stays clean. The contract-first drift gate is
-**compile-based**, so silencing that logger cannot mask a real contract/model
-drift - that always surfaces as a compile failure.
+HTTP Basic is not a scheme of this contract, and no operation declares it. The
+Control Plane has an operator escape hatch that accepts Basic credentials for
+the API: it is off unless a deployment enables it, it only admits requests
+from an explicit source-CIDR allow-list, and the Control Plane logs a warning at
+startup while it is on. Generated clients do not support it and nothing in the
+platform depends on it.
 
 ## Linting
 

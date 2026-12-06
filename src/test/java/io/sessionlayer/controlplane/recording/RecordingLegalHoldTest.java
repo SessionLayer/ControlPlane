@@ -114,9 +114,8 @@ class RecordingLegalHoldTest {
 		when(worm.setLegalHold(any(), any(), eq(true))).thenReturn(Mono.empty());
 		UUID gatewayId = UUID.randomUUID();
 		SshSession live = liveSession(gatewayId);
-		RecordingRef heldWhileRecording = RecordingRef
-				.begin(recordingId, live.id(), objectKey, "key-ref", "governance", Instant.now().plusSeconds(86_400))
-				.withLegalHold(true, "litigation");
+		RecordingRef heldWhileRecording = RecordingRef.begin(recordingId, live.id(), objectKey, "key-ref", "governance",
+				Instant.now().plusSeconds(86_400), null).withLegalHold(true, "litigation");
 		when(recordings.findById(recordingId)).thenReturn(Mono.just(heldWhileRecording));
 		when(sessions.findById(live.id())).thenReturn(Mono.just(live));
 		when(sessions.save(any(SshSession.class))).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
@@ -133,7 +132,7 @@ class RecordingLegalHoldTest {
 		UUID gatewayId = UUID.randomUUID();
 		SshSession live = liveSession(gatewayId);
 		RecordingRef recording = RecordingRef.begin(recordingId, live.id(), objectKey, "key-ref", "governance",
-				Instant.now().plusSeconds(86_400));
+				Instant.now().plusSeconds(86_400), null);
 		when(recordings.findById(recordingId)).thenReturn(Mono.just(recording));
 		when(sessions.findById(live.id())).thenReturn(Mono.just(live));
 		when(sessions.save(any(SshSession.class))).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
@@ -151,9 +150,8 @@ class RecordingLegalHoldTest {
 				.thenReturn(Mono.error(new IllegalStateException("object store down")));
 		UUID gatewayId = UUID.randomUUID();
 		SshSession live = liveSession(gatewayId);
-		RecordingRef heldWhileRecording = RecordingRef
-				.begin(recordingId, live.id(), objectKey, "key-ref", "governance", Instant.now().plusSeconds(86_400))
-				.withLegalHold(true, "litigation");
+		RecordingRef heldWhileRecording = RecordingRef.begin(recordingId, live.id(), objectKey, "key-ref", "governance",
+				Instant.now().plusSeconds(86_400), null).withLegalHold(true, "litigation");
 		when(recordings.findById(recordingId)).thenReturn(Mono.just(heldWhileRecording));
 		when(sessions.findById(live.id())).thenReturn(Mono.just(live));
 		when(sessions.save(any(SshSession.class))).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
@@ -164,7 +162,7 @@ class RecordingLegalHoldTest {
 
 	private RecordingRef finalizedRef(boolean held) {
 		RecordingRef ref = RecordingRef.begin(recordingId, sessionId, objectKey, "kms://customer-1", "governance",
-				Instant.now().plusSeconds(86_400)).finalized(null, null, "v-pinned", null, "finalized");
+				Instant.now().plusSeconds(86_400), null).finalized(null, null, "v-pinned", null, "finalized");
 		return held ? ref.withLegalHold(true, "litigation") : ref;
 	}
 

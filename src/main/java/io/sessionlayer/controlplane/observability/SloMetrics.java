@@ -23,6 +23,7 @@ public class SloMetrics {
 	static final String LEASE_GAUGE_REFRESH_FAILED = "sessionlayer.session.lease.live.refresh.failed";
 	static final String SESSION_LIFECYCLE = "sessionlayer.session.lifecycle";
 	static final String JIT_LOOKUP = "sessionlayer.jit.lookup";
+	static final String CREDENTIALS_EXPIRING = "sessionlayer.machine.credentials.expiring";
 
 	static final String TAG_RPC = "rpc";
 	public static final String RPC_NOTIFY_SESSION_END = "notify_session_end";
@@ -45,11 +46,15 @@ public class SloMetrics {
 
 	private final MeterRegistry registry;
 	private final AtomicLong liveLeases = new AtomicLong();
+	private final AtomicLong expiringCredentials = new AtomicLong();
 
 	public SloMetrics(MeterRegistry registry) {
 		this.registry = registry;
 		Gauge.builder(LEASE_LIVE, liveLeases, AtomicLong::doubleValue)
 				.description("Live (unreleased, unexpired) concurrency leases, fleet-wide").register(registry);
+		Gauge.builder(CREDENTIALS_EXPIRING, expiringCredentials, AtomicLong::doubleValue)
+				.description("Active service-account credentials that stop authenticating within 14 days")
+				.register(registry);
 	}
 
 	public void recordSessionLimitDenied(String accessModel) {
@@ -65,6 +70,10 @@ public class SloMetrics {
 
 	public void updateLiveLeases(long count) {
 		liveLeases.set(count);
+	}
+
+	public void updateExpiringCredentials(long count) {
+		expiringCredentials.set(count);
 	}
 
 	public void recordLeaseGaugeRefreshFailed() {
