@@ -10,6 +10,8 @@ import reactor.core.publisher.Mono;
 @Component
 public class IdTokenValidator {
 
+	private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(IdTokenValidator.class);
+
 	static final String EMAIL_CLAIM = "email";
 	static final String EMAIL_VERIFIED_CLAIM = "email_verified";
 
@@ -19,6 +21,13 @@ public class IdTokenValidator {
 	public IdTokenValidator(IdpJwtDecoder decoder, OidcProperties properties) {
 		this.decoder = decoder;
 		this.properties = properties;
+		if (properties.isEnabled() && EMAIL_CLAIM.equals(properties.getIdentityClaim())
+				&& !properties.isRequireEmailVerified()) {
+			LOG.warn("sessionlayer.oidc.require-email-verified=false: an email the IdP does not mark verified is"
+					+ " accepted as an identity. Some IdPs (Microsoft Entra ID among them) let a user or tenant set"
+					+ " that address, so restrict who can sign in, or key identities by an immutable claim"
+					+ " (identity-claim=sub or oid).");
+		}
 	}
 
 	public static final class InvalidIdToken extends RuntimeException {
@@ -65,6 +74,20 @@ public class IdTokenValidator {
 	 * would put two namespaces under one name.
 	 */
 	public ResolvedIdentity resolve(Jwt jwt) {
+		return new ResolvedIdentity(identityOf(jwt), extractGroups(jwt), jwt.getSubject());
+	}
+
+	/**
+	 * The one rule for naming a principal from any IdP-signed token (ID token,
+	 * bearer, logout token): the configured claim, required; with
+	 * {@code identity-claim=email}, vouched for by {@code email_verified} unless
+	 * the opt-out covers its absence.
+	 *
+	 * @throws InvalidIdToken
+	 *             with {@link InvalidIdToken#IDENTITY_CLAIM_MISSING} or
+	 *             {@link InvalidIdToken#EMAIL_NOT_VERIFIED}
+	 */
+	public String identityOf(Jwt jwt) {
 		String claim = properties.getIdentityClaim();
 		String identity = jwt.getClaimAsString(claim);
 		if (identity == null || identity.isBlank()) {
@@ -74,7 +97,7 @@ public class IdTokenValidator {
 		if (EMAIL_CLAIM.equals(claim)) {
 			requireVerifiedEmail(jwt);
 		}
-		return new ResolvedIdentity(identity, extractGroups(jwt), jwt.getSubject());
+		return identity;
 	}
 
 	private void requireVerifiedEmail(Jwt jwt) {

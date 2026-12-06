@@ -143,13 +143,29 @@ class OidcIdentitySemanticsIT extends AbstractAuthIT {
 	}
 
 	@Test
-	void aLogoutTokenNamingTheEmailRevokesThatEmailsPins() {
+	void aLogoutTokenNamingAVerifiedEmailRevokesThatEmailsPins() {
 		String email = "carol-" + UUID.randomUUID() + "@corp.example";
 		pinService.create("SHA256:" + UUID.randomUUID(), email, null, List.of("deploy"), 600, "test").block();
 
-		logout("sub-" + UUID.randomUUID(), Map.of("email", email)).expectStatus().isOk();
+		logout("sub-" + UUID.randomUUID(), Map.of("email", email, "email_verified", true)).expectStatus().isOk();
 
 		assertThat(pinService.listActive(email).collectList().block()).isEmpty();
+	}
+
+	/**
+	 * Revoking by an address the IdP does not vouch for would let one IdP user
+	 * revoke another's pins: the same rule as a sign-in applies.
+	 */
+	@Test
+	void aLogoutTokenNamingAnUnverifiedEmailRevokesNothing() {
+		String email = "dan-" + UUID.randomUUID() + "@corp.example";
+		pinService.create("SHA256:" + UUID.randomUUID(), email, null, List.of("deploy"), 600, "test").block();
+
+		logout("sub-" + UUID.randomUUID(), Map.of("email", email, "email_verified", false)).expectStatus()
+				.isBadRequest();
+		logout("sub-" + UUID.randomUUID(), Map.of("email", email)).expectStatus().isBadRequest();
+
+		assertThat(pinService.listActive(email).collectList().block()).hasSize(1);
 	}
 
 	private Map<String, String> begin() {

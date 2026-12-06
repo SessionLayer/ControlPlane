@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.web;
 
 import io.sessionlayer.controlplane.auth.AuthProperties;
 import io.sessionlayer.controlplane.auth.RateLimiter;
+import io.sessionlayer.controlplane.oidc.IdTokenValidator;
 import io.sessionlayer.controlplane.oidc.IdpJwtDecoder;
 import io.sessionlayer.controlplane.oidc.OidcProperties;
 import io.sessionlayer.controlplane.pin.PinService;
@@ -20,10 +21,12 @@ import reactor.core.publisher.Mono;
  * logout token names. EXPERIMENTAL in 1.0. Pins are keyed by the configured
  * identity claim, and most IdPs put only {@code sub} and {@code sid} in a
  * logout token, so under the default {@code identity-claim=email} a logout
- * usually names no one this Control Plane knows. It never falls back to
- * {@code sub}, which is a different namespace: a token without the claim is
- * answered 400, so the IdP records a failed logout instead of a 200 that
- * revoked nothing.
+ * usually names no one this Control Plane knows. The principal is named by the
+ * same rule as a sign-in ({@link IdTokenValidator#identityOf}): never by
+ * {@code sub}, and an email only when the IdP vouches for it, since revoking
+ * pins by an unverified address would let one IdP user revoke another's. A
+ * token that names no one that way is answered 400, so the IdP records a failed
+ * logout instead of a 200 that revoked nothing.
  */
 @RestController
 public class BackchannelLogoutController {
@@ -33,14 +36,17 @@ public class BackchannelLogoutController {
 	private static final String LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout";
 
 	private final IdpJwtDecoder idpJwtDecoder;
+	private final IdTokenValidator idTokenValidator;
 	private final OidcProperties oidcProperties;
 	private final PinService pinService;
 	private final RateLimiter rateLimiter;
 	private final AuthProperties authProperties;
 
-	public BackchannelLogoutController(IdpJwtDecoder idpJwtDecoder, OidcProperties oidcProperties,
-			PinService pinService, RateLimiter rateLimiter, AuthProperties authProperties) {
+	public BackchannelLogoutController(IdpJwtDecoder idpJwtDecoder, IdTokenValidator idTokenValidator,
+			OidcProperties oidcProperties, PinService pinService, RateLimiter rateLimiter,
+			AuthProperties authProperties) {
 		this.idpJwtDecoder = idpJwtDecoder;
+		this.idTokenValidator = idTokenValidator;
 		this.oidcProperties = oidcProperties;
 		this.pinService = pinService;
 		this.rateLimiter = rateLimiter;
@@ -63,11 +69,12 @@ public class BackchannelLogoutController {
 				if (!isLogoutToken(jwt)) {
 					return Mono.just(ResponseEntity.badRequest().<Void>build());
 				}
-				String identity = identityOf(jwt);
-				if (identity == null) {
-					LOG.warn("Back-channel logout (experimental) refused: the logout token has no '{}' claim"
-							+ " (sessionlayer.oidc.identity-claim), so it names no pin holder; nothing was revoked",
-							oidcProperties.getIdentityClaim());
+				String identity;
+				try {
+					identity = idTokenValidator.identityOf(jwt);
+				} catch (IdTokenValidator.InvalidIdToken unnamed) {
+					LOG.warn("Back-channel logout (experimental) refused, nothing was revoked: {}",
+							unnamed.getMessage());
 					return Mono.just(ResponseEntity.badRequest().<Void>build());
 				}
 				return pinService.revokeForIdentity(identity, "oidc-idp", "backchannel_logout")
@@ -86,10 +93,5 @@ public class BackchannelLogoutController {
 		boolean hasLogoutEvent = events instanceof Map<?, ?> map && map.containsKey(LOGOUT_EVENT);
 		boolean hasSubjectOrSession = jwt.getSubject() != null || jwt.getClaimAsString("sid") != null;
 		return hasLogoutEvent && hasSubjectOrSession;
-	}
-
-	private String identityOf(Jwt jwt) {
-		String claimed = jwt.getClaimAsString(oidcProperties.getIdentityClaim());
-		return claimed != null && !claimed.isBlank() ? claimed : null;
 	}
 }
