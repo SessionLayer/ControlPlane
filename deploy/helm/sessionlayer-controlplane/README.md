@@ -84,9 +84,10 @@ image versions that coexist during a rollout is an application concern
 The Secret carries `SPRING_FLYWAY_PASSWORD`,
 `SPRING_FLYWAY_PLACEHOLDERS_CPRUNTIMEPASSWORD`, `SPRING_R2DBC_PASSWORD`,
 `SESSIONLAYER_CA_LOCAL_KEK_BASE64`, `SESSIONLAYER_OIDC_CLIENT_SECRET`,
-`SESSIONLAYER_OIDC_STATE_HMAC_KEY`,
 `SESSIONLAYER_RECORDING_WORM_ACCESS_KEY` and
-`SESSIONLAYER_RECORDING_WORM_SECRET_KEY`.
+`SESSIONLAYER_RECORDING_WORM_SECRET_KEY`. `SESSIONLAYER_OIDC_STATE_HMAC_KEY`
+is optional: unset, the OIDC sign-in key is derived from the KEK, so both
+replicas agree on it.
 
 > **Warning:** the Control Plane refuses to start when
 > `SESSIONLAYER_CA_LOCAL_KEK_BASE64` is absent unless
