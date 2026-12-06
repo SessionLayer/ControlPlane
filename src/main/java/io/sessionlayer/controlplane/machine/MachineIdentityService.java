@@ -284,6 +284,12 @@ public class MachineIdentityService {
 
 	// The actor is never the presented client_id: an unauthenticated caller chooses
 	// it, and a denied event must not be attributable to a client it names.
+	//
+	// A refusal that cannot be audited is not answered as an ordinary refusal: the
+	// write failure propagates, as it does on the success path and for a denied
+	// oidc.login, so the caller gets an error and the audit gap is visible. Nothing
+	// is issued either way. Swallowing it hid every lost denial record, which is
+	// exactly the trail a credential-guessing run leaves.
 	private Mono<Void> auditDenied(TokenRequest request, String sourceIp, String reason) {
 		Map<String, String> detail = new java.util.LinkedHashMap<>();
 		detail.put("reason", reason);
@@ -291,8 +297,12 @@ public class MachineIdentityService {
 		if (!blank(request.clientId())) {
 			detail.put("claimed_client_id", request.clientId());
 		}
-		return audit.record(AuditRecord.builder(UNAUTHENTICATED, null, "machine.token.issue", "denied").detail(detail)
-				.sourceIp(auditableIp(sourceIp)).build()).onErrorResume(e -> Mono.empty());
+		return audit
+				.record(AuditRecord.builder(UNAUTHENTICATED, null, "machine.token.issue", "denied").detail(detail)
+						.sourceIp(auditableIp(sourceIp)).build())
+				.doOnError(failure -> LOG
+						.error("machine.token.issue denial ({}) could not be audited; failing the request instead of "
+								+ "answering an unaudited refusal: {}", reason, failure.toString()));
 	}
 
 	private Mono<ServiceAccount> authenticate(TokenRequest request) {
