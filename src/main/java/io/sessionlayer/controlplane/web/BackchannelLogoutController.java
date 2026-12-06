@@ -10,9 +10,11 @@ import io.sessionlayer.controlplane.oidc.OidcProperties;
 import io.sessionlayer.controlplane.pin.PinService;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -71,22 +73,22 @@ public class BackchannelLogoutController {
 	 * spec-conforming IdP's token never arrived and every logout was a 400.
 	 */
 	@PostMapping("/v1/auth/backchannel-logout")
-	public Mono<ResponseEntity<Void>> logout(ServerWebExchange exchange) {
+	public Mono<ResponseEntity<Object>> logout(ServerWebExchange exchange) {
 		return exchange.getFormData().map(form -> Optional.ofNullable(form.getFirst("logout_token")))
 				.flatMap(token -> token.filter(t -> !t.isBlank()).map(logoutToken -> logout(logoutToken, exchange))
-						.orElseGet(() -> Mono.just(ResponseEntity.badRequest().build())));
+						.orElseGet(() -> Mono.just(refused())));
 	}
 
-	private Mono<ResponseEntity<Void>> logout(String logoutToken, ServerWebExchange exchange) {
+	private Mono<ResponseEntity<Object>> logout(String logoutToken, ServerWebExchange exchange) {
 		String ip = ClientAddresses.sourceIp(exchange);
 		String bucket = "bcl:" + RateLimiter.addressKey(ip);
 		return rateLimiter.tryAcquire(bucket, authProperties.getTokenEndpoint()).flatMap(allowed -> {
 			if (!allowed) {
-				return Mono.just(ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).<Void>build());
+				return Mono.just(ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).build());
 			}
 			return idpJwtDecoder.decode(logoutToken).flatMap(jwt -> {
 				if (!isLogoutToken(jwt)) {
-					return Mono.just(ResponseEntity.badRequest().<Void>build());
+					return Mono.just(refused());
 				}
 				// OIDC BCL 1.0 §2.4: jti is REQUIRED; §2.6: a recently received jti may be
 				// refused. Spent once, here, for the token's lifetime: a captured logout
@@ -97,28 +99,42 @@ public class BackchannelLogoutController {
 					if (!fresh) {
 						LOG.warn("Back-channel logout (experimental) refused, nothing was revoked: the logout token's"
 								+ " jti was already used");
-						return Mono.just(ResponseEntity.badRequest().<Void>build());
+						return Mono.just(refused());
 					}
 					return revoke(jwt);
 				});
 			}).onErrorResume(e -> {
 				LOG.warn("Back-channel logout (experimental) refused, nothing was revoked: the logout token did not"
 						+ " validate ({})", e.toString());
-				return Mono.just(ResponseEntity.status(HttpStatus.BAD_REQUEST).build());
+				return Mono.just(refused());
 			});
 		});
 	}
 
-	private Mono<ResponseEntity<Void>> revoke(Jwt jwt) {
+	private Mono<ResponseEntity<Object>> revoke(Jwt jwt) {
 		String identity;
 		try {
 			identity = idTokenValidator.identityOf(jwt);
 		} catch (IdTokenValidator.InvalidIdToken unnamed) {
 			LOG.warn("Back-channel logout (experimental) refused, nothing was revoked: {}", unnamed.getMessage());
-			return Mono.just(ResponseEntity.badRequest().<Void>build());
+			return Mono.just(refused());
 		}
 		return pinService.revokeForIdentity(identity, "oidc-idp", "backchannel_logout")
-				.thenReturn(ResponseEntity.ok().<Void>build());
+				.thenReturn(ResponseEntity.ok().build());
+	}
+
+	/**
+	 * OIDC BCL 1.0 §2.8: a refused logout is a 400, and a body it carries MUST have
+	 * an {@code error} member. The body is this API's usual problem document with
+	 * {@code error: invalid_request} added, and never says which check failed.
+	 */
+	private static ResponseEntity<Object> refused() {
+		Map<String, Object> problem = new LinkedHashMap<>();
+		problem.put("type", ApiProblemType.MALFORMED.typeUri());
+		problem.put("title", ApiProblemType.MALFORMED.title());
+		problem.put("status", HttpStatus.BAD_REQUEST.value());
+		problem.put("error", "invalid_request");
+		return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem);
 	}
 
 	// OIDC BCL 1.0 §2.6: an ID token carries a nonce; a logout token MUST NOT, MUST

@@ -134,6 +134,27 @@ class BackchannelLogoutIT extends AbstractAuthIT {
 				value -> assertThat(value.split(",")).extracting(String::trim).contains("no-store"));
 	}
 
+	/**
+	 * §2.8: a refusal that carries a body MUST carry an {@code error} member. Each
+	 * kind of refusal, a missing token, one that does not parse, and an ID token
+	 * posing as a logout token, answers the same problem document with
+	 * {@code error: invalid_request}, saying nothing about which check failed.
+	 */
+	@Test
+	void everyRefusalCarriesTheOidcErrorMember() {
+		Map<String, Object> claims = new HashMap<>(verified(pinned()));
+		claims.put("nonce", "n-" + UUID.randomUUID());
+		String idToken = IDP.token("sub-" + UUID.randomUUID(), claims, CLIENT_ID, Instant.now().plusSeconds(120));
+		for (WebTestClient.ResponseSpec refusal : List
+				.of(client.post().uri("/v1/auth/backchannel-logout").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+						.body(BodyInserters.fromFormData("other", "x")).exchange(), post("not.a.jwt"), post(idToken))) {
+			refusal.expectStatus().isBadRequest().expectHeader()
+					.contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON).expectBody().jsonPath("$.error")
+					.isEqualTo("invalid_request").jsonPath("$.type").isEqualTo("about:blank").jsonPath("$.status")
+					.isEqualTo(400).jsonPath("$.detail").doesNotExist();
+		}
+	}
+
 	private String pinned() {
 		String email = "logout-" + UUID.randomUUID() + "@corp.example";
 		pinService.create("SHA256:" + UUID.randomUUID(), email, null, List.of("deploy"), 600, "test").block();
