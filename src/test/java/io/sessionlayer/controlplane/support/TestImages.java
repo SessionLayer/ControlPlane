@@ -17,6 +17,12 @@ public final class TestImages {
 	/** {@code postgres:17-alpine}. */
 	public static final String POSTGRES = "postgres@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73";
 
+	/**
+	 * {@code chrislusf/seaweedfs}, weed 4.56: an S3 gateway with Object Lock, the
+	 * WORM store the recording tests run against. Published for linux/amd64 only.
+	 */
+	public static final String SEAWEEDFS = "chrislusf/seaweedfs@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d";
+
 	private TestImages() {
 	}
 }

@@ -39,6 +39,7 @@ import io.sessionlayer.controlplane.grpc.v1.TunnelAudit;
 import io.sessionlayer.controlplane.grpc.v1.UploadCredential;
 import io.sessionlayer.controlplane.grpc.v1.WormMode;
 import io.sessionlayer.controlplane.recording.RecordingStore.PresignedAccess;
+import io.sessionlayer.controlplane.recording.SeaweedFsS3;
 import io.sessionlayer.controlplane.recording.WormObjectStore;
 import io.sessionlayer.controlplane.recording.WormProperties;
 import java.net.URI;
@@ -51,9 +52,6 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.wait.strategy.Wait;
-import org.testcontainers.utility.DockerImageName;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
@@ -69,25 +67,9 @@ class RecordingIT extends AbstractMtlsIT {
 	private static final JsonNodeFactory JSON = JsonNodeFactory.instance;
 	private static final String BUCKET = "recordings-" + UUID.randomUUID().toString().substring(0, 8);
 
-	@SuppressWarnings("resource") // shared singleton; stopped by Ryuk at JVM exit
-	static final GenericContainer<?> MINIO = new GenericContainer<>(
-			DockerImageName.parse("minio/minio:RELEASE.2025-04-08T15-41-24Z")).withCommand("server", "/data")
-			.withEnv("MINIO_ROOT_USER", "sessionlayer").withEnv("MINIO_ROOT_PASSWORD", "sessionlayer-dev-secret")
-			.withExposedPorts(9000).waitingFor(Wait.forHttp("/minio/health/live").forPort(9000).forStatusCode(200));
-
-	static {
-		MINIO.start();
-	}
-
 	@org.springframework.test.context.DynamicPropertySource
 	static void worm(org.springframework.test.context.DynamicPropertyRegistry registry) {
-		registry.add("sessionlayer.recording.worm.endpoint",
-				() -> "http://" + MINIO.getHost() + ":" + MINIO.getMappedPort(9000));
-		registry.add("sessionlayer.recording.worm.bucket", () -> BUCKET);
-		registry.add("sessionlayer.recording.worm.region", () -> "us-east-1");
-		registry.add("sessionlayer.recording.worm.access-key", () -> "sessionlayer");
-		registry.add("sessionlayer.recording.worm.secret-key", () -> "sessionlayer-dev-secret");
-		registry.add("sessionlayer.recording.worm.path-style-access", () -> "true");
+		SeaweedFsS3.register(registry, BUCKET);
 	}
 
 	@Autowired
