@@ -7,6 +7,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import io.grpc.ManagedChannel;
 import io.netty.handler.ssl.SslContext;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.breakglass.BreakglassCredentialService;
 import io.sessionlayer.controlplane.ca.wire.SshWriter;
 import io.sessionlayer.controlplane.data.config.DpRule;
@@ -32,6 +33,7 @@ import io.sessionlayer.controlplane.grpc.v1.ResolveOtpResponse;
 import io.sessionlayer.controlplane.grpc.v1.ResolvePinRequest;
 import io.sessionlayer.controlplane.grpc.v1.ResolvePinResponse;
 import io.sessionlayer.controlplane.otp.OtpService;
+import io.sessionlayer.controlplane.pin.AutoPinService;
 import io.sessionlayer.controlplane.pin.PinService;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -93,6 +95,8 @@ class AutoPinIT extends AbstractMtlsIT {
 	private AccessLockRepository accessLocks;
 	@Autowired
 	private BreakglassCredentialService breakglass;
+	@Autowired
+	private AutoPinService autoPins;
 
 	private final List<ManagedChannel> channels = new ArrayList<>();
 	private final List<UUID> createdLocks = new ArrayList<>();
@@ -489,6 +493,35 @@ class AutoPinIT extends AbstractMtlsIT {
 		assertThat(resolvePin(fingerprint, "10.90.19.7").getIdentity().getResolved()).isFalse();
 	}
 
+	// A spelling Authorize refuses (KELVIN SIGN for K) is audited as presented,
+	// never folded into the person it imitates, and never pinned, even with that
+	// person's live token.
+	@Test
+	void aRefusedLookAlikeSpellingIsAuditedAsPresentedAndNeverPinned() {
+		String tag = unique();
+		String victim = "kate-" + tag + "@corp.example";
+		String lookAlike = "\u212Aate-" + tag + "@corp.example";
+		Login login = login(victim, "10.90.22.7");
+		Login imitation = new Login(lookAlike, login.node(), login.sourceIp(), login.token());
+		String fingerprint = fingerprint();
+
+		assertThat(authorize(gateway(), imitation, fingerprint, login.token()).getDecision())
+				.isEqualTo(Decision.DECISION_DENY);
+
+		assertThat(pinsFor(fingerprint)).isEmpty();
+		assertThat(latestPinCreate(lookAlike)).isEqualTo("denied|auto|" + gateway().gatewayId());
+		assertThat(latestPinCreateReason(lookAlike)).isEqualTo(IdentityMatching.NOT_ACCEPTED);
+		assertThat(pinCreateRows(victim)).isZero();
+		assertThat(tokenRows(login.token())).isZero();
+	}
+
+	@Test
+	void noPinTokenIsMintedForARefusedSpelling() {
+		String lookAlike = "\u212Aate-" + unique() + "@corp.example";
+
+		assertThat(autoPins.mint(gateway().gatewayId(), lookAlike, "10.90.23.7").block()).isNull();
+	}
+
 	// A connection that authenticated by a pin or a certificate has no token, so a
 	// fingerprint alone pins nothing.
 	@Test
@@ -640,6 +673,11 @@ class AutoPinIT extends AbstractMtlsIT {
 				.sql("SELECT detail->>:key FROM runtime.audit_event "
 						+ "WHERE action = 'pin.create' AND subject = :identity ORDER BY seq DESC LIMIT 1")
 				.bind("key", key).bind("identity", identity).map(r -> r.get(0, String.class)).one().block();
+	}
+
+	private long pinCreateRows(String identity) {
+		return db.sql("SELECT count(*) FROM runtime.audit_event WHERE action = 'pin.create' AND subject = :identity")
+				.bind("identity", identity).map(r -> r.get(0, Long.class)).one().block();
 	}
 
 	private String latestPinCreateReason(String identity) {
