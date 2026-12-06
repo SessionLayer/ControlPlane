@@ -18,7 +18,8 @@ public class AuthMaintenanceService {
 	private static final Logger LOG = LoggerFactory.getLogger(AuthMaintenanceService.class);
 
 	private static final String[] PRUNES = {"DELETE FROM runtime.consumed_assertion WHERE not_after < now()",
-			"DELETE FROM runtime.auth_rate_limit WHERE window_start < now() - interval '1 hour'",
+			// Only a window that has ended: a fixed cut-off would reset any longer window.
+			"DELETE FROM runtime.auth_rate_limit WHERE window_end < now()",
 			"DELETE FROM runtime.oidc_login WHERE expires_at < now() - interval '1 hour'",
 			"DELETE FROM runtime.device_flow WHERE expires_at < now() - interval '1 day'",
 			"DELETE FROM runtime.otp WHERE expires_at < now() - interval '1 hour'",
