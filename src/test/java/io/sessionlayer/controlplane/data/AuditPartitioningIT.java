@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.test.StepVerifier;
@@ -126,9 +127,11 @@ class AuditPartitioningIT extends AbstractDataIT {
 		ensure(-2);
 		Instant cutoff = YearMonth.now(ZoneOffset.UTC).minusMonths(1).atDay(1).atStartOfDay(ZoneOffset.UTC).toInstant();
 
-		StepVerifier.create(
-				ownerClient().sql("SELECT runtime.audit_prune_before(:c)").bind("c", cutoff).fetch().rowsUpdated())
-				.verifyErrorMatches(e -> e.getMessage().contains("audit retention window"));
+		StepVerifier
+				.create(ownerClient().sql("SELECT runtime.audit_prune_before(:c)").bind("c", cutoff).fetch()
+						.rowsUpdated())
+				.verifyErrorMatches(e -> NestedExceptionUtils.getMostSpecificCause(e).getMessage()
+						.contains("audit retention window"));
 		assertThat(partitionCount(partitionOf(-2))).isEqualTo(1);
 	}
 
