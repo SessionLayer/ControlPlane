@@ -1,5 +1,7 @@
 package io.sessionlayer.controlplane.audit;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.r2dbc.postgresql.codec.Json;
 import io.r2dbc.spi.Parameters;
 import io.sessionlayer.controlplane.authz.IdentityMatching;
@@ -55,6 +57,15 @@ public class PostgresAuditEventStore implements AuditEventStore {
 
 	private static final long LAG_WARNING_INTERVAL_NANOS = Duration.ofMinutes(1).toNanos();
 
+	/**
+	 * {@code sessionlayer_audit_append_clock_behind_total{stamped}}: appends whose
+	 * writer's clock was behind the chain head, stamped with the head's time
+	 * ({@code head}) or, beyond {@link #MAX_CLOCK_LAG}, with their own
+	 * ({@code own}, what the shipped {@code AuditClockSkew} rule alerts on).
+	 */
+	static final String CLOCK_BEHIND = "sessionlayer.audit.append.clock_behind";
+	static final String TAG_STAMPED = "stamped";
+
 	// The identity sequence behind audit_event.seq (V1__baseline.sql, CACHE 1).
 	private static final String ALLOCATE_SEQ = "SELECT nextval('runtime.audit_event_seq_seq') AS seq "
 			+ "FROM generate_series(1, $1)";
@@ -76,15 +87,18 @@ public class PostgresAuditEventStore implements AuditEventStore {
 	private final IdentityMatching identities;
 	private final Clock clock;
 	private final AtomicLong lastLagWarning = new AtomicLong(System.nanoTime() - LAG_WARNING_INTERVAL_NANOS);
+	private final Counter stampedWithHead;
+	private final Counter stampedWithOwnClock;
 
 	@Autowired
 	public PostgresAuditEventStore(AuditEventRepository events, ObjectMapper objectMapper, DatabaseClient db,
-			TransactionalOperator tx, AuditForwarder forwarder, IdentityMatching identities) {
-		this(events, objectMapper, db, tx, forwarder, identities, Clock.systemUTC());
+			TransactionalOperator tx, AuditForwarder forwarder, IdentityMatching identities, MeterRegistry meters) {
+		this(events, objectMapper, db, tx, forwarder, identities, meters, Clock.systemUTC());
 	}
 
 	PostgresAuditEventStore(AuditEventRepository events, ObjectMapper objectMapper, DatabaseClient db,
-			TransactionalOperator tx, AuditForwarder forwarder, IdentityMatching identities, Clock clock) {
+			TransactionalOperator tx, AuditForwarder forwarder, IdentityMatching identities, MeterRegistry meters,
+			Clock clock) {
 		this.events = events;
 		this.objectMapper = objectMapper;
 		this.db = db;
@@ -92,6 +106,17 @@ public class PostgresAuditEventStore implements AuditEventStore {
 		this.forwarder = forwarder;
 		this.identities = identities;
 		this.clock = clock;
+		// Both series exist at zero from startup, so the first lagging append after
+		// a restart is an increase() the alert sees.
+		this.stampedWithHead = clockBehind(meters, "head");
+		this.stampedWithOwnClock = clockBehind(meters, "own");
+	}
+
+	private static Counter clockBehind(MeterRegistry meters, String stamped) {
+		return Counter.builder(CLOCK_BEHIND).tag(TAG_STAMPED, stamped)
+				.description("Audit appends whose writer's clock was behind the newest audit event, by the time "
+						+ "they were stamped with")
+				.register(meters);
 	}
 
 	@Override
@@ -173,9 +198,15 @@ public class PostgresAuditEventStore implements AuditEventStore {
 	 */
 	private Instant appendTime(ChainHead head) {
 		Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+		if (head.occurredAt() == null || !now.isBefore(head.occurredAt())) {
+			return now;
+		}
 		Instant stamped = notBeforeHead(now, head.occurredAt());
-		if (stamped.equals(now) && head.occurredAt() != null && now.isBefore(head.occurredAt())) {
+		if (stamped.equals(now)) {
+			stampedWithOwnClock.increment();
 			warnClockLag(now, head.occurredAt());
+		} else {
+			stampedWithHead.increment();
 		}
 		return stamped;
 	}

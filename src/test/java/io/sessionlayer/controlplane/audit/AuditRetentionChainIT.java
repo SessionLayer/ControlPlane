@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.audit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactoryOptions;
 import io.sessionlayer.controlplane.audit.AuditChainVerifier.Reason;
@@ -83,6 +84,8 @@ class AuditRetentionChainIT {
 	@Autowired
 	private IdentityMatching identities;
 
+	private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+
 	@Test
 	void theRetainedChainVerifiesFromItsFirstRowAndAMutatedRowIsFound() {
 		assertThat(events.findChainOrdered().collectList().block()).as("a fresh chain").isEmpty();
@@ -134,10 +137,22 @@ class AuditRetentionChainIT {
 		assertThat(afterTamper.reason()).isEqualTo(Reason.RECORD_HASH_MISMATCH);
 		assertThat(afterTamper.failedAt().id()).isEqualTo(victim.id());
 		assertThat(afterTamper.rows()).isEqualTo(2);
+
+		// kept-2 and kept-4 were lifted to the head. A writer an hour behind is past
+		// the limit: it keeps its own time and counts for the AuditClockSkew alert.
+		assertThat(clockBehind("head")).isEqualTo(2.0);
+		assertThat(clockBehind("own")).isZero();
+		write(early, "late");
+		assertThat(clockBehind("own")).isEqualTo(1.0);
+	}
+
+	private double clockBehind(String stamped) {
+		return meters.get(PostgresAuditEventStore.CLOCK_BEHIND).tag(PostgresAuditEventStore.TAG_STAMPED, stamped)
+				.counter().count();
 	}
 
 	private PostgresAuditEventStore replicaAt(Instant now) {
-		return new PostgresAuditEventStore(events, objectMapper, db, tx, forwarder, identities,
+		return new PostgresAuditEventStore(events, objectMapper, db, tx, forwarder, identities, meters,
 				Clock.fixed(now, ZoneOffset.UTC));
 	}
 
