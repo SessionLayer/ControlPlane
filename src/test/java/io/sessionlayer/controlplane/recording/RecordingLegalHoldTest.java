@@ -121,7 +121,7 @@ class RecordingLegalHoldTest {
 		when(sessions.save(any(SshSession.class))).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
 
 		StepVerifier.create(registration(worm).finalizeRecording(gatewayId, recordingId, "finalized", null, null,
-				"v-finalized", 42, null, null)).expectNext("finalized").verifyComplete();
+				"v-finalized", 42, null, null, 0, 0)).expectNext("finalized").verifyComplete();
 
 		verify(worm).setLegalHold(objectKey, "v-finalized", true);
 	}
@@ -138,7 +138,7 @@ class RecordingLegalHoldTest {
 		when(sessions.save(any(SshSession.class))).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
 
 		StepVerifier.create(registration(worm).finalizeRecording(gatewayId, recordingId, "finalized", null, null,
-				"v-finalized", 42, null, null)).expectNext("finalized").verifyComplete();
+				"v-finalized", 42, null, null, 0, 0)).expectNext("finalized").verifyComplete();
 
 		verify(worm, never()).setLegalHold(any(), any(), eq(true));
 	}
@@ -157,7 +157,7 @@ class RecordingLegalHoldTest {
 		when(sessions.save(any(SshSession.class))).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
 
 		StepVerifier.create(registration(worm).finalizeRecording(gatewayId, recordingId, "finalized", null, null,
-				"v-finalized", 42, null, null)).expectNext("finalized").verifyComplete();
+				"v-finalized", 42, null, null, 0, 0)).expectNext("finalized").verifyComplete();
 	}
 
 	private RecordingRef finalizedRef(boolean held) {
