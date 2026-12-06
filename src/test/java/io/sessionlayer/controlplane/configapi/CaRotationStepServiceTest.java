@@ -159,6 +159,9 @@ class CaRotationStepServiceTest {
 		assertThat(problem.type()).isEqualTo(ApiProblemType.CONFLICT);
 		assertThat(problem.getMessage()).contains("can be drained from " + outgoingSince.plus(Duration.ofMinutes(5)))
 				.contains("force");
+		// The same time as an RFC 9457 member, so a client need not parse detail.
+		assertThat(problem.members()).containsEntry("drainableAt",
+				outgoingSince.plus(Duration.ofMinutes(5)).toString());
 		verify(rotation, never()).drain(any(CaConfig.class));
 
 		CaConfig due = stored("session", "outgoing", outgoingSince.minus(Duration.ofDays(1)),

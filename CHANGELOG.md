@@ -86,6 +86,13 @@ stops at `incoming`: the new key is trusted and exported, and signs nothing.
    it is allowed; `{"force": true}` drains at once, for a key believed
    compromised. Then remove the drained line from nodes and clients.
 
+A trusted CA (incoming, active or outgoing) leaves the trusted set only through
+a rotation step. `DELETE /v1/cas/{caId}` abandons an incoming CA's rotation and
+needs `ca:rotate`; on an outgoing CA it is a `409` that names the drain; the
+active CA stays undeletable, and the database refuses it too. `PUT` is a `409`
+on any trusted CA: only an expired CA can be edited. An early drain's `409`
+carries `drainableAt`, so a client can show when the drain is allowed.
+
 **Before you upgrade:** a script that rotated a CA and expected the new key to be
 signing must now call `promote` after distributing the key, and `drain` after
 the wait. New audit actions `ca.promote` and `ca.drain`; `ca.rotate` now means a

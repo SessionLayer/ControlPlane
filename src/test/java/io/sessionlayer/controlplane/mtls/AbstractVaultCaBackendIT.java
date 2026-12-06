@@ -153,7 +153,7 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 			if (active != null && !"local".equals(active.backend())) {
 				rotateAndPromote(active, "local", "local:restore-" + UUID.randomUUID());
 			}
-			caRotation.drain(kind).block();
+			drainOutgoing(kind);
 		}
 		for (RecordingVaultProxy.Call call : proxy().calls()) {
 			String line = call.method() + " " + call.path();
@@ -172,6 +172,14 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 	protected CaConfig adopt(String kind, String keyReference) {
 		CaConfig active = caConfigs.findByCaKindAndRotationState(kind, "active").block();
 		return rotateAndPromote(active, "vault", keyReference);
+	}
+
+	/**
+	 * Retires every outgoing CA of the kind at once, as a drain with force would.
+	 */
+	private void drainOutgoing(String kind) {
+		caConfigs.findByCaKind(kind).filter(ca -> "outgoing".equals(ca.rotationState())).concatMap(caRotation::drain)
+				.blockLast();
 	}
 
 	/**
@@ -420,7 +428,7 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 		String replacement = vault().mountSshCa("ssh-users", "ec", 256);
 		vault().writeRole(replacement, "users", vault().userRole(replacement));
 		rotateAndPromote(retiredCa, "vault", replacement + "/roles/users");
-		caRotation.drain("user").block();
+		drainOutgoing("user");
 		assertThat(caConfigs.findById(retiredCa.id()).block().rotationState()).isEqualTo("expired");
 		vault().writeRole(retired, "session", vault().sessionRole());
 
@@ -613,7 +621,7 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 		assertThat(caSigner.activeSigner("session").block().caPublicKeyBlob())
 				.isEqualTo(blobOf(vault().caPublicKeyLine(second)));
 
-		caRotation.drain("session").block();
+		drainOutgoing("session");
 		assertThat(caRotation.trustedCaKeys("session").block().stream().map(AbstractVaultCaBackendIT::blobOf))
 				.noneSatisfy(key -> assertThat(key).isEqualTo(blobOf(vault().caPublicKeyLine(first))));
 	}

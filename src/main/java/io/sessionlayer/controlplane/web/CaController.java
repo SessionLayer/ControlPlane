@@ -89,10 +89,21 @@ public class CaController implements CasApi {
 						.map(ca -> ResponseEntity.ok(toResource(ca)))));
 	}
 
+	/**
+	 * Abandoning a rotation is a step of it, so deleting an {@code incoming} CA
+	 * needs {@code ca:rotate}, like the rotate that stored it. Every other delete
+	 * needs {@code ca:manage}. The CA's state is read before the check, and the
+	 * delete removes the CA only as it was read.
+	 */
 	@Override
 	public Mono<ResponseEntity<Void>> deleteCa(UUID caId, ServerWebExchange exchange) {
-		return access.withPermission(PlatformPermissions.CA_MANAGE,
-				subject -> cas.delete(caId, subject.identity()).thenReturn(ResponseEntity.noContent().build()));
+		return cas.findForDelete(caId)
+				.flatMap(target -> access.withPermission(
+						CaConfigService.abandonsRotation(target)
+								? PlatformPermissions.CA_ROTATE
+								: PlatformPermissions.CA_MANAGE,
+						subject -> cas.delete(caId, target, subject.identity())
+								.thenReturn(ResponseEntity.noContent().build())));
 	}
 
 	@Override

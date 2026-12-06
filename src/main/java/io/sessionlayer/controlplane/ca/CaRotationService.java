@@ -238,12 +238,6 @@ public class CaRotationService {
 		return tx.transactional(body).then();
 	}
 
-	public Mono<Void> drain(String kind) {
-		Mono<Void> body = caConfigs.findByCaKind(kind).filter(c -> "outgoing".equals(c.rotationState()))
-				.concatMap(c -> caConfigs.save(withState(c, "expired"))).then();
-		return tx.transactional(body).then();
-	}
-
 	/**
 	 * Moves one {@code outgoing} CA to {@code expired}. The version check of the
 	 * save refuses a row that changed since {@code outgoing} was read.

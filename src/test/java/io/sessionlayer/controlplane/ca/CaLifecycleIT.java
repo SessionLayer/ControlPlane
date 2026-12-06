@@ -6,6 +6,7 @@ import io.sessionlayer.controlplane.ca.cert.CertificateProfiles;
 import io.sessionlayer.controlplane.ca.key.SshEcdsaPublicKeys;
 import io.sessionlayer.controlplane.configapi.CaConfigService;
 import io.sessionlayer.controlplane.data.config.CaConfig;
+import io.sessionlayer.controlplane.support.CaConfigCleanup;
 import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
 import java.security.interfaces.ECPublicKey;
@@ -71,6 +72,7 @@ class CaLifecycleIT {
 		// ca_key_material is INSERT/SELECT-only for the runtime role, so clean up as
 		// owner.
 		OwnerDb.of(POSTGRES).sql("DELETE FROM runtime.ca_key_material").then()
+				.then(OwnerDb.of(POSTGRES).sql(CaConfigCleanup.RETIRE_ALL).then())
 				.then(OwnerDb.of(POSTGRES).sql("DELETE FROM config.ca_config").then()).block(Duration.ofSeconds(10));
 		StepVerifier.create(signerService.activeSigner("session")).verifyError(CaSignerService.NoSignerAvailable.class);
 	}
@@ -104,7 +106,8 @@ class CaLifecycleIT {
 		assertThat(trusted()).hasSize(2);
 		assertThat(activeName()).isEqualTo("session-ca-2");
 
-		rotationService.drain("session").block(Duration.ofSeconds(10));
+		rotationService.drain(caConfigs.findByCaKindAndRotationState("session", "outgoing").block())
+				.block(Duration.ofSeconds(10));
 		assertThat(trusted()).hasSize(1);
 	}
 

@@ -15,6 +15,7 @@ import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.web.ApiProblemException;
 import io.sessionlayer.controlplane.web.CursorPages;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
@@ -35,6 +36,9 @@ public class CaConfigService {
 	private static final String VAULT = "vault";
 
 	private static final Set<String> API_KINDS = Set.of("user", "session", "host");
+
+	/** The rotation states whose keys a kind trusts: never edited, only rotated. */
+	private static final Set<String> TRUSTED_STATES = Set.of("incoming", ACTIVE, "outgoing");
 
 	private final CaConfigRepository caConfigs;
 	private final CaRotationService rotation;
@@ -97,7 +101,7 @@ public class CaConfigService {
 	 * an active CA would leave {@code ca_key_material} untouched while the
 	 * persisted public key goes stale relative to the new reference - every
 	 * certificate this CA kind issues would then fail to sign until someone
-	 * rotates. Refused outright for an active CA - {@code UpdateCaRequest} carries
+	 * rotates. Refused outright for a trusted CA - {@code UpdateCaRequest} carries
 	 * only these three fields plus {@code version}, so there is nothing else a
 	 * {@code PUT} on an active CA could legitimately change, and a {@code 200}
 	 * would claim it did something it did not.
@@ -108,17 +112,19 @@ public class CaConfigService {
 	 * is allowed to do to an active CA", and a client cannot tell which case it is
 	 * in without a prior read anyway. {@code POST /v1/cas/{caId}/rotate} is the
 	 * only operation that provisions a real key and re-publishes trust, so it is
-	 * the only one allowed to touch them. Non-active rows
-	 * (incoming/outgoing/expired) are not signing and remain editable.
+	 * the only one allowed to touch them. The same holds for an incoming or
+	 * outgoing CA: its key is in the trusted set nodes and clients install, and an
+	 * edit would point its reference away from the pinned key that set holds. Only
+	 * an expired CA, out of trust, remains editable.
 	 */
 	public Mono<CaConfig> update(UUID id, String actor, Long expectedVersion, String backend, String keyReference,
 			String algorithm) {
 		return get(id).flatMap(existing -> {
 			requireVersion(expectedVersion, existing.version());
-			if (ACTIVE.equals(existing.rotationState())) {
-				return Mono.<CaConfig>error(ApiProblemException.conflict(
-						"the active CA's backend/keyReference/algorithm describe its key and cannot be changed by "
-								+ "update - POST /v1/cas/{caId}/rotate is how a CA's key changes"));
+			if (TRUSTED_STATES.contains(existing.rotationState())) {
+				return Mono.<CaConfig>error(ApiProblemException.conflict("the " + existing.rotationState()
+						+ " CA's backend/keyReference/algorithm describe a trusted key and cannot be changed by "
+						+ "update - POST /v1/cas/{caId}/rotate is how a CA's key changes"));
 			}
 			validate(backend, keyReference, algorithm);
 			CaConfig updated = new CaConfig(existing.id(), existing.name(), existing.caKind(), backend, keyReference,
@@ -129,16 +135,67 @@ public class CaConfigService {
 	}
 
 	public Mono<Void> delete(UUID id, String actor) {
-		return caConfigs.findById(id).flatMap(existing -> {
-			if (!API_KINDS.contains(existing.caKind())) {
-				return Mono.<Void>error(ApiProblemException.notFound("ca", id));
-			}
-			if (ACTIVE.equals(existing.rotationState())) {
-				return Mono.<Void>error(ApiProblemException
-						.conflict("cannot delete the active CA of kind '" + existing.caKind() + "' - rotate first"));
-			}
-			return deleteAndAudit(id, actor, existing);
-		}).switchIfEmpty(Mono.defer(() -> deleteAndAudit(id, actor, null)));
+		return findForDelete(id).flatMap(target -> delete(id, target, actor));
+	}
+
+	/**
+	 * The CA a delete of {@code id} would remove, as it is now, or empty when there
+	 * is none. The caller authorizes on its rotation state and passes it to
+	 * {@link #delete(UUID, Optional, String)}. Never an error, so a caller with no
+	 * permission learns nothing from it.
+	 */
+	public Mono<Optional<CaConfig>> findForDelete(UUID id) {
+		return caConfigs.findById(id).map(Optional::of).defaultIfEmpty(Optional.empty());
+	}
+
+	/**
+	 * Whether deleting {@code target} abandons a rotation: it is a rotation's
+	 * incoming CA.
+	 */
+	public static boolean abandonsRotation(Optional<CaConfig> target) {
+		return target.filter(ca -> API_KINDS.contains(ca.caKind()) && "incoming".equals(ca.rotationState()))
+				.isPresent();
+	}
+
+	/**
+	 * Deletes {@code target}, exactly as {@link #findForDelete} read it: a CA that
+	 * changed since (promoted, drained, edited) is a {@code 409}, never deleted on
+	 * a decision made about its old state. What may be deleted follows the rotation
+	 * state:
+	 * <ul>
+	 * <li>{@code incoming}: abandons the rotation; its key leaves the trusted set.
+	 * <li>{@code active}: refused; a kind must keep a signer.
+	 * <li>{@code outgoing}: refused. Its key still verifies the certificates it
+	 * signed, and only a drain removes it, once those have expired or with force.
+	 * <li>{@code expired}: deleted.
+	 * </ul>
+	 */
+	public Mono<Void> delete(UUID id, Optional<CaConfig> target, String actor) {
+		if (target.isEmpty()) {
+			return deleteAndAudit(id, actor, null);
+		}
+		CaConfig existing = target.get();
+		if (!API_KINDS.contains(existing.caKind())) {
+			return Mono.error(ApiProblemException.notFound("ca", id));
+		}
+		if (ACTIVE.equals(existing.rotationState())) {
+			return Mono.error(ApiProblemException
+					.conflict("cannot delete the active CA of kind '" + existing.caKind() + "' - rotate first"));
+		}
+		if ("outgoing".equals(existing.rotationState())) {
+			return Mono.error(ApiProblemException.conflict("CA " + id + " is outgoing: its key still verifies the"
+					+ " certificates it signed. Drain it with POST /v1/cas/" + id + "/drain, which waits until they"
+					+ " have expired; set force to drain it at once, for a key believed compromised."));
+		}
+		// One statement conditioned on the state and version checked above: a CA
+		// promoted, drained or edited in between is not deleted, so abandoning a
+		// rotation can never remove the CA that was promoted meanwhile.
+		Mono<Void> body = caConfigs.deleteIfUnchanged(id, existing.rotationState(), existing.version())
+				.flatMap(deleted -> deleted == 1
+						? audit.recordChange(actor, id.toString(), "ca.delete", Map.of(), existing, null)
+						: Mono.error(ApiProblemException
+								.conflict("CA " + id + " changed while it was deleted; read it and retry")));
+		return tx.transactional(body);
 	}
 
 	/**

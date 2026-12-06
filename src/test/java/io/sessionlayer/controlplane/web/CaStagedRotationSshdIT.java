@@ -12,6 +12,7 @@ import io.sessionlayer.controlplane.ca.key.SshEcdsaPublicKeys;
 import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.platform.PlatformPermissions;
 import io.sessionlayer.controlplane.support.AbstractConfigApiIT;
+import io.sessionlayer.controlplane.support.CaConfigCleanup;
 import io.sessionlayer.controlplane.testnode.TestSshNode;
 import java.nio.ByteBuffer;
 import java.time.Duration;
@@ -66,7 +67,7 @@ class CaStagedRotationSshdIT extends AbstractConfigApiIT {
 	// CA on its own, and Failsafe runs ITs serially.
 	@AfterEach
 	void resetCas() {
-		caConfigs.deleteAll().block();
+		CaConfigCleanup.deleteAll(db);
 	}
 
 	/**

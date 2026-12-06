@@ -23,6 +23,7 @@ class ConfigApiExceptionHandler {
 		ProblemDetail problem = ProblemDetail.forStatusAndDetail(type.status(), failure.getMessage());
 		problem.setType(type.type());
 		problem.setTitle(type.title());
+		failure.members().forEach(problem::setProperty);
 		return ResponseEntity.status(type.status()).contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem);
 	}
 

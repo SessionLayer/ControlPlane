@@ -3,6 +3,7 @@ package io.sessionlayer.controlplane.configapi;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -22,7 +23,9 @@ import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterial;
 import io.sessionlayer.controlplane.web.ApiProblemException;
 import io.sessionlayer.controlplane.web.ApiProblemType;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -117,16 +120,16 @@ class CaConfigServiceValidationTest {
 	}
 
 	/**
-	 * update()'s algorithm gate applies to non-active rows too - an active CA is
+	 * update()'s algorithm gate applies to an expired row too - a trusted CA is
 	 * refused for a different reason before this rule is even reached, so this is
-	 * exercised on a non-active row, the only shape update() can still write.
+	 * exercised on an expired row, the only shape update() can still write.
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = {"ed25519", "rsa-2048", "rsa-4096"})
 	void anUnassemblableAlgorithmIsRefusedOnUpdateToo(String algorithm) {
 		UUID id = UUID.randomUUID();
 		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
-		when(caConfigs.findById(id)).thenReturn(Mono.just(outgoingSessionCa(id)));
+		when(caConfigs.findById(id)).thenReturn(Mono.just(expiredSessionCa(id)));
 
 		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
 				() -> new CaConfigService(caConfigs, null, null, null, null, null, null, null)
@@ -565,13 +568,34 @@ class CaConfigServiceValidationTest {
 		verify(caConfigs, never()).save(any());
 	}
 
+	/**
+	 * An incoming or outgoing CA's key is in the trusted set nodes and clients
+	 * install. An edit would point its reference away from the pinned key that set
+	 * holds, so only a rotation changes it.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = {"incoming", "outgoing"})
+	void updateRefusesToChangeTheKeyOfACaInTheTrustedSet(String state) {
+		CaConfig trusted = sessionCaIn(state);
+		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
+		when(caConfigs.findById(trusted.id())).thenReturn(Mono.just(trusted));
+
+		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
+				() -> new CaConfigService(caConfigs, null, null, null, null, null, null, null)
+						.update(trusted.id(), ACTOR, 3L, "local", "local:rotated", "ecdsa-p256").block());
+
+		assertThat(problem.type()).isEqualTo(ApiProblemType.CONFLICT);
+		assertThat(problem.getMessage()).contains(state).contains("/v1/cas/{caId}/rotate");
+		verify(caConfigs, never()).save(any());
+	}
+
 	@Test
-	void updateStillEditsANonActiveCa() {
+	void updateStillEditsAnExpiredCa() {
 		UUID id = UUID.randomUUID();
 		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
 		AuditEventStore audit = mock(AuditEventStore.class);
 		TransactionalOperator tx = mock(TransactionalOperator.class);
-		when(caConfigs.findById(id)).thenReturn(Mono.just(outgoingSessionCa(id)));
+		when(caConfigs.findById(id)).thenReturn(Mono.just(expiredSessionCa(id)));
 		when(caConfigs.save(any(CaConfig.class))).thenAnswer(call -> Mono.just(call.<CaConfig>getArgument(0)));
 		when(audit.recordChange(any(), any(), any(), any(), any(), any())).thenReturn(Mono.empty());
 		when(tx.transactional(ArgumentMatchers.<Mono<CaConfig>>any())).thenAnswer(call -> call.getArgument(0));
@@ -664,13 +688,111 @@ class CaConfigServiceValidationTest {
 		assertThat(problem.getMessage()).contains("not configured");
 	}
 
+	private static CaConfig sessionCaIn(String state) {
+		return new CaConfig(UUID.randomUUID(), "session-ca-" + state, "session", "local", "local:x", "ecdsa-p256",
+				state, "api", 3L, null, null);
+	}
+
+	/**
+	 * An outgoing CA's key still verifies the certificates it signed. A delete
+	 * would drop it from the trusted set at once, skipping the drain's wait, so it
+	 * is refused and names the drain.
+	 */
+	@Test
+	void deleteRefusesAnOutgoingCaAndNamesTheDrain() {
+		CaConfig outgoing = sessionCaIn("outgoing");
+		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
+		AuditEventStore audit = mock(AuditEventStore.class);
+
+		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
+				() -> new CaConfigService(caConfigs, null, null, audit, null, null, null, null)
+						.delete(outgoing.id(), Optional.of(outgoing), ACTOR).block());
+
+		assertThat(problem.type()).isEqualTo(ApiProblemType.CONFLICT);
+		assertThat(problem.getMessage()).contains("/v1/cas/" + outgoing.id() + "/drain").contains("force");
+		verify(caConfigs, never()).deleteIfUnchanged(any(), any(), anyLong());
+		verify(caConfigs, never()).deleteById(any(UUID.class));
+		verifyNoInteractions(audit);
+	}
+
+	@Test
+	void deleteStillRefusesTheActiveCa() {
+		CaConfig active = sessionCaIn("active");
+		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
+
+		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
+				() -> new CaConfigService(caConfigs, null, null, null, null, null, null, null)
+						.delete(active.id(), Optional.of(active), ACTOR).block());
+
+		assertThat(problem.type()).isEqualTo(ApiProblemType.CONFLICT);
+		verify(caConfigs, never()).deleteIfUnchanged(any(), any(), anyLong());
+	}
+
+	/**
+	 * An incoming CA (an abandoned rotation) and an expired one are deleted as they
+	 * were read: one statement conditioned on that state and version, not a delete
+	 * of whatever the id names by then.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = {"incoming", "expired"})
+	void deleteRemovesTheCaExactlyAsItWasRead(String state) {
+		CaConfig target = sessionCaIn(state);
+		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
+		AuditEventStore audit = mock(AuditEventStore.class);
+		TransactionalOperator tx = mock(TransactionalOperator.class);
+		when(caConfigs.deleteIfUnchanged(target.id(), state, 3L)).thenReturn(Mono.just(1));
+		when(audit.recordChange(any(), any(), any(), any(), any(), any())).thenReturn(Mono.empty());
+		when(tx.transactional(ArgumentMatchers.<Mono<Void>>any())).thenAnswer(call -> call.getArgument(0));
+
+		new CaConfigService(caConfigs, null, null, audit, tx, null, null, null)
+				.delete(target.id(), Optional.of(target), ACTOR).block();
+
+		verify(caConfigs).deleteIfUnchanged(target.id(), state, 3L);
+		verify(caConfigs, never()).deleteById(any(UUID.class));
+		verify(audit).recordChange(ACTOR, target.id().toString(), "ca.delete", Map.of(), target, null);
+	}
+
+	/**
+	 * Promoted or edited since it was read (and authorized): a conflict, not a
+	 * delete.
+	 */
+	@Test
+	void deleteOfACaThatChangedSinceItWasReadIsAConflict() {
+		CaConfig incoming = sessionCaIn("incoming");
+		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
+		AuditEventStore audit = mock(AuditEventStore.class);
+		TransactionalOperator tx = mock(TransactionalOperator.class);
+		when(caConfigs.deleteIfUnchanged(incoming.id(), "incoming", 3L)).thenReturn(Mono.just(0));
+		when(tx.transactional(ArgumentMatchers.<Mono<Void>>any())).thenAnswer(call -> call.getArgument(0));
+
+		ApiProblemException problem = catchThrowableOfType(ApiProblemException.class,
+				() -> new CaConfigService(caConfigs, null, null, audit, tx, null, null, null)
+						.delete(incoming.id(), Optional.of(incoming), ACTOR).block());
+
+		assertThat(problem.type()).isEqualTo(ApiProblemType.CONFLICT);
+		assertThat(problem.getMessage()).contains("changed while it was deleted");
+		verifyNoInteractions(audit);
+	}
+
+	@Test
+	void onlyAnApiKindsIncomingCaAbandonsARotation() {
+		assertThat(CaConfigService.abandonsRotation(Optional.of(sessionCaIn("incoming")))).isTrue();
+		for (String state : List.of("active", "outgoing", "expired")) {
+			assertThat(CaConfigService.abandonsRotation(Optional.of(sessionCaIn(state)))).as(state).isFalse();
+		}
+		CaConfig mtlsIncoming = new CaConfig(UUID.randomUUID(), "mtls-ca", "mtls", "local", "local:x", "ecdsa-p256",
+				"incoming", "default", 0L, null, null);
+		assertThat(CaConfigService.abandonsRotation(Optional.of(mtlsIncoming))).isFalse();
+		assertThat(CaConfigService.abandonsRotation(Optional.empty())).isFalse();
+	}
+
 	private static CaConfig activeSessionCa(UUID id) {
 		return new CaConfig(id, "session-ca", "session", "local", "local:x", "ecdsa-p256", "active", "api", 0L, null,
 				null);
 	}
 
-	private static CaConfig outgoingSessionCa(UUID id) {
-		return new CaConfig(id, "session-ca-old", "session", "local", "local:x", "ecdsa-p256", "outgoing", "api", 0L,
+	private static CaConfig expiredSessionCa(UUID id) {
+		return new CaConfig(id, "session-ca-old", "session", "local", "local:x", "ecdsa-p256", "expired", "api", 0L,
 				null, null);
 	}
 

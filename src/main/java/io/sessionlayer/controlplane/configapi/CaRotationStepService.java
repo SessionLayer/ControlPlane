@@ -99,9 +99,11 @@ public class CaRotationStepService {
 			Instant drainableAt = drainableAt(outgoing);
 			boolean early = Instant.now().isBefore(drainableAt);
 			if (early && !force) {
-				return Mono.<CaConfig>error(ApiProblemException.conflict("the outgoing '" + outgoing.caKind() + "' CA "
-						+ caId + " can be drained from " + drainableAt + ": certificates its key signed can"
-						+ " be valid until then. Set force to drain it now, for a key believed compromised."));
+				return Mono.<CaConfig>error(ApiProblemException
+						.conflict("the outgoing '" + outgoing.caKind() + "' CA " + caId + " can be drained from "
+								+ drainableAt + ": certificates its key signed can"
+								+ " be valid until then. Set force to drain it now, for a key believed compromised.")
+						.withMember("drainableAt", drainableAt.toString()));
 			}
 			Mono<CaConfig> body = rotation.drain(outgoing)
 					.flatMap(
