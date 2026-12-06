@@ -32,12 +32,13 @@ public class CaSignerService {
 	private final ObjectProvider<AzureKeyVaultSignerFactory> azureSignerFactory;
 	private final ObjectProvider<AwsKmsSignerFactory> awsKmsSignerFactory;
 	private final ObjectProvider<VaultSshSignerFactory> vaultSignerFactory;
+	private final SigningDeadline deadline;
 
 	public CaSignerService(CaConfigRepository caConfigs, CaKeyMaterialRepository caKeyMaterials,
 			LocalCaFactory localCaFactory, SloMetrics metrics,
 			ObjectProvider<AzureKeyVaultSignerFactory> azureSignerFactory,
 			ObjectProvider<AwsKmsSignerFactory> awsKmsSignerFactory,
-			ObjectProvider<VaultSshSignerFactory> vaultSignerFactory) {
+			ObjectProvider<VaultSshSignerFactory> vaultSignerFactory, SigningDeadline deadline) {
 		this.caConfigs = caConfigs;
 		this.caKeyMaterials = caKeyMaterials;
 		this.localCaFactory = localCaFactory;
@@ -45,6 +46,7 @@ public class CaSignerService {
 		this.azureSignerFactory = azureSignerFactory;
 		this.awsKmsSignerFactory = awsKmsSignerFactory;
 		this.vaultSignerFactory = vaultSignerFactory;
+		this.deadline = deadline;
 	}
 
 	public static final class NoSignerAvailable extends RuntimeException {
@@ -76,9 +78,11 @@ public class CaSignerService {
 			CaBackendCapabilities.validate(config.backend(), config.algorithm());
 			return switch (config.backend()) {
 				case "local" -> localSigner(config);
-				case "azure_keyvault" -> azureSigner(config);
-				case "aws_kms" -> awsKmsSigner(config);
-				case "vault" -> vaultSigner(config);
+				// A key service signs over the network, so its signatures are held to
+				// sessionlayer.ca.sign-timeout; a local key signs in memory.
+				case "azure_keyvault" -> azureSigner(config).map(deadline::bound);
+				case "aws_kms" -> awsKmsSigner(config).map(deadline::bound);
+				case "vault" -> vaultSigner(config).map(deadline::bound);
 				// Defensive only: CaBackendCapabilities.forBackend refuses an unknown
 				// backend above, so a backend added there with no case added here must
 				// still fail closed, never fall through to local.

@@ -5,8 +5,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.sessionlayer.controlplane.ca.CaSignerService;
+import io.sessionlayer.controlplane.ca.SigningDeadline;
 import io.sessionlayer.controlplane.ca.backend.CaSigningFailedException;
 import io.sessionlayer.controlplane.ca.backend.azure.AzureKeyVaultSigner;
+import java.time.Duration;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
 
 class GrpcErrorsSigningFailureTest {
@@ -48,6 +51,19 @@ class GrpcErrorsSigningFailureTest {
 		assertThat(status.getStatus().getCode()).isEqualTo(Status.Code.UNAVAILABLE);
 		assertThat(status.getStatus().getDescription()).isEqualTo("certificate authority unavailable")
 				.doesNotContain(VAULT_RESPONSE);
+	}
+
+	/**
+	 * A key service that did not sign within sessionlayer.ca.sign-timeout is an
+	 * outage too.
+	 */
+	@Test
+	void aSignatureThatOutlivedItsBudgetIsUnavailable() {
+		StatusRuntimeException status = GrpcErrors.toStatus(
+				new SigningDeadline.SignatureTimedOut(Duration.ofSeconds(8), new TimeoutException()),
+				"SignSessionCertificate");
+
+		assertThat(status.getStatus().getCode()).isEqualTo(Status.Code.UNAVAILABLE);
 	}
 
 	@Test

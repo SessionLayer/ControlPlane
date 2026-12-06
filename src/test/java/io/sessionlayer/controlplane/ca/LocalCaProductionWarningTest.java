@@ -18,6 +18,7 @@ import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterialRepository;
 import io.sessionlayer.controlplane.observability.SloMetrics;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -133,7 +134,8 @@ class LocalCaProductionWarningTest {
 		when(caConfigs.findByCaKindAndRotationState(ca.config().caKind(), "active")).thenReturn(Mono.just(ca.config()));
 		when(caKeyMaterials.findByCaConfigId(ca.config().id())).thenReturn(Mono.just(ca.material()));
 		return new CaSignerService(caConfigs, caKeyMaterials, factory, new SloMetrics(new SimpleMeterRegistry()),
-				mock(ObjectProvider.class), mock(ObjectProvider.class), mock(ObjectProvider.class));
+				mock(ObjectProvider.class), mock(ObjectProvider.class), mock(ObjectProvider.class),
+				new SigningDeadline(Duration.ofSeconds(8)));
 	}
 
 	private List<String> productionWarnings() {

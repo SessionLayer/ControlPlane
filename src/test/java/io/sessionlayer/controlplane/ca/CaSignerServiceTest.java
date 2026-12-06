@@ -1,6 +1,7 @@
 package io.sessionlayer.controlplane.ca;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -24,6 +25,9 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
+import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import reactor.core.publisher.Mono;
@@ -95,7 +99,7 @@ class CaSignerServiceTest {
 			LocalCaFactory localCaFactory, ObjectProvider<AzureKeyVaultSignerFactory> azureFactory,
 			ObjectProvider<AwsKmsSignerFactory> kmsFactory, ObjectProvider<VaultSshSignerFactory> vaultFactory) {
 		return new CaSignerService(configs, keys, localCaFactory, new SloMetrics(new SimpleMeterRegistry()),
-				azureFactory, kmsFactory, vaultFactory);
+				azureFactory, kmsFactory, vaultFactory, new SigningDeadline(Duration.ofSeconds(8)));
 	}
 
 	private static CaConfig vaultConfig(String keyReference, String algorithm) {
@@ -164,8 +168,54 @@ class CaSignerServiceTest {
 		CaSignerService service = service(mock(CaConfigRepository.class), keys, localCaFactory, noFactory(),
 				noFactory(), providerReturning(factory));
 
-		StepVerifier.create(service.signerFor(config)).expectNext(vaultSigner).verifyComplete();
+		CertificateRequest request = mock(CertificateRequest.class);
+		OpenSshCertificate certificate = mock(OpenSshCertificate.class);
+		when(vaultSigner.signCertificate(request)).thenReturn(certificate);
+
+		// Held to the signing budget, so a wrapper: it signs through the Vault signer.
+		StepVerifier.create(service.signerFor(config))
+				.assertNext(signer -> assertThat(signer.signCertificate(request)).isSameAs(certificate))
+				.verifyComplete();
 		verifyNoInteractions(localCaFactory);
+	}
+
+	/**
+	 * A key service that accepts the request and never answers costs a signature
+	 * the budget, not the key service's own timeouts, and fails as a retryable
+	 * outage.
+	 */
+	@Test
+	void aKeyServiceSignatureThatOutlivesTheBudgetFailsAsRetryable() throws Exception {
+		CaKeyMaterialRepository keys = mock(CaKeyMaterialRepository.class);
+		CaConfig config = vaultConfig("ssh-session/roles/session", "ecdsa-p256");
+		ECPublicKey pinned = (ECPublicKey) ecKeyPair().getPublic();
+		when(keys.findByCaConfigId(config.id())).thenReturn(Mono.just(materialWithPublicKey(config, pinned)));
+		VaultSshSignerFactory factory = mock(VaultSshSignerFactory.class);
+		SshCertSigner hanging = mock(SshCertSigner.class);
+		CountDownLatch interrupted = new CountDownLatch(1);
+		when(hanging.signCertificate(any())).thenAnswer(call -> {
+			try {
+				Thread.sleep(Duration.ofMinutes(1));
+			} catch (InterruptedException expected) {
+				interrupted.countDown();
+			}
+			return null;
+		});
+		when(factory.signerFor(VaultSshKeyReference.parse("ssh-session/roles/session"), CaKeyType.ECDSA_NISTP256,
+				pinned)).thenReturn(hanging);
+		CaSignerService service = new CaSignerService(mock(CaConfigRepository.class), keys, mock(LocalCaFactory.class),
+				new SloMetrics(new SimpleMeterRegistry()), noFactory(), noFactory(), providerReturning(factory),
+				new SigningDeadline(Duration.ofMillis(300)));
+		SshCertSigner signer = service.signerFor(config).block();
+
+		long started = System.nanoTime();
+		Throwable thrown = catchThrowable(() -> signer.signCertificate(mock(CertificateRequest.class)));
+
+		assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(3));
+		assertThat(thrown).isInstanceOf(SigningDeadline.SignatureTimedOut.class);
+		assertThat(((SigningDeadline.SignatureTimedOut) thrown).retryable()).isTrue();
+		assertThat(interrupted.await(5, TimeUnit.SECONDS))
+				.as("the abandoned call is interrupted, which closes its sockets").isTrue();
 	}
 
 	@Test
