@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.authz;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -14,6 +15,7 @@ import java.time.Duration;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import reactor.core.publisher.Mono;
 
 class SessionLeaseJobHardeningTest {
@@ -46,13 +48,48 @@ class SessionLeaseJobHardeningTest {
 		assertThat(sweepGrace(Duration.ofMinutes(5))).isEqualTo(Duration.ofMinutes(5));
 	}
 
-	private static Duration sweepGrace(Duration configured) {
+	@Test
+	void abandonedSessionsAreEndedWithTheSameGraceBeforeLeakedLeasesAreReleased() {
 		SessionLeaseRepository leases = mock(SessionLeaseRepository.class);
+		SessionLifecycleService sessions = mock(SessionLifecycleService.class);
 		SessionLimitProperties properties = new SessionLimitProperties();
-		properties.getReaper().setGrace(configured);
+		properties.getReaper().setGrace(Duration.ofMinutes(7));
+		when(sessions.endAbandoned(any(Instant.class), any(Instant.class))).thenReturn(Mono.just(2L));
 		when(leases.reapExpired(any(Instant.class), any(Instant.class))).thenReturn(Mono.just(0));
 
-		new SessionLeaseReaper(leases, properties, new SloMetrics(new SimpleMeterRegistry())).sweep();
+		new SessionLeaseReaper(leases, sessions, properties, new SloMetrics(new SimpleMeterRegistry())).sweep();
+
+		ArgumentCaptor<Instant> now = ArgumentCaptor.forClass(Instant.class);
+		ArgumentCaptor<Instant> cutoff = ArgumentCaptor.forClass(Instant.class);
+		InOrder order = inOrder(sessions, leases);
+		order.verify(sessions).endAbandoned(now.capture(), cutoff.capture());
+		order.verify(leases).reapExpired(now.getValue(), cutoff.getValue());
+		assertThat(Duration.between(cutoff.getValue(), now.getValue())).isEqualTo(Duration.ofMinutes(7));
+	}
+
+	@Test
+	void aFailedAbandonedSessionPassStillReleasesLeakedLeases() {
+		SessionLeaseRepository leases = mock(SessionLeaseRepository.class);
+		SessionLifecycleService sessions = mock(SessionLifecycleService.class);
+		when(sessions.endAbandoned(any(Instant.class), any(Instant.class)))
+				.thenReturn(Mono.error(new IllegalStateException("db down")));
+		when(leases.reapExpired(any(Instant.class), any(Instant.class))).thenReturn(Mono.just(1));
+
+		new SessionLeaseReaper(leases, sessions, new SessionLimitProperties(),
+				new SloMetrics(new SimpleMeterRegistry())).sweep();
+
+		verify(leases).reapExpired(any(Instant.class), any(Instant.class));
+	}
+
+	private static Duration sweepGrace(Duration configured) {
+		SessionLeaseRepository leases = mock(SessionLeaseRepository.class);
+		SessionLifecycleService sessions = mock(SessionLifecycleService.class);
+		SessionLimitProperties properties = new SessionLimitProperties();
+		properties.getReaper().setGrace(configured);
+		when(sessions.endAbandoned(any(Instant.class), any(Instant.class))).thenReturn(Mono.just(0L));
+		when(leases.reapExpired(any(Instant.class), any(Instant.class))).thenReturn(Mono.just(0));
+
+		new SessionLeaseReaper(leases, sessions, properties, new SloMetrics(new SimpleMeterRegistry())).sweep();
 
 		ArgumentCaptor<Instant> now = ArgumentCaptor.forClass(Instant.class);
 		ArgumentCaptor<Instant> cutoff = ArgumentCaptor.forClass(Instant.class);
