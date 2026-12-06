@@ -13,8 +13,8 @@ import org.springframework.data.relational.core.mapping.Table;
 @Table(schema = "runtime", name = "ssh_session")
 public record SshSession(@Id UUID id, String identity, UUID nodeId, String nodeName, String principal, UUID gatewayId,
 		String gatewayName, String accessModel, List<String> capabilities, UUID matchedRuleId, String matchedRuleName,
-		UUID jitRequestId, UUID breakglassActivationId, Long policyEpoch, Instant grantExpiry, Instant startedAt,
-		Instant endedAt, String endReason, @Version Long version, @CreatedDate Instant createdAt,
+		UUID jitRequestId, UUID breakglassActivationId, Long policyEpoch, Instant grantExpiry, Instant sessionDeadline,
+		Instant startedAt, Instant endedAt, String endReason, @Version Long version, @CreatedDate Instant createdAt,
 		@LastModifiedDate Instant updatedAt) {
 
 	public UUID correlationId() {
@@ -30,13 +30,13 @@ public record SshSession(@Id UUID id, String identity, UUID nodeId, String nodeN
 			Instant grantExpiry, Instant startedAt) {
 		return new SshSession(Uuids.v7(), identity, nodeId, nodeName, principal, gatewayId, gatewayName, accessModel,
 				capabilities, matchedRuleId, matchedRuleName, jitRequestId, breakglassActivationId, policyEpoch,
-				grantExpiry, startedAt, null, null, null, null, null);
+				grantExpiry, null, startedAt, null, null, null, null, null);
 	}
 
 	public SshSession ended(Instant endedAt, String endReason) {
 		return new SshSession(id, identity, nodeId, nodeName, principal, gatewayId, gatewayName, accessModel,
 				capabilities, matchedRuleId, matchedRuleName, jitRequestId, breakglassActivationId, policyEpoch,
-				grantExpiry, startedAt, endedAt, endReason, version, createdAt, updatedAt);
+				grantExpiry, sessionDeadline, startedAt, endedAt, endReason, version, createdAt, updatedAt);
 	}
 
 	/**
@@ -44,7 +44,9 @@ public record SshSession(@Id UUID id, String identity, UUID nodeId, String nodeN
 	 * the decision snapshot in place (an UPDATE, since {@code version} and
 	 * {@code id} are preserved) rather than colliding with the original INSERT.
 	 * {@code startedAt}/{@code endedAt}/{@code endReason} are the connection's own
-	 * lifecycle, not the decision's, so they carry over unchanged.
+	 * lifecycle, not the decision's, so they carry over unchanged - and so does
+	 * {@code sessionDeadline}, which is anchored at the first allow and never
+	 * moves.
 	 */
 	public SshSession reauthorized(String identity, UUID nodeId, String nodeName, String principal, UUID gatewayId,
 			String gatewayName, String accessModel, List<String> capabilities, UUID matchedRuleId,
@@ -52,6 +54,6 @@ public record SshSession(@Id UUID id, String identity, UUID nodeId, String nodeN
 			Instant grantExpiry) {
 		return new SshSession(id, identity, nodeId, nodeName, principal, gatewayId, gatewayName, accessModel,
 				capabilities, matchedRuleId, matchedRuleName, jitRequestId, breakglassActivationId, policyEpoch,
-				grantExpiry, startedAt, endedAt, endReason, version, createdAt, updatedAt);
+				grantExpiry, sessionDeadline, startedAt, endedAt, endReason, version, createdAt, updatedAt);
 	}
 }

@@ -429,7 +429,7 @@ public class ConnectAuthorizationService {
 			UUID matchedRuleId, String matchedRuleName, String accessModel, UUID jitRequestId,
 			UUID breakglassActivationId, int grantTtlSeconds, long epoch, Instant now) {
 		Mono<SessionCeilings> ceilings = MODEL_BREAKGLASS.equals(accessModel)
-				? Mono.just(SessionCeilings.NONE)
+				? breakglassCeilings()
 				: resolveSessionCeilings(request.identity(), request.membership());
 		return ceilings.flatMap(resolved -> emitAllowWithCeilings(callerGatewayId, node, gatewayName, request,
 				sessionId, logins, capabilities, matchedRuleId, matchedRuleName, accessModel, jitRequestId,
@@ -444,10 +444,6 @@ public class ConnectAuthorizationService {
 		String requestedPrincipal = request.requestedPrincipal();
 		String sourceIp = request.sourceIp();
 		int ttlSeconds = effectiveGrantTtl(grantTtlSeconds);
-		if (ceilings.maxSessionSeconds() != null) {
-			ttlSeconds = Math.min(ttlSeconds, ceilings.maxSessionSeconds());
-		}
-		Instant grantExpiry = now.plusSeconds(ttlSeconds);
 		// identity/groups/node-labels are signed into the context so the Gateway
 		// matches identity/group/label locks against trusted data; the access model is
 		// signed too, so the Gateway forces strict recording for break-glass and picks
@@ -457,91 +453,132 @@ public class ConnectAuthorizationService {
 		// identities whose membership is unknown (see GroupLockExpansion).
 		List<String> identityGroups = request.membership().sortedRestrictiveGroups();
 		List<String> nodeLabels = sortedLabelStrings(node.resolvedLabels());
-		DecisionContext context = new DecisionContext(node.id(), node.name(), logins, capabilities, requestedPrincipal,
-				grantExpiry, epoch, properties.getDecisionTtl(), callerGatewayId, sessionId, sourceIp, now, identity,
-				identityGroups, nodeLabels, accessModel, ceilings.idleTimeoutSeconds());
 
-		return Mono.zip(signer.sign(context), resolveNodeConnection(node)).flatMap(signedAndConn -> {
-			SignedDecisionContext signed = signedAndConn.getT1();
-			NodeConnectionInfo nodeConnection = signedAndConn.getT2();
+		return resolveNodeConnection(node).flatMap(nodeConnection -> {
 			// The ssh_session read-then-upsert, the lease probe/acquire, the cap gate, the
 			// tokens, and the allow audit are ALL one transaction (mirrors
 			// SessionLifecycleService.endSession's read-inside-the-tx shape) - a lost
 			// @Version race on a genuinely concurrent re-Authorize of the SAME session_id
 			// surfaces as an OptimisticLockingFailureException, which the outer
-			// onErrorResume in authorize() already fails closed on.
-			Mono<ConnectDecision> body = resolveSshSession(sessionId, identity, node, requestedPrincipal,
-					callerGatewayId, gatewayName, accessModel, capabilities, matchedRuleId, matchedRuleName,
-					jitRequestId, breakglassActivationId, epoch, grantExpiry, now).flatMap(session -> {
-						Map<String, String> detail = new HashMap<>();
-						detail.put("matched_rule", nullSafe(matchedRuleName));
-						detail.put("principal", requestedPrincipal);
-						detail.put("access_model", accessModel);
-						detail.put("policy_epoch", Long.toString(epoch));
-						detail.put("group_membership", request.membership().label());
-						if (MODEL_BREAKGLASS.equals(accessModel) && request.membership().unknown()) {
-							detail.put("group_membership_unknown_ignored", "true");
+			// onErrorResume in authorize() already fails closed on. The session row is
+			// read first because the context carries its anchored deadline, so the
+			// context is signed inside the transaction: the deadline it carries is the one
+			// this transaction persists, or the transaction fails and nothing is returned.
+			Mono<ConnectDecision> body = sshSessions.findById(sessionId).map(java.util.Optional::of)
+					.defaultIfEmpty(java.util.Optional.empty()).flatMap(existing -> {
+						Instant deadline = existing.isPresent()
+								? existing.get().sessionDeadline()
+								: firstSessionDeadline(now, ceilings);
+						if (deadline != null && !now.isBefore(deadline)) {
+							return denySessionDeadline(callerGatewayId, request, node.id(), sessionId, accessModel,
+									deadline);
 						}
-						if (ceilings.unknownMembershipLimited()) {
-							detail.put("group_membership_unknown_limit", "true");
-						}
-						AuditRecord auditRecord = AuditRecord
-								.builder(callerGatewayId.toString(), identity, DECISION_ACTION, "success")
-								.session(sessionId).node(node.id()).detail(detail).sourceIp(auditableIp(sourceIp))
-								.accessModel(accessModel).capabilities(capabilities)
-								.nodeLabels(labelsOf(node.resolvedLabels())).correlationId(session.correlationId())
-								.build();
-						ConnectDecision.TraceInfo trace = new ConnectDecision.TraceInfo(accessModel, node.id(),
-								session.correlationId());
-						boolean leased = !MODEL_BREAKGLASS.equals(accessModel);
-						// Try to refresh THIS session_id's own live lease in
-						// place FIRST - a plain UPDATE, a harmless no-op for a fresh session or a
-						// break-glass one (which never holds a lease). A hit means this is a
-						// mid-session re-Authorize of an already-counted session: skip the cap gate
-						// entirely (a re-auth at cap must never deny itself) and go straight to
-						// mint. A miss (first Authorize, break-glass, or a self-heal after a reaped
-						// lease) falls through to the ordinary count-then-acquire cap gate,
-						// unchanged. Both outcomes resolve from the SAME statement's row count, all
-						// inside one tx - no separate check-then-act race.
-						Mono<Integer> reauthorizeProbe = leased
-								? sessionLeases.reauthorizeBySessionId(sessionId, grantExpiry)
-								: Mono.just(0);
-						return reauthorizeProbe.flatMap(refreshedRows -> {
-							boolean reauthorizedInPlace = refreshedRows > 0;
-							Mono<Void> leaseWrite = !leased || reauthorizedInPlace
-									? Mono.empty()
-									: sessionLeases.save(
-											SessionLease.acquire(identity, sessionId, gatewayName, now, grantExpiry))
-											.then();
-							Mono<ConnectDecision> mint = sshSessions.save(session).then(leaseWrite)
-									.then(tokens.mint(callerGatewayId, sessionId, node.id(), requestedPrincipal,
-											capabilities, sourceIp))
-									.flatMap(sessionToken -> recordingTokens
-											.mint(callerGatewayId, sessionId, node.id(), requestedPrincipal, sourceIp)
-											.flatMap(recordingToken -> audit.record(auditRecord)
-													.thenReturn(ConnectDecision.allow(signed, sessionToken,
-															recordingToken, nodeConnection, trace))));
-							return reauthorizedInPlace
-									? mint
-									: enforceConcurrencyLimit(callerGatewayId, request, node, accessModel, now, mint);
+						Instant grantExpiry = boundedBy(now.plusSeconds(ttlSeconds), deadline);
+						SshSession session = existing
+								.map(row -> row.reauthorized(identity, node.id(), node.name(), requestedPrincipal,
+										callerGatewayId, gatewayName, accessModel, capabilities, matchedRuleId,
+										matchedRuleName, jitRequestId, breakglassActivationId, epoch, grantExpiry))
+								.orElseGet(() -> new SshSession(sessionId, identity, node.id(), node.name(),
+										requestedPrincipal, callerGatewayId, gatewayName, accessModel, capabilities,
+										matchedRuleId, matchedRuleName, jitRequestId, breakglassActivationId, epoch,
+										grantExpiry, deadline, now, null, null, null, null, null));
+						DecisionContext context = new DecisionContext(node.id(), node.name(), logins, capabilities,
+								requestedPrincipal, grantExpiry, epoch, properties.getDecisionTtl(), callerGatewayId,
+								sessionId, sourceIp, now, identity, identityGroups, nodeLabels, accessModel,
+								ceilings.idleTimeoutSeconds(), deadline);
+						return signer.sign(context).flatMap(signed -> {
+							Map<String, String> detail = new HashMap<>();
+							detail.put("matched_rule", nullSafe(matchedRuleName));
+							detail.put("principal", requestedPrincipal);
+							detail.put("access_model", accessModel);
+							detail.put("policy_epoch", Long.toString(epoch));
+							detail.put("group_membership", request.membership().label());
+							if (MODEL_BREAKGLASS.equals(accessModel) && request.membership().unknown()) {
+								detail.put("group_membership_unknown_ignored", "true");
+							}
+							if (ceilings.unknownMembershipLimited()) {
+								detail.put("group_membership_unknown_limit", "true");
+							}
+							AuditRecord auditRecord = AuditRecord
+									.builder(callerGatewayId.toString(), identity, DECISION_ACTION, "success")
+									.session(sessionId).node(node.id()).detail(detail).sourceIp(auditableIp(sourceIp))
+									.accessModel(accessModel).capabilities(capabilities)
+									.nodeLabels(labelsOf(node.resolvedLabels())).correlationId(session.correlationId())
+									.build();
+							ConnectDecision.TraceInfo trace = new ConnectDecision.TraceInfo(accessModel, node.id(),
+									session.correlationId());
+							boolean leased = !MODEL_BREAKGLASS.equals(accessModel);
+							// Try to refresh THIS session_id's own live lease in
+							// place FIRST - a plain UPDATE, a harmless no-op for a fresh session or a
+							// break-glass one (which never holds a lease). A hit means this is a
+							// mid-session re-Authorize of an already-counted session: skip the cap gate
+							// entirely (a re-auth at cap must never deny itself) and go straight to
+							// mint. A miss (first Authorize, break-glass, or a self-heal after a reaped
+							// lease) falls through to the ordinary count-then-acquire cap gate,
+							// unchanged. Both outcomes resolve from the SAME statement's row count, all
+							// inside one tx - no separate check-then-act race.
+							Mono<Integer> reauthorizeProbe = leased
+									? sessionLeases.reauthorizeBySessionId(sessionId, grantExpiry)
+									: Mono.just(0);
+							return reauthorizeProbe.flatMap(refreshedRows -> {
+								boolean reauthorizedInPlace = refreshedRows > 0;
+								Mono<Void> leaseWrite = !leased || reauthorizedInPlace
+										? Mono.empty()
+										: sessionLeases.save(SessionLease.acquire(identity, sessionId, gatewayName, now,
+												grantExpiry)).then();
+								Mono<ConnectDecision> mint = sshSessions.save(session).then(leaseWrite)
+										.then(tokens.mint(callerGatewayId, sessionId, node.id(), requestedPrincipal,
+												capabilities, sourceIp))
+										.flatMap(sessionToken -> recordingTokens
+												.mint(callerGatewayId, sessionId, node.id(), requestedPrincipal,
+														sourceIp)
+												.flatMap(recordingToken -> audit.record(auditRecord)
+														.thenReturn(ConnectDecision.allow(signed, sessionToken,
+																recordingToken, nodeConnection, trace))));
+								return reauthorizedInPlace
+										? mint
+										: enforceConcurrencyLimit(callerGatewayId, request, node, accessModel, now,
+												mint);
+							});
 						});
 					});
 			return tx.transactional(body);
 		});
 	}
 
-	private Mono<SshSession> resolveSshSession(UUID sessionId, String identity, Node node, String principal,
-			UUID callerGatewayId, String gatewayName, String accessModel, List<String> capabilities, UUID matchedRuleId,
-			String matchedRuleName, UUID jitRequestId, UUID breakglassActivationId, long epoch, Instant grantExpiry,
-			Instant now) {
-		return sshSessions.findById(sessionId)
-				.map(existing -> existing.reauthorized(identity, node.id(), node.name(), principal, callerGatewayId,
-						gatewayName, accessModel, capabilities, matchedRuleId, matchedRuleName, jitRequestId,
-						breakglassActivationId, epoch, grantExpiry))
-				.switchIfEmpty(Mono.defer(() -> Mono
-						.just(new SshSession(sessionId, identity, node.id(), node.name(), principal, callerGatewayId,
-								gatewayName, accessModel, capabilities, matchedRuleId, matchedRuleName, jitRequestId,
-								breakglassActivationId, epoch, grantExpiry, now, null, null, null, null, null))));
+	/**
+	 * The hard end of a session at its first allow: that instant plus the resolved
+	 * maximum duration. Null (signed as 0) when no maximum applies. It is computed
+	 * once, persisted with the session, and carried unchanged by every
+	 * re-authorization, so neither elapsed time, a longer grant nor a policy edit
+	 * can move it.
+	 */
+	private static Instant firstSessionDeadline(Instant firstAllow, SessionCeilings ceilings) {
+		return ceilings.maxSessionSeconds() == null ? null : firstAllow.plusSeconds(ceilings.maxSessionSeconds());
+	}
+
+	// grant_expiry never outlives the session's hard end (authz.proto).
+	private static Instant boundedBy(Instant grantExpiry, Instant deadline) {
+		return deadline != null && deadline.isBefore(grantExpiry) ? deadline : grantExpiry;
+	}
+
+	// A session at or past its hard end gets no new allow: the CP never signs a
+	// grant that is already over. The Gateway ends the session at the deadline
+	// whatever it is told, so this refuses the channel a re-authorize would open;
+	// the caller sees the generic deny.
+	private Mono<ConnectDecision> denySessionDeadline(UUID callerGatewayId, AuthorizationRequest request, UUID nodeId,
+			UUID sessionId, String accessModel, Instant deadline) {
+		Map<String, String> detail = new HashMap<>();
+		detail.put("reason", "SESSION_DEADLINE");
+		detail.put("note", "session_deadline_passed");
+		detail.put("session_deadline", deadline.toString());
+		if (request.sourceIp() != null) {
+			detail.put("source_ip", request.sourceIp());
+		}
+		return bestEffortAudit(AuditRecord
+				.builder(actor(callerGatewayId), request.identity(), DECISION_ACTION, "denied").session(sessionId)
+				.node(nodeId).detail(detail).sourceIp(auditableIp(request.sourceIp())).accessModel(accessModel).build())
+				.thenReturn(ConnectDecision.denied());
 	}
 
 	private Mono<ConnectDecision> enforceConcurrencyLimit(UUID callerGatewayId, AuthorizationRequest request, Node node,
@@ -593,6 +630,18 @@ public class ConnectAuthorizationService {
 	private record SessionCeilings(Integer maxSessionSeconds, Integer idleTimeoutSeconds,
 			boolean unknownMembershipLimited) {
 		static final SessionCeilings NONE = new SessionCeilings(null, null, false);
+	}
+
+	// FR-SESS-3 exempts break-glass from the concurrency cap only, and emergency
+	// access is never shaped by a per-identity policy. It is not exempt from the
+	// cluster bounds: a break-glass session gets the operator default deadline and
+	// the operator default idle timeout, so an abandoned emergency shell ends like
+	// any other.
+	private Mono<SessionCeilings> breakglassCeilings() {
+		return operatorSettings.findSingleton()
+				.map(settings -> new SessionCeilings(positiveOrNull(settings.defaultMaxSessionSeconds()),
+						positiveOrNull(settings.defaultIdleTimeoutSeconds()), false))
+				.defaultIfEmpty(SessionCeilings.NONE);
 	}
 
 	private Mono<SessionCeilings> resolveSessionCeilings(String identity, GroupMembership membership) {

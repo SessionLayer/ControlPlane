@@ -35,7 +35,7 @@ class SessionCrudIT extends AbstractConfigApiIT {
 		SshSession base = SshSession.create(identity, null, null, "deploy", null, null, "standing", List.of("shell"),
 				null, null, null, null, null, null, Instant.now().minusSeconds(3600));
 		return sessions.save(new SshSession(base.id(), base.identity(), null, null, base.principal(), null, null,
-				base.accessModel(), base.capabilities(), null, null, null, null, null, null, base.startedAt(),
+				base.accessModel(), base.capabilities(), null, null, null, null, null, null, null, base.startedAt(),
 				Instant.now(), "client", null, null, null)).block();
 	}
 

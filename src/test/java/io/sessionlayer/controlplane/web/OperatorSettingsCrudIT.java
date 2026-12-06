@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.data.config.OperatorSettings;
 import io.sessionlayer.controlplane.data.config.OperatorSettingsRepository;
 import io.sessionlayer.controlplane.data.runtime.AuditEvent;
 import io.sessionlayer.controlplane.platform.PlatformPermissions;
@@ -29,9 +30,12 @@ class OperatorSettingsCrudIT extends AbstractConfigApiIT {
 	@AfterEach
 	void resetSingleton() {
 		db.sql("UPDATE config.operator_settings SET audit_retention_days = 365, recording_retention_days = 365,"
-				+ " default_worm_mode = 'governance', otp_ttl_seconds = 120, default_max_session_seconds = null,"
-				+ " default_idle_timeout_seconds = null, default_max_concurrent_sessions = null, origin = 'default'"
-				+ " WHERE singleton = true").fetch().rowsUpdated().block();
+				+ " default_worm_mode = 'governance', otp_ttl_seconds = 120, default_max_session_seconds = :max,"
+				+ " default_idle_timeout_seconds = :idle, default_max_concurrent_sessions = :concurrent,"
+				+ " origin = 'default' WHERE singleton = true")
+				.bind("max", OperatorSettings.DEFAULT_MAX_SESSION_SECONDS)
+				.bind("idle", OperatorSettings.DEFAULT_IDLE_TIMEOUT_SECONDS)
+				.bind("concurrent", OperatorSettings.DEFAULT_MAX_CONCURRENT_SESSIONS).fetch().rowsUpdated().block();
 	}
 
 	private long version() {

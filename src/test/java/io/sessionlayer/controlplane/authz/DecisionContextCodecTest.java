@@ -15,7 +15,7 @@ class DecisionContextCodecTest {
 		DecisionContext ctx = new DecisionContext(UUID.randomUUID(), "node-a", List.of("deploy"), List.of("shell"),
 				"deploy", Instant.now().plusSeconds(3600), 7L, Duration.ofSeconds(45), UUID.randomUUID(),
 				UUID.randomUUID(), "10.0.0.5", Instant.now(), "alice", List.of("admins", "oncall"),
-				List.of("env=prod", "tier=db"), "standing", null);
+				List.of("env=prod", "tier=db"), "standing", null, null);
 
 		io.sessionlayer.controlplane.grpc.v1.DecisionContext proto = DecisionContextCodec.toProto(ctx);
 
@@ -33,13 +33,13 @@ class DecisionContextCodecTest {
 	void emitsNonStandingAccessModel() {
 		DecisionContext jit = new DecisionContext(UUID.randomUUID(), "node-a", List.of("deploy"), List.of("shell"),
 				"deploy", Instant.now().plusSeconds(3600), 7L, Duration.ofSeconds(45), UUID.randomUUID(),
-				UUID.randomUUID(), "10.0.0.5", Instant.now(), "alice", List.of(), List.of(), "jit", null);
+				UUID.randomUUID(), "10.0.0.5", Instant.now(), "alice", List.of(), List.of(), "jit", null, null);
 		assertThat(DecisionContextCodec.toProto(jit).getAccessModel())
 				.isEqualTo(io.sessionlayer.controlplane.grpc.v1.AccessModel.ACCESS_MODEL_JIT);
 
 		DecisionContext bg = new DecisionContext(UUID.randomUUID(), "node-a", List.of("root"), List.of("shell"), "root",
 				Instant.now().plusSeconds(3600), 7L, Duration.ofSeconds(45), UUID.randomUUID(), UUID.randomUUID(),
-				"10.0.0.5", Instant.now(), "root", List.of(), List.of(), "breakglass", null);
+				"10.0.0.5", Instant.now(), "root", List.of(), List.of(), "breakglass", null, null);
 		assertThat(DecisionContextCodec.toProto(bg).getAccessModel())
 				.isEqualTo(io.sessionlayer.controlplane.grpc.v1.AccessModel.ACCESS_MODEL_BREAKGLASS);
 	}
@@ -48,7 +48,7 @@ class DecisionContextCodecTest {
 	void toleratesEmptyIdentityAndCollections() {
 		DecisionContext ctx = new DecisionContext(UUID.randomUUID(), "node-b", List.of(), List.of(), "", Instant.now(),
 				0L, Duration.ZERO, UUID.randomUUID(), UUID.randomUUID(), "", Instant.now(), null, List.of(), List.of(),
-				null, null);
+				null, null, null);
 
 		io.sessionlayer.controlplane.grpc.v1.DecisionContext proto = DecisionContextCodec.toProto(ctx);
 
@@ -61,7 +61,7 @@ class DecisionContextCodecTest {
 	void emitsAResolvedIdleTimeout() {
 		DecisionContext ctx = new DecisionContext(UUID.randomUUID(), "node-a", List.of("deploy"), List.of("shell"),
 				"deploy", Instant.now().plusSeconds(3600), 7L, Duration.ofSeconds(45), UUID.randomUUID(),
-				UUID.randomUUID(), "10.0.0.5", Instant.now(), "alice", List.of(), List.of(), "standing", 300);
+				UUID.randomUUID(), "10.0.0.5", Instant.now(), "alice", List.of(), List.of(), "standing", 300, null);
 
 		assertThat(DecisionContextCodec.toProto(ctx).getIdleTimeoutSeconds()).isEqualTo(300L);
 	}
@@ -71,7 +71,7 @@ class DecisionContextCodecTest {
 		DecisionContext ctx = new DecisionContext(UUID.randomUUID(), "node-a", List.of("deploy"), List.of("shell"),
 				"deploy", Instant.now().plusSeconds(3600), 7L, Duration.ofSeconds(45), UUID.randomUUID(),
 				UUID.randomUUID(), "10.0.0.5", Instant.now(), "alice", List.of("admins"), List.of("env=prod"),
-				"standing", null);
+				"standing", null, null);
 
 		io.sessionlayer.controlplane.grpc.v1.DecisionContext proto = DecisionContextCodec.toProto(ctx);
 		byte[] bytes = DecisionContextCodec.canonicalBytes(proto);
@@ -80,5 +80,31 @@ class DecisionContextCodecTest {
 		// Field 17 is truly ABSENT, not encoded-as-zero: clearing it changes nothing,
 		// so a no-idle-policy decision maintains byte-identity across versions.
 		assertThat(proto.toBuilder().clearIdleTimeoutSeconds().build().toByteArray()).isEqualTo(bytes);
+	}
+
+	@Test
+	void emitsTheSessionDeadlineAsEpochSeconds() {
+		Instant deadline = Instant.ofEpochSecond(1_767_254_400L);
+		DecisionContext ctx = new DecisionContext(UUID.randomUUID(), "node-a", List.of("deploy"), List.of("shell"),
+				"deploy", Instant.now().plusSeconds(3600), 7L, Duration.ofSeconds(45), UUID.randomUUID(),
+				UUID.randomUUID(), "10.0.0.5", Instant.now(), "alice", List.of(), List.of(), "standing", null,
+				deadline);
+
+		assertThat(DecisionContextCodec.toProto(ctx).getSessionDeadlineEpochSeconds()).isEqualTo(1_767_254_400L);
+	}
+
+	// No maximum duration is field 18 absent, which a verifier reads as 0 ("no
+	// maximum"), not an encoded zero.
+	@Test
+	void noSessionDeadlineLeavesField18Absent() {
+		DecisionContext ctx = new DecisionContext(UUID.randomUUID(), "node-a", List.of("deploy"), List.of("shell"),
+				"deploy", Instant.now().plusSeconds(3600), 7L, Duration.ofSeconds(45), UUID.randomUUID(),
+				UUID.randomUUID(), "10.0.0.5", Instant.now(), "alice", List.of(), List.of(), "standing", null, null);
+
+		io.sessionlayer.controlplane.grpc.v1.DecisionContext proto = DecisionContextCodec.toProto(ctx);
+
+		assertThat(proto.getSessionDeadlineEpochSeconds()).isZero();
+		assertThat(proto.toBuilder().clearSessionDeadlineEpochSeconds().build().toByteArray())
+				.isEqualTo(DecisionContextCodec.canonicalBytes(proto));
 	}
 }

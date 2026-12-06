@@ -8,7 +8,7 @@ import java.util.UUID;
 public record DecisionContext(UUID nodeId, String nodeName, List<String> allowedLogins, List<String> capabilities,
 		String principal, Instant grantExpiry, long policyEpoch, Duration decisionTtl, UUID gatewayId, UUID sessionId,
 		String sourceAddress, Instant issuedAt, String identity, List<String> identityGroups, List<String> nodeLabels,
-		String accessModel, Integer idleTimeoutSeconds) {
+		String accessModel, Integer idleTimeoutSeconds, Instant sessionDeadline) {
 
 	public DecisionContext {
 		allowedLogins = List.copyOf(allowedLogins);

@@ -86,11 +86,12 @@ data:
   # below for a WebFlux + gRPC + R2DBC workload.
   JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75.0"
 
-  # Uncomment to enforce a cluster-default session-limit; unset
-  # leaves the stored operator_settings.default_* column untouched and the CP
-  # WARNs at boot that identities are unlimited. See
+  # Uncomment to pin the cluster-default concurrent-session cap; unset leaves
+  # the stored operator_settings value, which a fresh install sets to 10 per
+  # identity (beside a 900 s idle timeout and a 28800 s maximum session). A pinned
+  # value is applied on every boot and the API refuses to change it. See
   # ../session-limits-example.properties.
-  # SESSIONLAYER_SESSION_LIMITS_DEFAULT_MAX_CONCURRENT: "3"
+  # SESSIONLAYER_SESSION_LIMITS_DEFAULT_MAX_CONCURRENT: "10"
 
   # Uncomment to name the first platform admin by OIDC subject instead of
   # claiming the printed-once bootstrap credential from the logs.
