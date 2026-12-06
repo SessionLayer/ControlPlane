@@ -17,6 +17,14 @@ class SftpAuditPolicyTest {
 		assertThat(SftpAuditPolicy.normalize(entry("opendir", "up")).operation()).isEqualTo("opendir");
 	}
 
+	// W-46: the Gateway's "my decoder lost sync" marker must survive as itself,
+	// not collapse into sftp.unknown and lose the signal that the audit is partial.
+	@Test
+	void auditIncompleteSurvivesNormalization() {
+		assertThat(SftpAuditPolicy.normalize(entry("audit_incomplete", "")).operation()).isEqualTo("audit_incomplete");
+		assertThat(SftpAuditPolicy.operations()).contains("audit_incomplete", "unknown");
+	}
+
 	@Test
 	void hostileMetadataIsNeutralized() {
 		FileTransferAuditEntry hostile = new FileTransferAuditEntry("rm -rf /; DROP TABLE", "/" + "a".repeat(9000),
