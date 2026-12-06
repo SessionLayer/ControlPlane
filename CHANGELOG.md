@@ -84,6 +84,16 @@ signing.
 - A Key Vault key's role no longer needs the `get` permission for signing; the
   adoption still reads the key once.
 
+### Break-glass takes `sk-ssh-ed25519` keys
+
+`POST /v1/breakglass/credentials` accepts an `sk-ssh-ed25519@openssh.com`
+security key as well as `sk-ecdsa-sha2-nistp256@openssh.com`; any other key type
+is still a 400. Generate a break-glass key with `ssh-keygen -O verify-required`
+and without `-O no-touch-required`: the Gateway now refuses a break-glass
+signature that does not assert both user presence and user verification, so a
+key registered without user verification can no longer authenticate.
+Re-generate and re-register such a key before upgrading.
+
 ## 0.0.2 (superseded)
 
 The `v0.0.2` tag was moved after its first release run, so two different

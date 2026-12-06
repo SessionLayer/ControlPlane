@@ -669,7 +669,7 @@ COMMENT ON TABLE runtime.breakglass_activation IS 'Break-glass activation with m
 
 COMMENT ON COLUMN runtime.breakglass_activation.identity IS 'The break-glass operator identity that authenticated (IdP-independent).';
 
-COMMENT ON COLUMN runtime.breakglass_activation.credential_ref IS 'The resolving credential reference (sk-ecdsa fingerprint or offline-code id); legibility for post-hoc review.';
+COMMENT ON COLUMN runtime.breakglass_activation.credential_ref IS 'The resolving credential reference (security-key fingerprint or offline-code id); legibility for post-hoc review.';
 
 CREATE TABLE runtime.breakglass_credential (
     id uuid NOT NULL,
@@ -688,7 +688,7 @@ CREATE TABLE runtime.breakglass_credential (
     CONSTRAINT breakglass_credential_node_selector_check CHECK (((node_selector IS NULL) OR (jsonb_typeof(node_selector) = 'object'::text)))
 );
 
-COMMENT ON TABLE runtime.breakglass_credential IS 'Registered break-glass FIDO2 sk-ecdsa PUBLIC key (primary IdP-independent path). Public material only; revocable; scoped to allowed_principals + optional node_selector.';
+COMMENT ON TABLE runtime.breakglass_credential IS 'Registered break-glass FIDO2 security-key PUBLIC key, sk-ecdsa or sk-ssh-ed25519 (primary IdP-independent path). Public material only; revocable; scoped to allowed_principals + optional node_selector.';
 
 CREATE TABLE runtime.breakglass_offline_code (
     id uuid NOT NULL,

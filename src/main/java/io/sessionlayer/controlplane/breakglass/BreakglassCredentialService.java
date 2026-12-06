@@ -59,11 +59,12 @@ public class BreakglassCredentialService {
 		if (allowedPrincipals == null || allowedPrincipals.isEmpty()) {
 			return Mono.error(new InvalidBreakglassException("at least one allowed principal is required"));
 		}
-		SkEcdsaPublicKey.Parsed parsed;
+		SkPublicKey.Parsed parsed;
 		try {
-			parsed = SkEcdsaPublicKey.parse(skBlob);
+			parsed = SkPublicKey.parse(skBlob);
 		} catch (RuntimeException malformed) {
-			return Mono.error(new InvalidBreakglassException("not a valid sk-ecdsa-sha2-nistp256 public key"));
+			return Mono.error(new InvalidBreakglassException(
+					"not a valid " + SkPublicKey.SK_ECDSA + " or " + SkPublicKey.SK_ED25519 + " public key"));
 		}
 		BreakglassCredential credential = BreakglassCredential.register(parsed.fingerprint(), skBlob,
 				parsed.application(), identity, List.copyOf(allowedPrincipals), nodeSelector, expiresAt, actor);
