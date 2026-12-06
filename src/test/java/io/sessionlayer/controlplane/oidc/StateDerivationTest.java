@@ -1,11 +1,14 @@
 package io.sessionlayer.controlplane.oidc;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.sessionlayer.controlplane.ca.backend.local.KekProvider;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class StateDerivationTest {
 
@@ -51,6 +54,25 @@ class StateDerivationTest {
 
 		assertThat(stateKey).hasSize(32).isNotEqualTo(machineKey)
 				.isNotEqualTo("a-real-32-byte-production-kek!!!".getBytes(StandardCharsets.UTF_8));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"AA==", "c2hvcnQ=", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZQ=="})
+	void aConfiguredKeyShorterThan32BytesRefusesToStart(String shortKey) {
+		assertThatThrownBy(() -> derivation(shortKey, KEK_A)).isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("at least 32");
+	}
+
+	@Test
+	void aConfiguredKeyThatIsNotBase64RefusesToStartWithoutEchoingIt() {
+		assertThatThrownBy(() -> derivation("REPLACE-ME-oidc-state-hmac-key", KEK_A))
+				.isInstanceOf(IllegalStateException.class).hasMessageContaining("not base64")
+				.hasMessageNotContaining("REPLACE-ME");
+	}
+
+	@Test
+	void aConfiguredKeyOf32BytesIsAccepted() {
+		assertThat(StateDerivation.decodeConfiguredKey(base64("an-operator-chosen-state-key-32b"))).hasSize(32);
 	}
 
 	@Test
