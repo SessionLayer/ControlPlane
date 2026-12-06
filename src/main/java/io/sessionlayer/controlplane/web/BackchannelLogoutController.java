@@ -1,11 +1,15 @@
 package io.sessionlayer.controlplane.web;
 
 import io.sessionlayer.controlplane.auth.AuthProperties;
+import io.sessionlayer.controlplane.auth.ConsumedAssertionStore;
 import io.sessionlayer.controlplane.auth.RateLimiter;
+import io.sessionlayer.controlplane.auth.Secrets;
 import io.sessionlayer.controlplane.oidc.IdTokenValidator;
 import io.sessionlayer.controlplane.oidc.IdpJwtDecoder;
 import io.sessionlayer.controlplane.oidc.OidcProperties;
 import io.sessionlayer.controlplane.pin.PinService;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.http.HttpStatus;
@@ -34,19 +38,26 @@ public class BackchannelLogoutController {
 	private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(BackchannelLogoutController.class);
 
 	private static final String LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout";
+	/**
+	 * How long a jti stays spent if a token carries no exp (the decoder requires
+	 * one).
+	 */
+	private static final Duration REPLAY_WINDOW = Duration.ofHours(1);
 
 	private final IdpJwtDecoder idpJwtDecoder;
 	private final IdTokenValidator idTokenValidator;
+	private final ConsumedAssertionStore consumedAssertions;
 	private final OidcProperties oidcProperties;
 	private final PinService pinService;
 	private final RateLimiter rateLimiter;
 	private final AuthProperties authProperties;
 
 	public BackchannelLogoutController(IdpJwtDecoder idpJwtDecoder, IdTokenValidator idTokenValidator,
-			OidcProperties oidcProperties, PinService pinService, RateLimiter rateLimiter,
-			AuthProperties authProperties) {
+			ConsumedAssertionStore consumedAssertions, OidcProperties oidcProperties, PinService pinService,
+			RateLimiter rateLimiter, AuthProperties authProperties) {
 		this.idpJwtDecoder = idpJwtDecoder;
 		this.idTokenValidator = idTokenValidator;
+		this.consumedAssertions = consumedAssertions;
 		this.oidcProperties = oidcProperties;
 		this.pinService = pinService;
 		this.rateLimiter = rateLimiter;
@@ -77,22 +88,37 @@ public class BackchannelLogoutController {
 				if (!isLogoutToken(jwt)) {
 					return Mono.just(ResponseEntity.badRequest().<Void>build());
 				}
-				String identity;
-				try {
-					identity = idTokenValidator.identityOf(jwt);
-				} catch (IdTokenValidator.InvalidIdToken unnamed) {
-					LOG.warn("Back-channel logout (experimental) refused, nothing was revoked: {}",
-							unnamed.getMessage());
-					return Mono.just(ResponseEntity.badRequest().<Void>build());
-				}
-				return pinService.revokeForIdentity(identity, "oidc-idp", "backchannel_logout")
-						.thenReturn(ResponseEntity.ok().<Void>build());
+				// OIDC BCL 1.0 §2.4: jti is REQUIRED; §2.6: a recently received jti may be
+				// refused. Spent once, here, for the token's lifetime: a captured logout
+				// token cannot be replayed to revoke pins created after it.
+				String jtiHash = Secrets.sha256Hex("backchannel-logout:" + jwt.getIssuer() + ":" + jwt.getId());
+				Instant notAfter = jwt.getExpiresAt() == null ? Instant.now().plus(REPLAY_WINDOW) : jwt.getExpiresAt();
+				return consumedAssertions.consumeOnce(jtiHash, "backchannel-logout", notAfter).flatMap(fresh -> {
+					if (!fresh) {
+						LOG.warn("Back-channel logout (experimental) refused, nothing was revoked: the logout token's"
+								+ " jti was already used");
+						return Mono.just(ResponseEntity.badRequest().<Void>build());
+					}
+					return revoke(jwt);
+				});
 			}).onErrorResume(e -> {
 				LOG.warn("Back-channel logout (experimental) refused, nothing was revoked: the logout token did not"
 						+ " validate ({})", e.toString());
 				return Mono.just(ResponseEntity.status(HttpStatus.BAD_REQUEST).build());
 			});
 		});
+	}
+
+	private Mono<ResponseEntity<Void>> revoke(Jwt jwt) {
+		String identity;
+		try {
+			identity = idTokenValidator.identityOf(jwt);
+		} catch (IdTokenValidator.InvalidIdToken unnamed) {
+			LOG.warn("Back-channel logout (experimental) refused, nothing was revoked: {}", unnamed.getMessage());
+			return Mono.just(ResponseEntity.badRequest().<Void>build());
+		}
+		return pinService.revokeForIdentity(identity, "oidc-idp", "backchannel_logout")
+				.thenReturn(ResponseEntity.ok().<Void>build());
 	}
 
 	// OIDC BCL 1.0 §2.6: an ID token carries a nonce; a logout token MUST NOT, MUST
@@ -104,6 +130,7 @@ public class BackchannelLogoutController {
 		Object events = jwt.getClaim("events");
 		boolean hasLogoutEvent = events instanceof Map<?, ?> map && map.containsKey(LOGOUT_EVENT);
 		boolean hasSubjectOrSession = jwt.getSubject() != null || jwt.getClaimAsString("sid") != null;
-		return hasLogoutEvent && hasSubjectOrSession;
+		boolean hasJti = jwt.getId() != null && !jwt.getId().isBlank();
+		return hasLogoutEvent && hasSubjectOrSession && hasJti;
 	}
 }
