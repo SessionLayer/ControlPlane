@@ -381,10 +381,24 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 		String neverSignedIn = identity("bg-unknown");
 		assertThat(breakglass(gateway, neverSignedIn, principal, scope).getDecision())
 				.as("break-glass must not depend on the IdP").isEqualTo(Decision.DECISION_ALLOW);
+		// The review of the activation must see that the group lock could not be
+		// checked against anything the IdP asserted.
+		assertThat(decisionAudit(neverSignedIn)).containsEntry("access_model", "breakglass")
+				.containsEntry("group_membership", "missing").containsEntry("group_membership_unknown_ignored", "true");
+		assertThat(activationAudit(neverSignedIn)).containsEntry("group_membership", "missing")
+				.containsEntry("group_membership_unknown_ignored", "true");
+
+		String stale = identity("bg-stale");
+		staleSnapshot(stale, "staff-" + unique());
+		assertThat(breakglass(gateway, stale, principal, scope).getDecision()).isEqualTo(Decision.DECISION_ALLOW);
+		assertThat(decisionAudit(stale)).containsEntry("group_membership", "stale")
+				.containsEntry("group_membership_unknown_ignored", "true");
 
 		String member = identity("bg-member");
 		signIn("web_login", null, member, List.of(lockedGroup));
 		assertThat(breakglass(gateway, member, principal, scope).getDecision()).isEqualTo(Decision.DECISION_DENY);
+		assertThat(decisionAudit(member)).containsEntry("reason", "LOCKED").containsEntry("group_membership", "fresh")
+				.doesNotContainKey("group_membership_unknown_ignored");
 	}
 
 	// The snapshot itself.
@@ -580,10 +594,18 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 	}
 
 	private Map<String, String> decisionAudit(String identity) {
-		String detail = db
-				.sql("SELECT detail::text AS d FROM runtime.audit_event WHERE action = 'authz.decision' "
-						+ "AND subject = :identity ORDER BY seq DESC LIMIT 1")
-				.bind("identity", identity).map(row -> row.get("d", String.class)).one().block();
+		return auditDetail("SELECT detail::text AS d FROM runtime.audit_event WHERE action = 'authz.decision' "
+				+ "AND subject = :identity ORDER BY seq DESC LIMIT 1", identity);
+	}
+
+	// The activation is recorded with the break-glass identity as its actor.
+	private Map<String, String> activationAudit(String identity) {
+		return auditDetail("SELECT detail::text AS d FROM runtime.audit_event WHERE action = 'breakglass.activation' "
+				+ "AND actor = :identity ORDER BY seq DESC LIMIT 1", identity);
+	}
+
+	private Map<String, String> auditDetail(String sql, String identity) {
+		String detail = db.sql(sql).bind("identity", identity).map(row -> row.get("d", String.class)).one().block();
 		Map<String, String> out = new TreeMap<>();
 		objectMapper.readTree(detail).properties().forEach(e -> out.put(e.getKey(), e.getValue().asString()));
 		return out;

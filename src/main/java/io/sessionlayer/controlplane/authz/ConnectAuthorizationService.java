@@ -317,6 +317,20 @@ public class ConnectAuthorizationService {
 				|| !Objects.equals(lastKnown.matchedRuleId(), denied.matchedRuleId());
 	}
 
+	/**
+	 * Break-glass reads only the last-known groups (D15: it must not depend on the
+	 * IdP), so unknown membership never satisfies a group lock on that path. When
+	 * that happens the record says so, for the mandatory review of the activation.
+	 */
+	private static Map<String, String> breakglassMembershipDetail(GroupMembership membership) {
+		Map<String, String> detail = new HashMap<>();
+		detail.put("group_membership", membership.label());
+		if (membership.unknown()) {
+			detail.put("group_membership_unknown_ignored", "true");
+		}
+		return detail;
+	}
+
 	private static Map<String, String> membershipDetail(GroupMembership membership, boolean unknownMembershipDenied) {
 		Map<String, String> detail = new HashMap<>();
 		detail.put("group_membership", membership.label());
@@ -367,12 +381,14 @@ public class ConnectAuthorizationService {
 					policy == null ? null : policy.id(), policy == null ? null : policy.name(), request.sourceIp(),
 					node.id(), "breakglass_token:" + token.id(), now);
 			Mono<BreakglassActivation> persisted = tx.transactional(breakglassActivations.save(activation)
-					.flatMap(saved -> audit.record(AuditRecord
-							.builder(request.identity(), request.requestedPrincipal(), "breakglass.activation",
-									"success")
-							.session(sessionId).node(node.id()).detail(activationDetail(saved))
-							.sourceIp(auditableIp(request.sourceIp())).accessModel(MODEL_BREAKGLASS)
-							.nodeLabels(labelsOf(node.resolvedLabels())).correlationId(saved.id()).build())
+					.flatMap(saved -> audit
+							.record(AuditRecord
+									.builder(request.identity(), request.requestedPrincipal(), "breakglass.activation",
+											"success")
+									.session(sessionId).node(node.id())
+									.detail(activationDetail(saved, request.membership()))
+									.sourceIp(auditableIp(request.sourceIp())).accessModel(MODEL_BREAKGLASS)
+									.nodeLabels(labelsOf(node.resolvedLabels())).correlationId(saved.id()).build())
 							.thenReturn(saved)));
 			// The high-priority alert already fired at authentication (ResolveBreakglass*),
 			// so this path does NOT re-alert; the persisted activation is the durable,
@@ -394,7 +410,7 @@ public class ConnectAuthorizationService {
 					: DataPlaneDecision.Reason.PRINCIPAL_NOT_ALLOWED;
 			return auditDeny(callerGatewayId, request.identity(), node.id(), request.sourceIp(),
 					DataPlaneDecision.deny(reason, lock == null ? null : lock.id(), lock == null ? null : "lock"),
-					"breakglass", MODEL_BREAKGLASS, activation.id(), membershipDetail(request.membership(), false))
+					"breakglass", MODEL_BREAKGLASS, activation.id(), breakglassMembershipDetail(request.membership()))
 					.thenReturn(ConnectDecision.denied());
 		}
 		int grantTtlSeconds = (int) Math.min(breakglassProperties.getGrantTtl().toSeconds(), Integer.MAX_VALUE);
@@ -463,6 +479,9 @@ public class ConnectAuthorizationService {
 						detail.put("access_model", accessModel);
 						detail.put("policy_epoch", Long.toString(epoch));
 						detail.put("group_membership", request.membership().label());
+						if (MODEL_BREAKGLASS.equals(accessModel) && request.membership().unknown()) {
+							detail.put("group_membership_unknown_ignored", "true");
+						}
 						AuditRecord auditRecord = AuditRecord
 								.builder(callerGatewayId.toString(), identity, DECISION_ACTION, "success")
 								.session(sessionId).node(node.id()).detail(detail).sourceIp(auditableIp(sourceIp))
@@ -640,8 +659,8 @@ public class ConnectAuthorizationService {
 		return (int) Math.max(1, Math.min(remaining, Integer.MAX_VALUE));
 	}
 
-	private static Map<String, String> activationDetail(BreakglassActivation activation) {
-		Map<String, String> detail = new HashMap<>();
+	private static Map<String, String> activationDetail(BreakglassActivation activation, GroupMembership membership) {
+		Map<String, String> detail = breakglassMembershipDetail(membership);
 		detail.put("activation_id", activation.id().toString());
 		detail.put("principal", activation.principal());
 		if (activation.credentialRef() != null) {
