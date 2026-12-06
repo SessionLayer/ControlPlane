@@ -170,10 +170,19 @@ public class VaultSshCaProvisioner implements CaKeyProvisioner {
 								+ " on it choose the key id - which the Control Plane maps to an identity - so any user"
 								+ " could claim any identity: set allow_user_key_ids=false and derive the key id with"
 								+ " key_id_format");
-				require(!role.keyIdFormat().isBlank(),
-						name + " has no key_id_format, so Vault gives every"
-								+ " certificate a per-request key id that names no one: set key_id_format, for example"
-								+ " {{token_display_name}}");
+				// The key id must name the principal that signed, or the pattern maps many
+				// people to one identity. Vault expands only three placeholders in
+				// key_id_format: {{token_display_name}} is the per-principal one;
+				// {{role_name}} is the same for every signer and {{public_key_hash}} differs
+				// on every certificate.
+				String format = role.keyIdFormat();
+				require(format.contains("{{token_display_name}}"), name + " must set key_id_format to include"
+						+ " {{token_display_name}}, the only per-principal value Vault puts in a key id; without it"
+						+ " every signer, or every certificate, gets an id that names no one person");
+				require(!format.contains("{{role_name}}") && !format.contains("{{public_key_hash}}"), name
+						+ " has a key_id_format with {{role_name}} or {{public_key_hash}}: the first is the same for"
+						+ " every signer and the second differs on every certificate, so neither can be part of an"
+						+ " identity");
 				// Users sign on this role themselves, so no per-signature check binds it to
 				// the pinned key. A role floating on the mount's default issuer moves to
 				// whichever issuer the default is moved to - the session CA's included.

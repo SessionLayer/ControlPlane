@@ -31,8 +31,8 @@ public final class CaBackendCapabilities {
 	 * Write-path gate, and the same predicate {@code CaSignerService.signerFor}
 	 * asks before dispatch, so a backend/algorithm pair the API accepts and one a
 	 * signer can be built for cannot become different sets. The contract enum and
-	 * the {@code ca_config} CHECK admit only algorithms some backend can sign
-	 * with; this narrows them to what the named backend can produce.
+	 * the {@code ca_config} CHECK admit only algorithms some backend can sign with;
+	 * this narrows them to what the named backend can produce.
 	 */
 	public static void validate(String backend, String algorithm) {
 		if (!forBackend(backend).supports(algorithm)) {

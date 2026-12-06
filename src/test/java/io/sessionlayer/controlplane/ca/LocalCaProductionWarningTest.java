@@ -133,7 +133,7 @@ class LocalCaProductionWarningTest {
 		when(caConfigs.findByCaKindAndRotationState(ca.config().caKind(), "active")).thenReturn(Mono.just(ca.config()));
 		when(caKeyMaterials.findByCaConfigId(ca.config().id())).thenReturn(Mono.just(ca.material()));
 		return new CaSignerService(caConfigs, caKeyMaterials, factory, new SloMetrics(new SimpleMeterRegistry()),
-				mock(ObjectProvider.class), mock(ObjectProvider.class));
+				mock(ObjectProvider.class), mock(ObjectProvider.class), mock(ObjectProvider.class));
 	}
 
 	private List<String> productionWarnings() {

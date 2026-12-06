@@ -155,6 +155,28 @@ class VaultSshPropertiesTest {
 		assertThatThrownBy(properties::validate).hasMessageContaining("identity-prefix");
 	}
 
+	/**
+	 * A CR, LF or NUL in a credential would surface as a refused request header,
+	 * and the JDK quotes the refused value in its message. Refused at startup,
+	 * without echoing the value.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = {"tok\nen-with-newline", "tok\ren", "tok\u0000en", "tok en", "t\u00f6ken"})
+	void aCredentialWithCharactersAVaultCredentialCannotHaveIsRefused(String value) {
+		VaultSshProperties token = withToken("https://vault.example");
+		token.getAuth().setToken(value);
+		assertThatThrownBy(token::validate).hasMessageContaining("auth.token").hasMessageContaining("visible ASCII")
+				.hasMessageNotContaining(value.trim());
+
+		VaultSshProperties appRole = withToken("https://vault.example");
+		appRole.getAuth().setToken(null);
+		appRole.getAuth().setMethod(VaultSshProperties.AuthMethod.APPROLE);
+		appRole.getAuth().getApprole().setRoleId("role-id-value");
+		appRole.getAuth().getApprole().setSecretId(value);
+		assertThatThrownBy(appRole::validate).hasMessageContaining("auth.approle.secret-id")
+				.hasMessageNotContaining(value.trim());
+	}
+
 	@Test
 	void mixingTheTwoMethodsIsRefused() {
 		VaultSshProperties tokenWithAppRole = withToken("https://vault.example");

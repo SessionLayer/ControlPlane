@@ -17,8 +17,12 @@ import io.sessionlayer.controlplane.data.runtime.CaKeyMaterialRepository;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
 import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Flux;
@@ -28,17 +32,31 @@ class CaRotationServiceProvisionerTest {
 
 	private static final String KIND = "session";
 
-	private static CaRotationService serviceWith(List<CaKeyProvisioner> provisioners, CaConfigRepository caConfigs,
+	/**
+	 * The claims table's contract in memory: the first kind to claim a value owns
+	 * it forever, and every later claim returns that owner.
+	 */
+	private final Map<String, String> claimed = new ConcurrentHashMap<>();
+
+	private CaKeyClaims claims() {
+		CaKeyClaims claims = mock(CaKeyClaims.class);
+		when(claims.claim(any(), any(), any())).thenAnswer(call -> Mono
+				.just(claimed.computeIfAbsent(call.<String>getArgument(0), claim -> call.<String>getArgument(1))));
+		return claims;
+	}
+
+	private CaRotationService serviceWith(List<CaKeyProvisioner> provisioners, CaConfigRepository caConfigs,
 			CaKeyMaterialRepository caKeyMaterials) {
 		return serviceWith(provisioners, caConfigs, caKeyMaterials, Duration.ofSeconds(10));
 	}
 
-	private static CaRotationService serviceWith(List<CaKeyProvisioner> provisioners, CaConfigRepository caConfigs,
+	private CaRotationService serviceWith(List<CaKeyProvisioner> provisioners, CaConfigRepository caConfigs,
 			CaKeyMaterialRepository caKeyMaterials, Duration provisionTimeout) {
 		LocalCaFactory localCaFactory = mock(LocalCaFactory.class);
 		TransactionalOperator tx = mock(TransactionalOperator.class);
 		when(tx.transactional(ArgumentMatchers.<Mono<CaConfig>>any())).thenAnswer(call -> call.getArgument(0));
-		return new CaRotationService(caConfigs, caKeyMaterials, localCaFactory, provisioners, tx, provisionTimeout);
+		return new CaRotationService(caConfigs, caKeyMaterials, localCaFactory, provisioners, tx, provisionTimeout,
+				claims());
 	}
 
 	@Test
@@ -124,14 +142,13 @@ class CaRotationServiceProvisionerTest {
 	}
 
 	@Test
-	void theSameKeyForTheSameKindOrForAnExpiredCaOfAnotherKindIsAccepted() {
+	void theSameKeyForTheSameKindIsAccepted() {
 		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
 		CaKeyMaterialRepository caKeyMaterials = mock(CaKeyMaterialRepository.class);
-		CaConfig sameKind = existing(KIND, "active");
-		CaConfig expiredUser = existing("user", "expired");
-		when(caConfigs.findAll()).thenReturn(Flux.just(sameKind, expiredUser));
-		when(caKeyMaterials.findByCaConfigId(any())).thenAnswer(call -> Mono
-				.just(material(call.getArgument(0).equals(sameKind.id()) ? sameKind : expiredUser, FAKE_KEY)));
+		CaConfig sameKind = existing(KIND, "expired");
+		when(caConfigs.findAll()).thenReturn(Flux.just(sameKind));
+		when(caKeyMaterials.findByCaConfigId(sameKind.id())).thenReturn(Mono.just(material(sameKind, FAKE_KEY)));
+		claimed.put(CaKeyClaims.keyClaim(FAKE_KEY), KIND);
 		when(caConfigs.save(any(CaConfig.class))).thenAnswer(call -> Mono.just(call.<CaConfig>getArgument(0)));
 		when(caKeyMaterials.save(any(CaKeyMaterial.class)))
 				.thenAnswer(call -> Mono.just(call.<CaKeyMaterial>getArgument(0)));
@@ -140,6 +157,83 @@ class CaRotationServiceProvisionerTest {
 		assertThat(service.beginRotation(KIND, "session-again", "fake-backend", "fake:handle", "ecdsa-p256").block())
 				.isNotNull();
 		verify(caKeyMaterials).save(any(CaKeyMaterial.class));
+	}
+
+	/**
+	 * Retiring a CA does not free its key for another kind: a key service keeps
+	 * signing with it for whoever its policy still lets, and certificates issued
+	 * under it stay valid. An expired user CA's key adopted as the session CA would
+	 * make those certificates log in to nodes.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = {"incoming", "active", "outgoing", "expired"})
+	void aKeyAnotherKindUsesInAnyStateIsRefused(String state) {
+		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
+		CaKeyMaterialRepository caKeyMaterials = mock(CaKeyMaterialRepository.class);
+		CaConfig userCa = existing("user", state);
+		when(caConfigs.findAll()).thenReturn(Flux.just(userCa));
+		when(caKeyMaterials.findByCaConfigId(userCa.id())).thenReturn(Mono.just(material(userCa, FAKE_KEY)));
+		CaRotationService service = serviceWith(List.of(fakeProvisioner("fake-backend")), caConfigs, caKeyMaterials);
+
+		CaRotationService.KeyBacksAnotherKind error = catchThrowableOfType(CaRotationService.KeyBacksAnotherKind.class,
+				() -> service.beginRotation(KIND, "session-reuse", "fake-backend", "fake:handle", "ecdsa-p256")
+						.block());
+
+		assertThat(error).as(state).isNotNull();
+		assertThat(error.getMessage()).contains("'user' CA's key");
+		verify(caConfigs, never()).save(any());
+	}
+
+	/**
+	 * The user CA that held the key was retired and its row deleted, so no
+	 * configuration row remains to compare with. Its claim does.
+	 */
+	@Test
+	void aKeyClaimedByAnotherKindIsRefusedAfterThatCaIsDeleted() {
+		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
+		CaKeyMaterialRepository caKeyMaterials = mock(CaKeyMaterialRepository.class);
+		when(caConfigs.findAll()).thenReturn(Flux.empty());
+		claimed.put(CaKeyClaims.keyClaim(FAKE_KEY), "user");
+		CaRotationService service = serviceWith(List.of(fakeProvisioner("fake-backend")), caConfigs, caKeyMaterials);
+
+		CaRotationService.KeyBacksAnotherKind error = catchThrowableOfType(CaRotationService.KeyBacksAnotherKind.class,
+				() -> service.beginRotation(KIND, "session-reuse", "fake-backend", "fake:handle", "ecdsa-p256")
+						.block());
+
+		assertThat(error).isNotNull();
+		assertThat(error.getMessage()).contains("is, or was, the 'user' CA's key");
+		verify(caConfigs, never()).save(any());
+	}
+
+	@Test
+	void aContainerClaimedByAnotherKindIsRefusedAfterThatCaIsDeleted() {
+		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
+		CaKeyMaterialRepository caKeyMaterials = mock(CaKeyMaterialRepository.class);
+		when(caConfigs.findAll()).thenReturn(Flux.empty());
+		claimed.put(CaKeyClaims.containerClaim("fake-mounts", "mount 'retired'"), "user");
+		CaRotationService service = serviceWith(List.of(mountProvisioner()), caConfigs, caKeyMaterials);
+
+		CaRotationService.KeyBacksAnotherKind error = catchThrowableOfType(CaRotationService.KeyBacksAnotherKind.class,
+				() -> service.beginRotation(KIND, "session-reuse", "fake-mounts", "retired/roles/session", "ecdsa-p256")
+						.block());
+
+		assertThat(error).isNotNull();
+		assertThat(error.getMessage()).contains("mount 'retired'").contains("holds, or held, the 'user' CA's key");
+		verify(caConfigs, never()).save(any());
+	}
+
+	@Test
+	void aRefusedAdoptionClaimsNothingForItsKind() {
+		CaConfigRepository caConfigs = mock(CaConfigRepository.class);
+		CaKeyMaterialRepository caKeyMaterials = mock(CaKeyMaterialRepository.class);
+		when(caConfigs.findAll()).thenReturn(Flux.empty());
+		claimed.put(CaKeyClaims.keyClaim(FAKE_KEY), "user");
+		CaRotationService service = serviceWith(List.of(fakeProvisioner("fake-backend")), caConfigs, caKeyMaterials);
+
+		catchThrowableOfType(CaRotationService.KeyBacksAnotherKind.class, () -> service
+				.beginRotation(KIND, "session-reuse", "fake-backend", "fake:handle", "ecdsa-p256").block());
+
+		assertThat(claimed).containsEntry(CaKeyClaims.keyClaim(FAKE_KEY), "user");
 	}
 
 	/**
@@ -166,6 +260,7 @@ class CaRotationServiceProvisionerTest {
 
 			assertThat(error).as(kinds[0] + " after " + kinds[1]).isNotNull();
 			assertThat(error.getMessage()).contains("mount 'shared'").contains("'" + kinds[1] + "' CA's key");
+			claimed.clear();
 			verify(caConfigs, never()).save(any());
 		}
 	}

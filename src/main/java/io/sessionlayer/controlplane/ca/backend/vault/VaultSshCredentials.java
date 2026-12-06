@@ -48,6 +48,18 @@ abstract sealed class VaultSshCredentials {
 		JsonNode login(String mount, ObjectNode body);
 	}
 
+	/**
+	 * Whether {@code value} can be a Vault credential: visible ASCII only, at most
+	 * 4096 characters. Vault tokens, AppRole role and secret ids are all of that
+	 * shape. Anything else - a CR, LF or NUL above all - is refused before it can
+	 * reach a request header, where the JDK's own refusal would quote the whole
+	 * value into an exception message.
+	 */
+	static boolean wellFormed(String value) {
+		return value != null && !value.isEmpty() && value.length() <= 4096
+				&& value.chars().allMatch(c -> c >= 0x21 && c <= 0x7e);
+	}
+
 	/** The token to send now; may log in first. */
 	abstract String token(Login login);
 
@@ -170,9 +182,9 @@ abstract sealed class VaultSshCredentials {
 			body.put("secret_id", secretId.read());
 			JsonNode auth = login.login(mount, body).path("auth");
 			JsonNode token = auth.path("client_token");
-			if (!token.isString() || token.asString().isBlank()) {
+			if (!token.isString() || !wellFormed(token.asString())) {
 				throw new VaultSshException(VaultSshException.Kind.MALFORMED_RESPONSE, 200,
-						"the AppRole login response carried no client token");
+						"the AppRole login response carried no usable client token");
 			}
 			long leaseSeconds = auth.path("lease_duration").asLong(0);
 			// Three quarters of the lease leaves room for a slow call made just before
@@ -272,6 +284,11 @@ abstract sealed class VaultSshCredentials {
 			if (value.isEmpty()) {
 				throw new VaultSshException(VaultSshException.Kind.CREDENTIALS_UNAVAILABLE, -1,
 						"the file named by " + property + " (" + path + ") is empty");
+			}
+			if (!wellFormed(value)) {
+				throw new VaultSshException(VaultSshException.Kind.CREDENTIALS_UNAVAILABLE, -1,
+						"the file named by " + property + " (" + path + ") holds characters a Vault credential"
+								+ " cannot contain (only visible ASCII is allowed)");
 			}
 			last = value;
 			return value;

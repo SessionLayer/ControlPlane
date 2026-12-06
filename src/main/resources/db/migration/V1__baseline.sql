@@ -128,6 +128,17 @@ $_$;
 
 COMMENT ON FUNCTION runtime.audit_prune_before(cutoff timestamp with time zone) IS 'Retention: DETACH+DROP audit_event monthly partitions entirely older than cutoff. Returns dropped partition names.';
 
+CREATE FUNCTION runtime.ca_key_claim_immutable() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    RAISE EXCEPTION 'runtime.ca_key_claim is write-once: % is not permitted', TG_OP
+        USING ERRCODE = 'restrict_violation';
+END;
+$$;
+
+COMMENT ON FUNCTION runtime.ca_key_claim_immutable() IS 'Write-once guard for runtime.ca_key_claim.';
+
 CREATE FUNCTION runtime.enforce_ca_key_material_write_once() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -745,6 +756,17 @@ COMMENT ON COLUMN runtime.ca_key_material.key_location IS 'local_kek: wrapped_ke
 
 COMMENT ON CONSTRAINT ca_key_material_key_location_shape_check ON runtime.ca_key_material IS 'Ties wrapped_key/iv/kek_reference to key_location as one shape instead of three independent CHECKs.';
 
+CREATE TABLE runtime.ca_key_claim (
+    claim text NOT NULL,
+    ca_kind text NOT NULL,
+    ca_config_id uuid NOT NULL,
+    claimed_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ca_key_claim_claim_check CHECK ((claim ~ '^(key:[0-9a-f]{64}|container:[a-z_]+:.+)$'::text)),
+    CONSTRAINT ca_key_claim_ca_kind_check CHECK ((ca_kind = ANY (ARRAY['user'::text, 'session'::text, 'host'::text, 'mtls'::text])))
+);
+
+COMMENT ON TABLE runtime.ca_key_claim IS 'Which CA kind first adopted each CA key (key:<sha256 of the SPKI>) and each key container (container:<backend>:<id>, e.g. a Vault mount). Write-once and never deleted with the CA, so a key or mount retired from one kind can never be adopted for another. The primary key makes the claim atomic across concurrent rotations.';
+
 CREATE TABLE runtime.consumed_assertion (
     jti_hash text NOT NULL,
     subject text NOT NULL,
@@ -1339,6 +1361,9 @@ ALTER TABLE ONLY runtime.breakglass_token
 ALTER TABLE ONLY runtime.breakglass_token
     ADD CONSTRAINT breakglass_token_token_hash_key UNIQUE (token_hash);
 
+ALTER TABLE ONLY runtime.ca_key_claim
+    ADD CONSTRAINT ca_key_claim_pkey PRIMARY KEY (claim);
+
 ALTER TABLE ONLY runtime.ca_key_material
     ADD CONSTRAINT ca_key_material_ca_config_id_key UNIQUE (ca_config_id);
 
@@ -1616,6 +1641,10 @@ CREATE TRIGGER audit_event_no_truncate BEFORE TRUNCATE ON runtime.audit_event FO
 
 CREATE TRIGGER audit_event_no_update_delete BEFORE DELETE OR UPDATE ON runtime.audit_event FOR EACH ROW EXECUTE FUNCTION runtime.audit_event_immutable();
 
+CREATE TRIGGER ca_key_claim_no_truncate BEFORE TRUNCATE ON runtime.ca_key_claim FOR EACH STATEMENT EXECUTE FUNCTION runtime.ca_key_claim_immutable();
+
+CREATE TRIGGER ca_key_claim_no_update_delete BEFORE DELETE OR UPDATE ON runtime.ca_key_claim FOR EACH ROW EXECUTE FUNCTION runtime.ca_key_claim_immutable();
+
 CREATE TRIGGER ca_key_material_write_once BEFORE UPDATE ON runtime.ca_key_material FOR EACH ROW EXECUTE FUNCTION runtime.enforce_ca_key_material_write_once();
 
 CREATE TRIGGER gateway_identity_generation_monotonic BEFORE UPDATE ON runtime.gateway_identity FOR EACH ROW EXECUTE FUNCTION runtime.enforce_generation_monotonic();
@@ -1682,6 +1711,8 @@ REVOKE ALL ON FUNCTION runtime.audit_event_immutable() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION runtime.audit_prune_before(cutoff timestamp with time zone) FROM PUBLIC;
 
+REVOKE ALL ON FUNCTION runtime.ca_key_claim_immutable() FROM PUBLIC;
+
 REVOKE ALL ON FUNCTION runtime.enforce_ca_key_material_write_once() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION runtime.enforce_generation_monotonic() FROM PUBLIC;
@@ -1741,6 +1772,8 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE runtime.breakglass_credential TO cp_r
 GRANT SELECT,INSERT,UPDATE ON TABLE runtime.breakglass_offline_code TO cp_runtime;
 
 GRANT SELECT,INSERT,UPDATE ON TABLE runtime.breakglass_token TO cp_runtime;
+
+GRANT SELECT,INSERT ON TABLE runtime.ca_key_claim TO cp_runtime;
 
 GRANT SELECT,INSERT ON TABLE runtime.ca_key_material TO cp_runtime;
 

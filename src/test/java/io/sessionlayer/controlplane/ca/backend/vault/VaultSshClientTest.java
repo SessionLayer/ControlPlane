@@ -446,6 +446,72 @@ class VaultSshClientTest {
 		assertThat(stub.requests).isEmpty();
 	}
 
+	/**
+	 * A token file with a line break inside the value: the JDK would refuse the
+	 * header and quote the whole value in its message. Refused before any request,
+	 * and nothing in the failure carries the value.
+	 */
+	@Test
+	void aTokenFileWithAControlCharacterInsideTheValueIsRefusedWithoutEchoingIt() throws IOException {
+		Path tokenFile = temp.resolve("token-newline");
+		Files.writeString(tokenFile, "test-token.first-half\nsecond-half-of-token\n");
+		Files.setPosixFilePermissions(tokenFile, PosixFilePermissions.fromString("rw-------"));
+		stub = VaultStub.http();
+
+		VaultSshException failure = failure(() -> client(properties -> {
+			properties.getAuth().setToken(null);
+			properties.getAuth().setTokenFile(tokenFile.toString());
+		}).caPublicKeyLine("ssh"));
+
+		assertThat(failure.kind()).isEqualTo(Kind.CREDENTIALS_UNAVAILABLE);
+		assertThat(failure.getMessage()).contains("holds characters a Vault credential cannot contain");
+		assertThat(chainText(failure)).doesNotContain("first-half").doesNotContain("second-half-of-token");
+		assertThat(stub.requests).isEmpty();
+	}
+
+	/**
+	 * The last line of defence, for a credential that reached a request some other
+	 * way: the JDK's refusal quotes the header value, so it is reported without the
+	 * exception and never chained.
+	 */
+	@Test
+	void aCredentialThatCannotBeAHeaderIsRefusedWithoutTheJdkMessage() {
+		stub = VaultStub.http();
+		VaultSshClient client = new VaultSshClient(URI.create(stub.address("http")), null, Duration.ofSeconds(2),
+				java.net.http.HttpClient.newBuilder().proxy(java.net.http.HttpClient.Builder.NO_PROXY).build(), json,
+				new VaultSshCredentials.StaticToken("test-token.first\r\nsecond"));
+
+		VaultSshException failure = failure(() -> client.caPublicKeyLine("ssh"));
+
+		assertThat(failure.kind()).isEqualTo(Kind.CREDENTIALS_UNAVAILABLE);
+		assertThat(failure.getCause()).isNull();
+		assertThat(chainText(failure)).doesNotContain("test-token.first").doesNotContain("second");
+		assertThat(stub.requests).isEmpty();
+	}
+
+	/**
+	 * A client token from the server is a credential too, and goes into a header.
+	 */
+	@Test
+	void anAppRoleLoginReturningAClientTokenWithAControlCharacterIsRefusedWithoutEchoingIt() {
+		stub = VaultStub.http().json("POST", "/v1/auth/approle/login", 200,
+				login("test-token.issued\\r\\nInjected: header", 1200));
+
+		VaultSshException failure = failure(() -> client(appRole("secret-id-value-for-test")).caPublicKeyLine("ssh"));
+
+		assertThat(failure.kind()).isEqualTo(Kind.MALFORMED_RESPONSE);
+		assertThat(chainText(failure)).doesNotContain("test-token.issued").doesNotContain("Injected");
+		assertThat(stub.requests).extracting(VaultStub.Recorded::path).containsExactly("/v1/auth/approle/login");
+	}
+
+	private static String chainText(Throwable failure) {
+		StringBuilder text = new StringBuilder();
+		for (Throwable t = failure; t != null; t = t.getCause()) {
+			text.append(t).append('\n');
+		}
+		return text.toString();
+	}
+
 	@Test
 	void anUnreadableTokenFileIsACredentialFailureNamingThePathButNoContent() {
 		stub = VaultStub.http();

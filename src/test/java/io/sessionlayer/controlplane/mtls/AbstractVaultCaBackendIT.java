@@ -371,7 +371,7 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 
 		assertThat(problem.type()).isEqualTo(ApiProblemType.CONFLICT);
 		assertThat(problem.getMessage()).contains("Vault mount '" + mount + "'")
-				.contains("already holds the 'session' CA's key");
+				.contains("holds, or held, the 'session' CA's key");
 	}
 
 	/**
@@ -388,7 +388,65 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 		ApiProblemException problem = adoptionRefused("session", usersMount + "/roles/session", "ecdsa-p256");
 
 		assertThat(problem.type()).isEqualTo(ApiProblemType.CONFLICT);
-		assertThat(problem.getMessage()).contains("already holds the 'user' CA's key");
+		assertThat(problem.getMessage()).contains("holds, or held, the 'user' CA's key");
+	}
+
+	/**
+	 * The user-facing CA moves off a mount; the old CA drains to expired and its
+	 * row is deleted. The mount still holds the old key, and Vault still signs with
+	 * it for every user whose policy allows its old role - so it can never become
+	 * the session CA, which nodes trust. Refused while the row is merely expired,
+	 * and still refused once no row is left.
+	 */
+	@Test
+	void aRetiredUserCaMountCannotBeReadoptedAsTheSessionCaEvenAfterItsRowIsDeleted() {
+		String retired = vault().mountSshCa("ssh-users", "ec", 256);
+		vault().writeRole(retired, "users", vault().userRole(retired));
+		CaConfig retiredCa = adopt("user", retired + "/roles/users");
+		String replacement = vault().mountSshCa("ssh-users", "ec", 256);
+		vault().writeRole(replacement, "users", vault().userRole(replacement));
+		caConfigService.rotate(retiredCa.id(), ACTOR, "vault", replacement + "/roles/users", "ecdsa-p256").block();
+		caRotation.drain("user").block();
+		assertThat(caConfigs.findById(retiredCa.id()).block().rotationState()).isEqualTo("expired");
+		vault().writeRole(retired, "session", vault().sessionRole());
+
+		ApiProblemException whileExpired = adoptionRefused("session", retired + "/roles/session", "ecdsa-p256");
+		assertThat(whileExpired.type()).isEqualTo(ApiProblemType.CONFLICT);
+		assertThat(whileExpired.getMessage()).contains("the 'user' CA's key");
+
+		caConfigService.delete(retiredCa.id(), ACTOR).block();
+		assertThat(caConfigs.findById(retiredCa.id()).block()).isNull();
+
+		ApiProblemException afterDelete = adoptionRefused("session", retired + "/roles/session", "ecdsa-p256");
+		assertThat(afterDelete.type()).isEqualTo(ApiProblemType.CONFLICT);
+		assertThat(afterDelete.getMessage()).contains("Vault mount '" + retired + "'")
+				.contains("holds, or held, the 'user' CA's key");
+	}
+
+	/**
+	 * Two operators adopt one mount for two kinds at the same moment. The claim on
+	 * the mount is the database's primary key, so exactly one adoption wins.
+	 */
+	@Test
+	void concurrentAdoptionsOfOneMountForTwoKindsLetExactlyOneThrough() {
+		String mount = vault().mountSshCa("ssh-race", "ec", 256);
+		vault().writeRole(mount, "session", vault().sessionRole());
+		vault().writeRole(mount, "users", vault().userRole(mount));
+		CaConfig session = caConfigs.findByCaKindAndRotationState("session", "active").block();
+		CaConfig user = caConfigs.findByCaKindAndRotationState("user", "active").block();
+
+		reactor.util.function.Tuple2<String, String> outcomes = reactor.core.publisher.Mono.zip(
+				outcome(caConfigService.rotate(session.id(), ACTOR, "vault", mount + "/roles/session", "ecdsa-p256")),
+				outcome(caConfigService.rotate(user.id(), ACTOR, "vault", mount + "/roles/users", "ecdsa-p256")))
+				.block(Duration.ofSeconds(60));
+
+		assertThat(List.of(outcomes.getT1(), outcomes.getT2())).containsExactlyInAnyOrder("adopted", "refused");
+	}
+
+	private static reactor.core.publisher.Mono<String> outcome(reactor.core.publisher.Mono<CaConfig> rotation) {
+		return rotation.map(adopted -> "adopted")
+				.onErrorResume(ApiProblemException.class, refused -> reactor.core.publisher.Mono.just("refused"))
+				.subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
 	}
 
 	@Test

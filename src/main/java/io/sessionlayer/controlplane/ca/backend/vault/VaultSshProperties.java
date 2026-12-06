@@ -115,8 +115,10 @@ public class VaultSshProperties {
 
 		/**
 		 * Anchored ({@code ^...$}) pattern over the certificate's key id with exactly
-		 * one capture group, the identity. {@code ^oidc-(.+)$} maps Vault OIDC logins
-		 * to the identity a Control Plane OIDC sign-in yields.
+		 * one capture group, the identity. Anchor the identity's own shape, not just
+		 * the auth mount prefix: {@code ^oidc-([^@\s]+@corp\.example)$} maps Vault OIDC
+		 * logins to the identity a Control Plane OIDC sign-in yields, and no other auth
+		 * mount whose path starts with {@code oidc-} can produce it.
 		 */
 		private String keyIdPattern;
 
@@ -338,6 +340,9 @@ public class VaultSshProperties {
 	}
 
 	private void validateAuth() {
+		requireWellFormed(auth.token, "auth.token");
+		requireWellFormed(auth.approle.roleId, "auth.approle.role-id");
+		requireWellFormed(auth.approle.secretId, "auth.approle.secret-id");
 		AuthMethod method = auth.method == null ? AuthMethod.TOKEN : auth.method;
 		if (method == AuthMethod.TOKEN) {
 			if (present(auth.token) == present(auth.tokenFile)) {
@@ -365,6 +370,18 @@ public class VaultSshProperties {
 		}
 		if (!present(appRole.mount) || !validPath(stripSlashes(appRole.mount.trim()))) {
 			throw new IllegalStateException(PREFIX + "auth.approle.mount must be a Vault auth mount path");
+		}
+	}
+
+	/**
+	 * A credential set in a property must be visible ASCII: a CR, LF or NUL would
+	 * otherwise surface later as a refused header whose JDK message quotes the
+	 * value. The value is never echoed here.
+	 */
+	private static void requireWellFormed(String value, String property) {
+		if (present(value) && !VaultSshCredentials.wellFormed(value.trim())) {
+			throw new IllegalStateException(PREFIX + property + " holds characters a Vault credential cannot contain"
+					+ " (only visible ASCII is allowed)");
 		}
 	}
 

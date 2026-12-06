@@ -170,6 +170,27 @@ public final class VaultSshClient implements VaultSshEngine, AutoCloseable {
 
 	private JsonNode exchange(String method, String path, ObjectNode body, String token) {
 		String operation = method + " /v1/" + path;
+		HttpRequest built;
+		try {
+			built = request(method, path, body, token);
+		} catch (IllegalArgumentException refused) {
+			// The JDK quotes a refused header value in its message, and the value here can
+			// be the token: the failure is reported without the exception, never chained.
+			throw new VaultSshException(Kind.CREDENTIALS_UNAVAILABLE, -1,
+					operation + " could not be sent: a credential or header holds characters a header cannot carry");
+		}
+		HttpResponse<byte[]> response = send(built, operation);
+		int status = response.statusCode();
+		if (status >= 200 && status < 300) {
+			return parse(response.body(), operation, status);
+		}
+		throw failure(status, response.body(), operation);
+	}
+
+	private HttpRequest request(String method, String path, ObjectNode body, String token) {
+		if (token != null && !VaultSshCredentials.wellFormed(token)) {
+			throw new IllegalArgumentException("malformed credential");
+		}
 		HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(address + "/v1/" + path)).timeout(timeout)
 				.header("Accept", "application/json").header("X-Vault-Request", "true");
 		if (token != null) {
@@ -184,12 +205,7 @@ public final class VaultSshClient implements VaultSshEngine, AutoCloseable {
 			request.header("Content-Type", "application/json")
 					.POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body)));
 		}
-		HttpResponse<byte[]> response = send(request.build(), operation);
-		int status = response.statusCode();
-		if (status >= 200 && status < 300) {
-			return parse(response.body(), operation, status);
-		}
-		throw failure(status, response.body(), operation);
+		return request.build();
 	}
 
 	private HttpResponse<byte[]> send(HttpRequest request, String operation) {

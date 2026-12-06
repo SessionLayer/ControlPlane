@@ -34,16 +34,18 @@ public class CaRotationService {
 	private final List<CaKeyProvisioner> provisioners;
 	private final TransactionalOperator tx;
 	private final Duration provisionTimeout;
+	private final CaKeyClaims keyClaims;
 
 	public CaRotationService(CaConfigRepository caConfigs, CaKeyMaterialRepository caKeyMaterials,
 			LocalCaFactory localCaFactory, List<CaKeyProvisioner> provisioners, TransactionalOperator tx,
-			@Value("${sessionlayer.ca.provision-timeout:PT10S}") Duration provisionTimeout) {
+			@Value("${sessionlayer.ca.provision-timeout:PT10S}") Duration provisionTimeout, CaKeyClaims keyClaims) {
 		this.caConfigs = caConfigs;
 		this.caKeyMaterials = caKeyMaterials;
 		this.localCaFactory = localCaFactory;
 		this.provisioners = provisioners;
 		this.tx = tx;
 		this.provisionTimeout = provisionTimeout;
+		this.keyClaims = keyClaims;
 	}
 
 	/**
@@ -78,23 +80,27 @@ public class CaRotationService {
 	}
 
 	/**
-	 * The incoming key is already trusted as a CA of a different kind. Each kind
+	 * The incoming key is, or once was, a CA of a different kind's key. Each kind
 	 * needs its own key because each is trusted by a different party for a
 	 * different purpose: nodes trust only the session CA, and a user-facing key
 	 * that was also the session key would let every certificate a user can obtain
-	 * log in to nodes directly, past the Gateway. With a key service that holds one
-	 * CA key per mount (Vault), naming the same mount for two kinds is exactly
-	 * this.
+	 * log in to nodes directly, past the Gateway. Retiring the other CA does not
+	 * make the key reusable: a key service keeps signing with it for whoever its
+	 * own policy still allows, and certificates it issued earlier stay valid. With
+	 * a key service that holds one CA key per mount (Vault), naming the same mount
+	 * for two kinds is exactly this.
 	 */
 	public static final class KeyBacksAnotherKind extends RuntimeException {
 		public KeyBacksAnotherKind(String kind, String otherKind) {
-			super("the incoming key for the '" + kind + "' CA is already trusted as the '" + otherKind
-					+ "' CA's key; every CA kind needs its own key (for Vault, its own mount)");
+			super("the incoming key for the '" + kind + "' CA is, or was, the '" + otherKind + "' CA's key; a CA key"
+					+ " is never reused for another kind, even after that CA is retired or deleted (for Vault, give"
+					+ " every kind its own mount)");
 		}
 
 		public KeyBacksAnotherKind(String kind, String otherKind, String container) {
-			super("the incoming key for the '" + kind + "' CA is in " + container + ", which already holds the '"
-					+ otherKind + "' CA's key; every CA kind needs its own key (for Vault, its own mount)");
+			super("the incoming key for the '" + kind + "' CA is in " + container + ", which holds, or held, the '"
+					+ otherKind + "' CA's key; a key container is never reused for another kind, even after that"
+					+ " CA is retired or deleted (for Vault, give every kind its own mount)");
 		}
 	}
 
@@ -142,34 +148,57 @@ public class CaRotationService {
 	}
 
 	public Mono<CaConfig> persistIncoming(CaKeyProvisioner.Provisioned provisioned) {
-		Mono<CaConfig> body = requireNotTrustedForAnotherKind(provisioned)
+		Mono<CaConfig> body = claim(provisioned).then(requireNotUsedByAnotherKind(provisioned))
 				.then(Mono.defer(() -> caConfigs.save(provisioned.config())))
 				.flatMap(saved -> caKeyMaterials.save(provisioned.material()).thenReturn(saved));
 		return tx.transactional(body).single();
 	}
 
 	/**
-	 * Refuses an incoming key that a CA of another kind already trusts - the same
-	 * key bytes, or the same key container (a Vault mount, whose issuers can be
-	 * swapped underneath a role). Checked in both directions, since whichever kind
-	 * is adopted second is the one that arrives here.
+	 * Claims the incoming key, and its key container when it has one, for this kind
+	 * in {@link CaKeyClaims}, refusing it when another kind claimed either first.
+	 * Runs inside the persisting transaction, so a refused or failed adoption
+	 * leaves no claim, and a concurrent adoption of the same key or mount for
+	 * another kind waits for this one and is then refused.
 	 */
-	private Mono<Void> requireNotTrustedForAnotherKind(CaKeyProvisioner.Provisioned provisioned) {
+	private Mono<Void> claim(CaKeyProvisioner.Provisioned provisioned) {
+		CaConfig incoming = provisioned.config();
+		String kind = incoming.caKind();
+		Mono<Void> key = keyClaims.claim(CaKeyClaims.keyClaim(provisioned.material().publicKey()), kind, incoming.id())
+				.flatMap(owner -> owner.equals(kind)
+						? Mono.<Void>empty()
+						: Mono.error(new KeyBacksAnotherKind(kind, owner)));
+		Mono<Void> container = Mono.justOrEmpty(containerOf(incoming))
+				.flatMap(name -> keyClaims
+						.claim(CaKeyClaims.containerClaim(incoming.backend(), name), kind, incoming.id())
+						.flatMap(owner -> owner.equals(kind)
+								? Mono.<Void>empty()
+								: Mono.error(new KeyBacksAnotherKind(kind, owner, name))));
+		// The container first: it is the broader claim and names what to change, and
+		// every adoption claims in the same order, so two cannot wait on each other.
+		return container.then(key);
+	}
+
+	/**
+	 * Refuses an incoming key that a CA of another kind uses or used - the same key
+	 * bytes, or the same key container (a Vault mount, whose issuers can be swapped
+	 * underneath a role) - in <b>any</b> rotation state. This covers rows that
+	 * predate their claims; the claims cover rows since deleted.
+	 */
+	private Mono<Void> requireNotUsedByAnotherKind(CaKeyProvisioner.Provisioned provisioned) {
 		CaConfig incoming = provisioned.config();
 		String kind = incoming.caKind();
 		byte[] publicKey = provisioned.material().publicKey();
 		Optional<String> container = containerOf(incoming);
-		return caConfigs.findAll()
-				.filter(other -> !kind.equals(other.caKind()) && TRUSTED_STATES.contains(other.rotationState()))
-				.concatMap(other -> {
-					if (container.isPresent() && other.backend().equals(incoming.backend())
-							&& container.equals(containerOf(other))) {
-						return Mono.just(new KeyBacksAnotherKind(kind, other.caKind(), container.get()));
-					}
-					return caKeyMaterials.findByCaConfigId(other.id())
-							.filter(material -> Arrays.equals(material.publicKey(), publicKey))
-							.map(material -> new KeyBacksAnotherKind(kind, other.caKind()));
-				}).next().flatMap(Mono::error);
+		return caConfigs.findAll().filter(other -> !kind.equals(other.caKind())).concatMap(other -> {
+			if (container.isPresent() && other.backend().equals(incoming.backend())
+					&& container.equals(containerOf(other))) {
+				return Mono.just(new KeyBacksAnotherKind(kind, other.caKind(), container.get()));
+			}
+			return caKeyMaterials.findByCaConfigId(other.id())
+					.filter(material -> Arrays.equals(material.publicKey(), publicKey))
+					.map(material -> new KeyBacksAnotherKind(kind, other.caKind()));
+		}).next().flatMap(Mono::error);
 	}
 
 	private Optional<String> containerOf(CaConfig config) {

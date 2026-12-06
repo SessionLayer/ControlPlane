@@ -19,9 +19,12 @@ import java.util.Set;
  * with exactly one capture group; the identity is the capture, after an
  * optional prefix ({@code user-cert.identity-prefix}). The pattern is the
  * boundary deciding which Vault auth methods may become which SessionLayer
- * identities: {@code ^oidc-(.+)$} admits only certificates signed by tokens
- * from the {@code oidc} auth mount and maps them to the same identity an OIDC
- * sign-in to the Control Plane yields.
+ * identities. Vault's display name is {@code <auth mount path>-<name>}, so a
+ * pattern that anchors only the mount prefix ({@code ^oidc-(.+)$}) also admits
+ * any auth mount whose path merely starts with it - an AppRole mounted at
+ * {@code auth/oidc-alice} signs as {@code oidc-alice}. Anchor the identity's
+ * own shape as well, as in {@code ^oidc-([^@\s]+@corp\.example)$}, and let only
+ * the intended auth method's policy sign on the user-facing role.
  *
  * <p>
  * Fails closed: no pattern configured, a key id that does not match, an empty

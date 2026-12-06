@@ -236,6 +236,32 @@ class VaultSshCaProvisionerTest {
 		assertThat(refused("user", USERS).getMessage()).contains("key_id_format");
 	}
 
+	/**
+	 * Vault expands only {@code {{token_display_name}}}, {@code {{role_name}}} and
+	 * {@code {{public_key_hash}}} in a key id. Only the first names the signer; the
+	 * second is the same for everyone on the role and the third differs on every
+	 * certificate.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = {"{{role_name}}", "{{public_key_hash}}", "machine-build01",
+			"{{token_display_name}}-{{public_key_hash}}", "{{role_name}}-{{token_display_name}}",
+			"{{identity.entity.name}}"})
+	void aUserFacingRoleWhoseKeyIdDoesNotNameTheSignerIsRefused(String format) {
+		vault.role = new VaultSshRole("ca", true, false, false, Duration.ofSeconds(30), Duration.ZERO, Map.of(),
+				Map.of(), null, format);
+
+		assertThat(refused("user", USERS).getMessage()).as(format).contains("key_id_format");
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"{{token_display_name}}", "machine-build01-{{token_display_name}}"})
+	void aUserFacingRoleWhoseKeyIdNamesTheSignerIsAdopted(String format) {
+		vault.role = new VaultSshRole("ca", true, false, false, Duration.ofSeconds(30), Duration.ZERO, Map.of(),
+				Map.of(), null, format);
+
+		assertThat(provision("user", USERS, "ecdsa-p256").config().caKind()).isEqualTo("user");
+	}
+
 	@Test
 	void aUserFacingCaNeedsTheKeyIdPatternConfigured() {
 		keyIdPattern = null;

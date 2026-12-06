@@ -90,7 +90,7 @@ class OpenBaoCaBackendIT extends AbstractVaultCaBackendIT {
 		pinnedOnShared.put("issuer_ref", usersIssuer);
 		VAULT.writeRole(shared, "users-pinned", pinnedOnShared);
 		assertThat(adoptionRefused("user", shared + "/roles/users-pinned", "ecdsa-p256").getMessage())
-				.contains("already holds the 'session' CA's key");
+				.contains("holds, or held, the 'session' CA's key");
 
 		// On its own mount, pinned by name: refused - a name can be moved to another
 		// issuer.
@@ -113,13 +113,13 @@ class OpenBaoCaBackendIT extends AbstractVaultCaBackendIT {
 		// Rotation, both ways: the user CA onto the session CA's mount, and the
 		// session CA onto the user CA's mount.
 		assertThat(adoptionRefused("user", shared + "/roles/users-pinned", "ecdsa-p256").getMessage())
-				.contains("already holds the 'session' CA's key");
+				.contains("holds, or held, the 'session' CA's key");
 		ObjectNode sessionOnUsers = VAULT.sessionRole();
 		sessionOnUsers.put("issuer_ref", VAULT.generateIssuer(usersMount, "session"));
 		VAULT.writeRole(usersMount, "session", sessionOnUsers);
 		ApiProblemException sessionRefused = adoptionRefused("session", usersMount + "/roles/session", "ecdsa-p256");
 		assertThat(sessionRefused.type()).isEqualTo(ApiProblemType.CONFLICT);
-		assertThat(sessionRefused.getMessage()).contains("already holds the 'user' CA's key");
+		assertThat(sessionRefused.getMessage()).contains("holds, or held, the 'user' CA's key");
 		assertThat(caConfigs().findByCaKindAndRotationState("user", "active").block().id()).isEqualTo(userCa.id());
 	}
 
