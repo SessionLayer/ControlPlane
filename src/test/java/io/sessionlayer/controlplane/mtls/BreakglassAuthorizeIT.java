@@ -6,6 +6,7 @@ import com.google.protobuf.ByteString;
 import io.grpc.ManagedChannel;
 import io.netty.handler.ssl.SslContext;
 import io.sessionlayer.controlplane.breakglass.BreakglassCredentialService;
+import io.sessionlayer.controlplane.breakglass.SkPublicKey;
 import io.sessionlayer.controlplane.ca.wire.SshWriter;
 import io.sessionlayer.controlplane.data.runtime.AccessLock;
 import io.sessionlayer.controlplane.data.runtime.AccessLockRepository;
@@ -27,6 +28,7 @@ import io.sessionlayer.controlplane.grpc.v1.DecisionContext;
 import io.sessionlayer.controlplane.grpc.v1.OuterLegAuthGrpc;
 import io.sessionlayer.controlplane.grpc.v1.ResolveBreakglassCodeRequest;
 import io.sessionlayer.controlplane.grpc.v1.ResolveBreakglassKeyRequest;
+import java.security.SecureRandom;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -88,6 +90,27 @@ class BreakglassAuthorizeIT extends AbstractMtlsIT {
 		AuthorizeResponse replay = authorize(gateway, identity, nodeId, "root", UUID.randomUUID(),
 				resolution.getBreakglassToken());
 		assertThat(replay.getDecision()).isEqualTo(Decision.DECISION_DENY);
+	}
+
+	@Test
+	void anSkEd25519KeyResolvesAndAuthorizes() throws Exception {
+		String identity = "bg-ed25519-" + unique();
+		byte[] key = new byte[32];
+		new SecureRandom().nextBytes(key);
+		byte[] sk = new SshWriter().writeString(SkPublicKey.SK_ED25519).writeString(key).writeString("ssh:")
+				.toByteArray();
+		credentials.register(sk, identity, List.of("root"), null, null, "admin").block();
+		UUID nodeId = seedNode();
+		EnrolledGateway gateway = enroll("gw-bg-ed-" + unique());
+
+		BreakglassResolution resolution = resolveKey(gateway, sk, nodeId);
+		assertThat(resolution.getIdentity().getResolved()).isTrue();
+		assertThat(resolution.getIdentity().getIdentity()).isEqualTo(identity);
+		assertThat(resolution.getBreakglassToken()).isNotBlank();
+
+		AuthorizeResponse response = authorize(gateway, identity, nodeId, "root", UUID.randomUUID(),
+				resolution.getBreakglassToken());
+		assertThat(response.getDecision()).isEqualTo(Decision.DECISION_ALLOW);
 	}
 
 	@Test

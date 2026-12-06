@@ -56,7 +56,7 @@ public class BreakglassResolutionService {
 	public Mono<Resolution> resolveKey(byte[] skBlob, String sourceIp, UUID nodeId, UUID callerGatewayId) {
 		String fingerprint;
 		try {
-			fingerprint = SkEcdsaPublicKey.parse(skBlob).fingerprint();
+			fingerprint = SkPublicKey.parse(skBlob).fingerprint();
 		} catch (RuntimeException malformed) {
 			return denied("malformed_key", sourceIp);
 		}

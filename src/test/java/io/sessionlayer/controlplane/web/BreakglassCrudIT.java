@@ -3,6 +3,7 @@ package io.sessionlayer.controlplane.web;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.sessionlayer.controlplane.authz.Identities;
+import io.sessionlayer.controlplane.breakglass.SkPublicKey;
 import io.sessionlayer.controlplane.ca.wire.SshWriter;
 import io.sessionlayer.controlplane.data.config.PlatformRole;
 import io.sessionlayer.controlplane.data.config.PlatformRoleRepository;
@@ -15,6 +16,7 @@ import io.sessionlayer.controlplane.data.runtime.BreakglassActivationRepository;
 import io.sessionlayer.controlplane.machine.MachineIdentityService;
 import io.sessionlayer.controlplane.platform.PlatformPermissions;
 import io.sessionlayer.controlplane.support.AbstractAuthIT;
+import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
@@ -65,6 +67,32 @@ class BreakglassCrudIT extends AbstractAuthIT {
 				.expectStatus().isNoContent();
 		client.delete().uri("/v1/breakglass/credentials/" + id).header("Authorization", "Bearer " + token).exchange()
 				.expectStatus().isNoContent();
+	}
+
+	@Test
+	void registersAnSkEd25519KeyAndRefusesAKeyThatIsNotASecurityKey() {
+		String token = tokenWith("svc-bg-ed25519-" + UUID.randomUUID(), PlatformPermissions.BREAKGLASS_MANAGE);
+		byte[] key = new byte[32];
+		new SecureRandom().nextBytes(key);
+		byte[] skEd25519 = new SshWriter().writeString(SkPublicKey.SK_ED25519).writeString(key).writeString("ssh:")
+				.toByteArray();
+
+		client.post().uri("/v1/breakglass/credentials").header("Authorization", "Bearer " + token)
+				.contentType(MediaType.APPLICATION_JSON)
+				.bodyValue(Map.of("publicKey", Base64.getEncoder().encodeToString(skEd25519), "identity",
+						"ed25519-op@corp", "allowedPrincipals", List.of("root")))
+				.exchange().expectStatus().isCreated().expectBody().jsonPath("$.keyFingerprint")
+				.isEqualTo(SkPublicKey.fingerprint(skEd25519)).jsonPath("$.skApplication").isEqualTo("ssh:");
+
+		// The same key material without the security-key type proves nothing about
+		// an authenticator, so it is refused.
+		byte[] plainEd25519 = new SshWriter().writeString("ssh-ed25519").writeString(key).toByteArray();
+		client.post().uri("/v1/breakglass/credentials").header("Authorization", "Bearer " + token)
+				.contentType(MediaType.APPLICATION_JSON)
+				.bodyValue(Map.of("publicKey", Base64.getEncoder().encodeToString(plainEd25519), "identity",
+						"ed25519-op@corp", "allowedPrincipals", List.of("root")))
+				.exchange().expectStatus().isBadRequest().expectBody().jsonPath("$.detail")
+				.value(detail -> assertThat((String) detail).contains(SkPublicKey.SK_ED25519));
 	}
 
 	@Test
