@@ -87,7 +87,7 @@ class LockCrudIT extends AbstractAuthIT {
 				.contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of("target", Map.of(), "reason", "oops"))
 				.exchange().expectStatus().isBadRequest().expectHeader()
 				.contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON).expectBody().jsonPath("$.title")
-				.isEqualTo("Invalid lock");
+				.isEqualTo("Bad Request").jsonPath("$.type").isEqualTo("about:blank");
 	}
 
 	@Test

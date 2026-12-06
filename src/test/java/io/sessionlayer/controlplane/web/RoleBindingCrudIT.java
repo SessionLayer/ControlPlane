@@ -60,7 +60,7 @@ class RoleBindingCrudIT extends AbstractConfigApiIT {
 				.expectStatus().isEqualTo(422).expectHeader()
 				.contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON).expectBody().jsonPath("$.title")
 				.isEqualTo("Invalid configuration").jsonPath("$.type")
-				.isEqualTo("https://docs.sessionlayer.example/problems/validation-error");
+				.isEqualTo("https://sessionlayer.github.io/problems/validation-error");
 	}
 
 	@Test
@@ -133,7 +133,7 @@ class RoleBindingCrudIT extends AbstractConfigApiIT {
 				.contentType(MediaType.APPLICATION_JSON)
 				.bodyValue(bindingBody(roleId, subject, Map.of("node_labels", Map.of("env", "dev")))).exchange()
 				.expectStatus().isEqualTo(422).expectBody().jsonPath("$.type")
-				.isEqualTo("https://docs.sessionlayer.example/problems/idempotency-key-conflict");
+				.isEqualTo("https://sessionlayer.github.io/problems/idempotency-key-conflict");
 	}
 
 	@Test

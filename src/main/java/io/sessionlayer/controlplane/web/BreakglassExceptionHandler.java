@@ -1,6 +1,7 @@
 package io.sessionlayer.controlplane.web;
 
 import io.sessionlayer.controlplane.breakglass.BreakglassCredentialService.InvalidBreakglassException;
+import java.net.URI;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
@@ -14,7 +15,7 @@ class BreakglassExceptionHandler {
 	@ExceptionHandler(InvalidBreakglassException.class)
 	ResponseEntity<ProblemDetail> onInvalidRequest(InvalidBreakglassException failure) {
 		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, failure.getMessage());
-		problem.setTitle("Invalid break-glass request");
+		problem.setType(URI.create("about:blank"));
 		return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem);
 	}
 }

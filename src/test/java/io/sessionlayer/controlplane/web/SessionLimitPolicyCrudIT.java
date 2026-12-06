@@ -77,7 +77,7 @@ class SessionLimitPolicyCrudIT extends AbstractConfigApiIT {
 		client.post().uri("/v1/session-limit-policies").header("Authorization", "Bearer " + token)
 				.contentType(MediaType.APPLICATION_JSON).bodyValue(badSelector).exchange().expectStatus().isEqualTo(422)
 				.expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON).expectBody()
-				.jsonPath("$.type").isEqualTo("https://docs.sessionlayer.example/problems/validation-error");
+				.jsonPath("$.type").isEqualTo("https://sessionlayer.github.io/problems/validation-error");
 
 		// An out-of-range limit (0) -> 400/422 (schema minimum 1 + service floor).
 		client.post().uri("/v1/session-limit-policies").header("Authorization", "Bearer " + token)
@@ -90,7 +90,7 @@ class SessionLimitPolicyCrudIT extends AbstractConfigApiIT {
 				.contentType(MediaType.APPLICATION_JSON)
 				.bodyValue(policyBody("slp-" + UUID.randomUUID(), null, null, null)).exchange().expectStatus()
 				.isEqualTo(422).expectBody().jsonPath("$.type")
-				.isEqualTo("https://docs.sessionlayer.example/problems/validation-error");
+				.isEqualTo("https://sessionlayer.github.io/problems/validation-error");
 	}
 
 	@Test
@@ -199,7 +199,7 @@ class SessionLimitPolicyCrudIT extends AbstractConfigApiIT {
 		client.post().uri("/v1/session-limit-policies").header("Authorization", "Bearer " + token)
 				.header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
 				.bodyValue(policyBody(name, 9, null, null)).exchange().expectStatus().isEqualTo(422).expectBody()
-				.jsonPath("$.type").isEqualTo("https://docs.sessionlayer.example/problems/idempotency-key-conflict");
+				.jsonPath("$.type").isEqualTo("https://sessionlayer.github.io/problems/idempotency-key-conflict");
 	}
 
 	@Test
