@@ -111,6 +111,33 @@ class LockFeedResyncIT extends AbstractMtlsIT {
 	}
 
 	@Test
+	void aGatewayFailingOverToAnIdleReplicaGetsNoDeltaFromBeforeItConnected() {
+		EnrolledGateway gateway = enroll("gw-failover-" + unique());
+		int replicaBPort = replicaBGrpcPort();
+		AccessLockRepository locksOnB = replicaB.getBean(AccessLockRepository.class);
+		LockFeedHub hubOnB = replicaB.getBean(LockFeedHub.class);
+		awaitNoStreams(hubOnB);
+
+		// No Gateway streams from B while a lock is created and released through it.
+		AccessLock released = locksOnB.save(AccessLock.create(identityTarget("idle-replica-" + unique()), "strict",
+				null, null, "replica-test", "tester")).block();
+		hubOnB.publishAdded(released);
+		locksOnB.deleteById(released.id()).block();
+		hubOnB.publishRemoved(released.id());
+
+		// The Gateway was streaming from A, which goes away; it fails over to B.
+		try (LockFeedStream onA = openStream(gateway, grpcPort())) {
+			onA.awaitSnapshot();
+		}
+		try (LockFeedStream onB = openStream(gateway, replicaBPort)) {
+			assertThat(LockFeedStream.lockIds(onB.awaitSnapshot())).doesNotContain(id(released));
+			// A replayed Added would follow the snapshot at once and tear down a session
+			// the snapshot allows.
+			assertThat(onB.collectLockIds(Duration.ofMillis(1500))).doesNotContain(id(released));
+		}
+	}
+
+	@Test
 	void thePruneDeletesOnlyLocksExpiredPastTheRetentionWindow() {
 		Instant now = Instant.now();
 		AccessLock longGone = createOnA(identityTarget("prune-gone-" + unique()),
@@ -139,6 +166,19 @@ class LockFeedResyncIT extends AbstractMtlsIT {
 	private void releaseOnA(UUID id) {
 		accessLocks.deleteById(id).block();
 		lockFeedHub.publishRemoved(id);
+	}
+
+	private static void awaitNoStreams(LockFeedHub hub) {
+		long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+		while (hub.currentSubscribers() > 0 && System.nanoTime() < deadline) {
+			try {
+				Thread.sleep(20);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				break;
+			}
+		}
+		assertThat(hub.currentSubscribers()).isZero();
 	}
 
 	private LockFeedStream openStream(EnrolledGateway gateway, int port) {
