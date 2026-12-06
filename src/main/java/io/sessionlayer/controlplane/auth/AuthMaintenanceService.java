@@ -23,6 +23,8 @@ public class AuthMaintenanceService {
 			"DELETE FROM runtime.oidc_login WHERE expires_at < now() - interval '1 hour'",
 			"DELETE FROM runtime.device_flow WHERE expires_at < now() - interval '1 day'",
 			"DELETE FROM runtime.otp WHERE expires_at < now() - interval '1 hour'",
+			// A pin token is consumed by a DELETE; one never presented ends here.
+			"DELETE FROM runtime.pin_token WHERE expires_at < now()",
 			"DELETE FROM runtime.idempotency_key WHERE expires_at < now()"};
 
 	private final DatabaseClient db;

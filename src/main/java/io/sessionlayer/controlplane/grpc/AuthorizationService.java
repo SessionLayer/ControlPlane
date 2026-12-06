@@ -26,6 +26,7 @@ import io.sessionlayer.controlplane.mtls.MtlsPeer;
 import io.sessionlayer.controlplane.mtls.MtlsProperties;
 import io.sessionlayer.controlplane.observability.CpTracing;
 import io.sessionlayer.controlplane.observability.SloMetrics;
+import io.sessionlayer.controlplane.pin.AutoPinService;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
@@ -38,10 +39,12 @@ public class AuthorizationService extends AuthorizationGrpc.AuthorizationImplBas
 	private final MtlsProperties properties;
 	private final CpTracing tracing;
 	private final SloMetrics metrics;
+	private final AutoPinService autoPins;
 
 	public AuthorizationService(ConnectAuthorizationService authorization, SessionLifecycleService lifecycle,
-			MtlsProperties properties, CpTracing tracing, SloMetrics metrics) {
+			MtlsProperties properties, CpTracing tracing, SloMetrics metrics, AutoPinService autoPins) {
 		this.authorization = authorization;
+		this.autoPins = autoPins;
 		this.lifecycle = lifecycle;
 		this.properties = properties;
 		this.tracing = tracing;
@@ -75,11 +78,18 @@ public class AuthorizationService extends AuthorizationGrpc.AuthorizationImplBas
 		// decision log.
 		// identity_groups (field 2) is deliberately NOT read: group membership comes
 		// from the CP's own per-identity snapshot, so a Gateway cannot assert groups.
-		Mono<ConnectDecision> decision = authorization.authorize(caller, callerFingerprint, request.getIdentity(),
-				parseUuid(request.getNodeId()), blankToNull(request.getNodeName()),
-				blankToNull(request.getRequestedPrincipal()), blankToNull(request.getSourceIp()),
-				parseUuid(request.getSessionId()), blankToNull(request.getBreakglassToken()),
-				request.getCredentialPrincipalsList());
+		Mono<ConnectDecision> decision = authorization
+				.authorize(caller, callerFingerprint, request.getIdentity(), parseUuid(request.getNodeId()),
+						blankToNull(request.getNodeName()), blankToNull(request.getRequestedPrincipal()),
+						blankToNull(request.getSourceIp()), parseUuid(request.getSessionId()),
+						blankToNull(request.getBreakglassToken()), request.getCredentialPrincipalsList())
+				// The auto-pin step (fields 11-12) runs once the decision is final and its
+				// transaction committed. It consumes the pin token whatever the decision,
+				// may pin on an ALLOW, and never changes or fails the decision it follows.
+				.flatMap(decided -> autoPins
+						.afterDecision(caller, request.getPinToken(), request.getPinPublicKeyFingerprint(),
+								request.getIdentity(), blankToNull(request.getSourceIp()), decided)
+						.thenReturn(decided));
 		Mono<AuthorizeResponse> result = tracing.traceAuthorize(traceParent, blankToNull(request.getSessionId()),
 				blankToNull(request.getNodeId()), metrics.timeEstablishment(decision))
 				.map(AuthorizationService::toResponse);

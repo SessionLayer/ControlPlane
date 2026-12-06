@@ -68,13 +68,15 @@ public class PinService {
 		long cappedSeconds = Math.min(Math.max(1, ttlSeconds), authzProperties.getMaxGrantTtl().getSeconds());
 		Instant expiresAt = Instant.now().plus(Duration.ofSeconds(cappedSeconds));
 		return pins.findByFingerprintAndIdentity(fingerprint, identity)
-				.map(existing -> existing.reissued(sourceCidr, principals, expiresAt))
-				.defaultIfEmpty(Pin.create(fingerprint, identity, sourceCidr, principals, expiresAt))
-				.flatMap(
-						pins::save)
+				// An admin pin replaces whatever was there, an automatic pin included, and
+				// from then on automatic pinning leaves it alone.
+				.map(existing -> existing.reissued(sourceCidr, principals, expiresAt, Pin.KIND_ADMIN))
+				.defaultIfEmpty(
+						Pin.create(fingerprint, identity, sourceCidr, principals, expiresAt))
+				.flatMap(pins::save)
 				.flatMap(saved -> audit.record(actor, identity, "pin.create", "success", null, null,
-						Map.of("pin_id", saved.id().toString(), "fingerprint", fingerprint, "ttl_seconds",
-								String.valueOf(cappedSeconds)))
+						Map.of("origin", Pin.KIND_ADMIN, "pin_id", saved.id().toString(), "fingerprint", fingerprint,
+								"ttl_seconds", String.valueOf(cappedSeconds)))
 						.thenReturn(saved));
 	}
 

@@ -12,6 +12,8 @@ public interface PinRepository extends ReactiveCrudRepository<Pin, UUID> {
 
 	Flux<Pin> findByIdentity(String identity);
 
+	Flux<Pin> findByFingerprint(String fingerprint);
+
 	@Query("""
 			SELECT * FROM runtime.pin
 			WHERE fingerprint = :fingerprint AND revoked_at IS NULL AND expires_at > now()

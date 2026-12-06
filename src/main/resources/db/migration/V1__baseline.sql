@@ -798,6 +798,7 @@ CREATE TABLE runtime.device_flow (
     source_context_match boolean,
     requested_login text,
     requested_node text,
+    pin_token_issued_at timestamp with time zone,
     CONSTRAINT device_flow_approver_context_check CHECK (((approver_context IS NULL) OR (jsonb_typeof(approver_context) = 'object'::text))),
     CONSTRAINT device_flow_approver_source_ip_check CHECK (((approver_source_ip IS NULL) OR runtime.is_ip_or_cidr(approver_source_ip))),
     CONSTRAINT device_flow_interval_seconds_check CHECK ((interval_seconds > 0)),
@@ -812,6 +813,8 @@ COMMENT ON COLUMN runtime.device_flow.approver_source_ip IS 'Anti-phishing: the 
 COMMENT ON COLUMN runtime.device_flow.requested_login IS 'Display-only: the login the Gateway parsed from the SSH user name, shown on the confirmation page. Never used to authorize.';
 
 COMMENT ON COLUMN runtime.device_flow.requested_node IS 'Display-only: the node the Gateway parsed from the SSH user name, shown on the confirmation page. Never used to authorize.';
+
+COMMENT ON COLUMN runtime.device_flow.pin_token_issued_at IS 'When the flow''s one auto-pin token (FR-AUTH-10) was issued, to the first APPROVED poll. Set once by a conditional UPDATE, so racing polls cannot both get one.';
 
 COMMENT ON COLUMN runtime.device_flow.source_context_match IS 'Result of correlating the approving browser context with the SSH source IP (deny-only reducer).';
 
@@ -1069,10 +1072,27 @@ CREATE TABLE runtime.pin (
     version bigint DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    kind text DEFAULT 'admin'::text NOT NULL,
+    CONSTRAINT pin_kind_check CHECK ((kind = ANY (ARRAY['admin'::text, 'auto'::text]))),
     CONSTRAINT pin_source_cidr_check CHECK (((source_cidr IS NULL) OR runtime.is_ip_or_cidr(source_cidr)))
 );
 
 COMMENT ON TABLE runtime.pin IS 'AuthN-shortcut pin {fp, identity, source-cidr, principals, expiry}. source_cidr validated by runtime.is_ip_or_cidr.';
+
+COMMENT ON COLUMN runtime.pin.kind IS 'admin: created through POST /v1/pins. auto: created by the Control Plane on the Authorize ALLOW that followed an OTP or device-flow login (FR-AUTH-10). An automatic pin never replaces or changes an admin pin. Served as PinResource.origin; not named origin, which is config provenance and absent from runtime tables.';
+
+CREATE TABLE runtime.pin_token (
+    id uuid NOT NULL,
+    token_hash text NOT NULL,
+    gateway_id uuid NOT NULL,
+    identity text NOT NULL,
+    source_address text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT pin_token_source_address_check CHECK (runtime.is_ip_or_cidr(source_address))
+);
+
+COMMENT ON TABLE runtime.pin_token IS 'Single-use auto-pin authority (FR-AUTH-10), minted by a successful ResolveOtp or an APPROVED PollDeviceFlow, bound to {gateway,identity,source,exp}. Hash only; consumed by a DELETE on the first Authorize that presents it, so a replay finds nothing.';
 
 CREATE TABLE runtime.presence (
     node_id uuid NOT NULL,
@@ -1450,6 +1470,12 @@ ALTER TABLE ONLY runtime.pin
 ALTER TABLE ONLY runtime.pin
     ADD CONSTRAINT pin_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY runtime.pin_token
+    ADD CONSTRAINT pin_token_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY runtime.pin_token
+    ADD CONSTRAINT pin_token_token_hash_key UNIQUE (token_hash);
+
 ALTER TABLE ONLY runtime.presence
     ADD CONSTRAINT presence_pkey PRIMARY KEY (node_id);
 
@@ -1813,6 +1839,8 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE runtime.oidc_login TO cp_runtime;
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE runtime.otp TO cp_runtime;
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE runtime.pin TO cp_runtime;
+
+GRANT SELECT,INSERT,DELETE ON TABLE runtime.pin_token TO cp_runtime;
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE runtime.presence TO cp_runtime;
 

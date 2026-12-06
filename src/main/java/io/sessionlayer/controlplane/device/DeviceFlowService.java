@@ -46,7 +46,12 @@ public class DeviceFlowService {
 			long expiresInSeconds) {
 	}
 
-	public record Status(String status, String identity, Boolean sourceContextMatch) {
+	/**
+	 * {@code sshSourceIp} is the SSH client's address the flow was begun with: an
+	 * APPROVED flow's pin token is bound to it.
+	 */
+	public record Status(UUID deviceFlowId, String status, String identity, Boolean sourceContextMatch,
+			String sshSourceIp) {
 	}
 
 	public Mono<Begun> begin(String sshSourceIp, String connectionBinding) {
@@ -186,11 +191,23 @@ public class DeviceFlowService {
 			}
 			return deviceFlows.findByDeviceCodeHash(hash).flatMap(flow -> {
 				if ("pending".equals(flow.status()) && !flow.expiresAt().isAfter(Instant.now())) {
-					return deviceFlows.save(flow.withStatus("expired")).thenReturn(new Status("expired", null, null));
+					return deviceFlows.save(flow.withStatus("expired"))
+							.thenReturn(new Status(flow.id(), "expired", null, null, null));
 				}
-				return Mono.just(new Status(flow.status(), flow.identity(), flow.sourceContextMatch()));
+				return Mono
+						.just(new Status(flow.id(), flow.status(), flow.identity(), flow.sourceContextMatch(),
+								flow.sourceIp()));
 			});
 		});
+	}
+
+	/**
+	 * True exactly once per authorized flow, for the poll that gets its pin token:
+	 * one login, at most one automatic pin, as a single-use OTP gives. A Gateway
+	 * that loses that response gets no pin for this login.
+	 */
+	public Mono<Boolean> claimPinToken(UUID deviceFlowId) {
+		return deviceFlows.claimPinToken(deviceFlowId).map(claimed -> claimed == 1);
 	}
 
 	public static final class RateLimited extends RuntimeException {
