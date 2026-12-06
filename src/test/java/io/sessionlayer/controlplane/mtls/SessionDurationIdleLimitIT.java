@@ -279,15 +279,15 @@ class SessionDurationIdleLimitIT extends AbstractMtlsIT {
 		assertThat(sshSessions.findById(sessionId).block().sessionDeadline()).isNull();
 	}
 
-	// FR-SESS-3 exempts break-glass from the concurrency cap, not from the maximum
-	// duration: it ignores the per-identity policy but keeps the operator default.
+	// FR-SESS-3 exempts break-glass from the concurrency cap only: it ignores the
+	// per-identity policy but keeps the operator default deadline and idle timeout.
 	@Test
-	void breakGlassGetsTheOperatorDefaultDeadline() throws Exception {
+	void breakGlassGetsTheOperatorDefaultDeadlineAndIdleTimeout() throws Exception {
 		String identity = "bg-deadline-" + unique();
 		UUID nodeId = seedProdNode();
 		seedAllow(identity, nodeId, List.of("root"), List.of("shell"));
 		seedPolicy(identity, null, 60, 60);
-		setOperatorDefaults(7200, OperatorSettings.DEFAULT_IDLE_TIMEOUT_SECONDS);
+		setOperatorDefaults(7200, 600);
 		byte[] sk = skBlob((byte) 0x67);
 		breakglassCredentials.register(sk, identity, List.of("root"), null, null, "admin").block();
 		EnrolledGateway gateway = enroll("gw-bgdeadline-" + unique());
@@ -299,15 +299,19 @@ class SessionDurationIdleLimitIT extends AbstractMtlsIT {
 		DecisionContext signed = parseSigned(response);
 		assertThat(signed.getSessionDeadlineEpochSeconds() - Instant.now().getEpochSecond()).isBetween(7100L, 7210L);
 		assertThat(signed.getGrantExpiryEpochSeconds()).isLessThanOrEqualTo(signed.getSessionDeadlineEpochSeconds());
-		assertThat(signed.getIdleTimeoutSeconds()).isZero();
+		assertThat(signed.getIdleTimeoutSeconds()).isEqualTo(600L);
+		assertThat(response.getContext().getIdleTimeoutSeconds()).isEqualTo(600L);
 	}
 
+	// The per-identity policy's 60 s duration and idle never reach a break-glass
+	// session; with the operator idle default cleared, none is signed at all.
 	@Test
 	void breakGlassIsExemptFromDurationAndIdlePolicies() throws Exception {
 		String identity = "bg-dur-" + unique();
 		UUID nodeId = seedProdNode();
 		seedAllow(identity, nodeId, List.of("root"), List.of("shell"));
 		seedPolicy(identity, null, 60, 60);
+		setOperatorDefaults(OperatorSettings.DEFAULT_MAX_SESSION_SECONDS, null);
 		byte[] sk = skBlob((byte) 0x66);
 		breakglassCredentials.register(sk, identity, List.of("root"), null, null, "admin").block();
 		EnrolledGateway gateway = enroll("gw-bgdur-" + unique());
