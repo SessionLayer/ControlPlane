@@ -2,10 +2,12 @@ package io.sessionlayer.controlplane.breakglass;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.auth.Secrets;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.data.runtime.BreakglassCredential;
 import io.sessionlayer.controlplane.data.runtime.BreakglassCredentialRepository;
 import io.sessionlayer.controlplane.data.runtime.BreakglassOfflineCode;
 import io.sessionlayer.controlplane.data.runtime.BreakglassOfflineCodeRepository;
+import io.sessionlayer.controlplane.pin.PinService;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -24,13 +26,16 @@ public class BreakglassCredentialService {
 	private final BreakglassOfflineCodeRepository codes;
 	private final BreakglassProperties properties;
 	private final AuditEventStore audit;
+	private final IdentityMatching identities;
 
 	public BreakglassCredentialService(BreakglassCredentialRepository credentials,
-			BreakglassOfflineCodeRepository codes, BreakglassProperties properties, AuditEventStore audit) {
+			BreakglassOfflineCodeRepository codes, BreakglassProperties properties, AuditEventStore audit,
+			IdentityMatching identities) {
 		this.credentials = credentials;
 		this.codes = codes;
 		this.properties = properties;
 		this.audit = audit;
+		this.identities = identities;
 	}
 
 	public static final class InvalidBreakglassException extends RuntimeException {
@@ -42,10 +47,14 @@ public class BreakglassCredentialService {
 	public record IssuedCodes(List<UUID> ids, List<String> rawCodes, Instant expiresAt) {
 	}
 
-	public Mono<BreakglassCredential> register(byte[] skBlob, String identity, List<String> allowedPrincipals,
+	public Mono<BreakglassCredential> register(byte[] skBlob, String rawIdentity, List<String> allowedPrincipals,
 			JsonNode nodeSelector, Instant expiresAt, String actor) {
+		String identity = identities.canonical(rawIdentity);
 		if (identity == null || identity.isBlank()) {
 			return Mono.error(new InvalidBreakglassException("identity is required"));
+		}
+		if (identities.refusal(rawIdentity, true) != null) {
+			return Mono.error(new InvalidBreakglassException(PinService.IDENTITY_REFUSED));
 		}
 		if (allowedPrincipals == null || allowedPrincipals.isEmpty()) {
 			return Mono.error(new InvalidBreakglassException("at least one allowed principal is required"));
@@ -79,10 +88,14 @@ public class BreakglassCredentialService {
 		return credentials.findAll();
 	}
 
-	public Mono<IssuedCodes> issueOfflineCodes(String identity, List<String> allowedPrincipals, JsonNode nodeSelector,
-			String sourceCidr, Integer count, Integer ttlSeconds, String actor) {
+	public Mono<IssuedCodes> issueOfflineCodes(String rawIdentity, List<String> allowedPrincipals,
+			JsonNode nodeSelector, String sourceCidr, Integer count, Integer ttlSeconds, String actor) {
+		String identity = identities.canonical(rawIdentity);
 		if (identity == null || identity.isBlank()) {
 			return Mono.error(new InvalidBreakglassException("identity is required"));
+		}
+		if (identities.refusal(rawIdentity, true) != null) {
+			return Mono.error(new InvalidBreakglassException(PinService.IDENTITY_REFUSED));
 		}
 		if (allowedPrincipals == null || allowedPrincipals.isEmpty()) {
 			return Mono.error(new InvalidBreakglassException("at least one allowed principal is required"));

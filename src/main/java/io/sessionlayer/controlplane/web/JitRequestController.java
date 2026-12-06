@@ -7,6 +7,7 @@ import io.sessionlayer.controlplane.api.model.JitDecisionRequest;
 import io.sessionlayer.controlplane.api.model.JitRequestList;
 import io.sessionlayer.controlplane.api.model.JitRequestResource;
 import io.sessionlayer.controlplane.api.model.JitRequestSubmission;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.data.runtime.JitRequest;
 import io.sessionlayer.controlplane.jit.JitLifecycleService;
 import io.sessionlayer.controlplane.platform.PlatformAuthorization;
@@ -34,14 +35,17 @@ public class JitRequestController implements JitRequestsApi {
 	private final io.sessionlayer.controlplane.data.runtime.JitRequestRepository requests;
 	private final PlatformAuthorization platformAuthorization;
 	private final CurrentAuthentication currentAuthentication;
+	private final IdentityMatching identities;
 
 	public JitRequestController(JitLifecycleService jit,
 			io.sessionlayer.controlplane.data.runtime.JitRequestRepository requests,
-			PlatformAuthorization platformAuthorization, CurrentAuthentication currentAuthentication) {
+			PlatformAuthorization platformAuthorization, CurrentAuthentication currentAuthentication,
+			IdentityMatching identities) {
 		this.jit = jit;
 		this.requests = requests;
 		this.platformAuthorization = platformAuthorization;
 		this.currentAuthentication = currentAuthentication;
+		this.identities = identities;
 	}
 
 	@Override
@@ -94,7 +98,7 @@ public class JitRequestController implements JitRequestsApi {
 
 	private reactor.core.publisher.Flux<JitRequest> filtered(String state, String requester) {
 		if (requester != null && !requester.isBlank()) {
-			return requests.findByRequester(requester)
+			return requests.findByRequesterIn(identities.spellings(requester))
 					.filter(r -> state == null || state.isBlank() || state.equals(r.state()));
 		}
 		if (state != null && !state.isBlank()) {

@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.config.SessionLimitPolicyRepository;
 import io.sessionlayer.controlplane.data.runtime.AuditEvent;
 import io.sessionlayer.controlplane.platform.PlatformPermissions;
@@ -56,7 +57,7 @@ class SessionLimitPolicyCrudIT extends AbstractConfigApiIT {
 
 		client.get().uri("/v1/session-limit-policies").header("Authorization", "Bearer " + token).exchange()
 				.expectStatus().isOk().expectBody().jsonPath("$.items").isArray();
-		List<AuditEvent> audit = auditEvents.findByActor(admin).collectList().block();
+		List<AuditEvent> audit = auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block();
 		assertThat(audit).anySatisfy(e -> {
 			assertThat(e.action()).isEqualTo("session_limit_policy.create");
 			assertThat(e.detail().get("before")).isNull();
@@ -142,7 +143,7 @@ class SessionLimitPolicyCrudIT extends AbstractConfigApiIT {
 		assertThat(updated.get("name")).isEqualTo(name);
 		assertThat(updated.get("version")).isEqualTo(1);
 
-		List<AuditEvent> audit = auditEvents.findByActor(admin).collectList().block();
+		List<AuditEvent> audit = auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block();
 		assertThat(audit).anySatisfy(e -> {
 			assertThat(e.action()).isEqualTo("session_limit_policy.update");
 			assertThat(e.detail().get("before")).isNotNull();
@@ -162,7 +163,7 @@ class SessionLimitPolicyCrudIT extends AbstractConfigApiIT {
 				.expectStatus().isNoContent();
 		client.get().uri("/v1/session-limit-policies/" + id).header("Authorization", "Bearer " + token).exchange()
 				.expectStatus().isNotFound();
-		assertThat(auditEvents.findByActor(admin).collectList().block())
+		assertThat(auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block())
 				.anySatisfy(e -> assertThat(e.action()).isEqualTo("session_limit_policy.delete"));
 	}
 

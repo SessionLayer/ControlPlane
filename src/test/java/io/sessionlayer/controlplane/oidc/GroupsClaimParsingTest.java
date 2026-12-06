@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 import io.sessionlayer.controlplane.authz.GroupMembership;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.authz.Selectors;
 import java.time.Instant;
 import java.util.Arrays;
@@ -32,9 +33,10 @@ class GroupsClaimParsingTest {
 
 		GroupMembership membership = new GroupMembership(GroupMembership.Status.FRESH, Set.copyOf(claim.groups()),
 				Instant.now(), "rest_bearer", false);
-		assertThat(Selectors.restrictiveSubjectMatches(groups("Domain Admins"), "mallory@corp.example", membership))
-				.isTrue();
-		assertThat(Selectors.allowSubjectMatches(groups("Admins"), "mallory@corp.example", membership)).isFalse();
+		assertThat(Selectors.restrictiveSubjectMatches(groups("Domain Admins"), "mallory@corp.example", membership,
+				IdentityMatching.EMAIL)).isTrue();
+		assertThat(Selectors.allowSubjectMatches(groups("Admins"), "mallory@corp.example", membership,
+				IdentityMatching.EMAIL)).isFalse();
 
 		assertThat(VALIDATOR.groupsClaim(token("CN=contractors,OU=Groups,DC=corp").getClaims()).groups())
 				.containsExactly("CN=contractors,OU=Groups,DC=corp");

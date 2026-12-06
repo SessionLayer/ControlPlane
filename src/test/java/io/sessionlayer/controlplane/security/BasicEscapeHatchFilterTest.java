@@ -1,6 +1,7 @@
 package io.sessionlayer.controlplane.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.sessionlayer.controlplane.web.ClientAddressResolver;
 import io.sessionlayer.controlplane.web.TrustedProxyForwardedHeaderTransformer;
@@ -137,6 +138,14 @@ class BasicEscapeHatchFilterTest {
 	@Test
 	void anUnsetUsernameRefusesEvenAMatchingPassword() {
 		assertRefused(run(config(null, PASSWORD_HASH, LOOPBACK), peer("127.0.0.1"), basic(USER, PASSWORD)));
+	}
+
+	/** The escape hatch can never name a service-account principal. */
+	@ParameterizedTest
+	@ValueSource(strings = {"sa:deploy-bot", "SA:Admin@Corp.Example"})
+	void aUsernameInTheServiceAccountNamespaceIsRefusedAtStartup(String username) {
+		assertThatThrownBy(() -> new BasicEscapeHatchFilter(config(username, PASSWORD_HASH, LOOPBACK), ENCODER))
+				.isInstanceOf(IllegalStateException.class).hasMessageContaining("service-account namespace");
 	}
 
 	@Test

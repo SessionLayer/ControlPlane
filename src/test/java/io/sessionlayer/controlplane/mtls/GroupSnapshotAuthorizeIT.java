@@ -8,6 +8,7 @@ import io.grpc.stub.StreamObserver;
 import io.netty.handler.ssl.SslContext;
 import io.sessionlayer.controlplane.auth.Secrets;
 import io.sessionlayer.controlplane.authz.GroupMembership;
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.breakglass.BreakglassCredentialService;
 import io.sessionlayer.controlplane.ca.CaSignerService;
 import io.sessionlayer.controlplane.ca.CertificateRequest;
@@ -255,6 +256,32 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 		assertThat(response.getDecision()).isEqualTo(Decision.DECISION_ALLOW);
 		assertThat(context(response).getIdentityGroupsList()).containsExactly(group);
 		assertThat(captureSources(identity)).containsExactly("web_login");
+	}
+
+	/**
+	 * Every outer leg is held to the sign-in rules. KELVIN SIGN folds to ASCII k,
+	 * so a user certificate whose key id spells kate's address with it would
+	 * otherwise authorize as kate: the key id resolves to no one, and an Authorize
+	 * naming it is refused, audited, before it is folded. A malformed
+	 * service-account principal is refused the same way.
+	 */
+	@Test
+	void anIdentityThatCouldPassForAnotherIsRefusedOnEveryLeg() {
+		Scope scope = scope();
+		String kate = identity("kate");
+		allow(scope, identitiesSelector(kate), "deploy");
+		EnrolledGateway gateway = enroll("gw-confusable-" + unique());
+		assertThat(decision(gateway, kate, scope)).isEqualTo(Decision.DECISION_ALLOW);
+
+		String kelvin = "\u212A" + kate.substring(1);
+		assertThat(resolveUserCert(gateway, signUserCert(kelvin, List.of("deploy"))).getResolved()).isFalse();
+		assertThat(decision(gateway, kelvin, scope)).isEqualTo(Decision.DECISION_DENY);
+		assertThat(decisionAudit(kelvin)).containsEntry("note", "identity_not_accepted");
+
+		String shouting = "SA:robot-" + unique();
+		identities.add(shouting);
+		assertThat(decision(gateway, shouting, scope)).isEqualTo(Decision.DECISION_DENY);
+		assertThat(decisionAudit(shouting)).containsEntry("note", "identity_not_accepted");
 	}
 
 	@Test
@@ -585,9 +612,18 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 		String name = "robot-" + unique();
 		createdAccounts.add(
 				serviceAccounts.save(ServiceAccount.create(name, "ci", "private_key_jwt", null, "api")).block().id());
-		var membership = snapshots.membership(name, Instant.now()).block();
+		var membership = snapshots.membership(Identities.serviceAccount(name), Instant.now()).block();
 		assertThat(membership.label()).isEqualTo("machine");
 		assertThat(membership.restrictUnknown()).isFalse();
+		// Only the sa: namespace names a machine: the bare name, or a person's identity
+		// an account was named after, stays unknown.
+		String person = identity("namesake");
+		createdAccounts.add(
+				serviceAccounts.save(ServiceAccount.create(person, "ci", "private_key_jwt", null, "api")).block().id());
+		assertThat(snapshots.membership(name, Instant.now()).block().status())
+				.isEqualTo(GroupMembership.Status.MISSING);
+		assertThat(snapshots.membership(person, Instant.now()).block().status())
+				.isEqualTo(GroupMembership.Status.MISSING);
 	}
 
 	// The lock feed.
@@ -751,10 +787,14 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 		String staleNonMember = identity("stale");
 		staleSnapshot(staleNonMember, "staff-" + unique());
 		String missing = identity("missing");
-		String machine = "robot-" + unique();
-		identities.add(machine);
-		createdAccounts.add(serviceAccounts.save(ServiceAccount.create(machine, "ci", "private_key_jwt", null, "api"))
+		// An account named after the snapshot-less person must not make them a machine.
+		createdAccounts.add(serviceAccounts.save(ServiceAccount.create(missing, "ci", "private_key_jwt", null, "api"))
 				.block().id());
+		String robot = "robot-" + unique();
+		String machine = Identities.serviceAccount(robot);
+		identities.add(machine);
+		createdAccounts.add(
+				serviceAccounts.save(ServiceAccount.create(robot, "ci", "private_key_jwt", null, "api")).block().id());
 		allow(scope, identitiesSelector(freshMember, freshNonMember, staleNonMember, missing, machine), "deploy");
 		return new Cast(freshMember, freshNonMember, staleNonMember, missing, machine);
 	}

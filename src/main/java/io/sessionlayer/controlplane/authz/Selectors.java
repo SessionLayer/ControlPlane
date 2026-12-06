@@ -3,6 +3,7 @@ package io.sessionlayer.controlplane.authz;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiPredicate;
 import tools.jackson.databind.JsonNode;
 
 public final class Selectors {
@@ -10,7 +11,14 @@ public final class Selectors {
 	private Selectors() {
 	}
 
-	public static boolean identityMatches(JsonNode selector, String identity, Iterable<String> groups) {
+	/**
+	 * @param sameIdentity
+	 *            (configured, principal): {@link IdentityMatching#names} for a
+	 *            selector that grants, {@link IdentityMatching#mayBe} for one that
+	 *            restricts
+	 */
+	public static boolean identityMatches(JsonNode selector, String identity, Iterable<String> groups,
+			BiPredicate<String, String> sameIdentity) {
 		if (selector == null) {
 			return false; // no subject named → selects no one
 		}
@@ -22,7 +30,7 @@ public final class Selectors {
 		JsonNode identities = selector.get("identities");
 		if (identity != null && identities != null && identities.isArray()) {
 			for (JsonNode n : identities.values()) {
-				if (identity.equals(text(n))) {
+				if (sameIdentity.test(text(n), identity)) {
 					return true;
 				}
 			}
@@ -49,8 +57,9 @@ public final class Selectors {
 	 * Identity selection for an ALLOW: a group selects only on a freshly asserted
 	 * membership, so stale or missing membership never grants.
 	 */
-	public static boolean allowSubjectMatches(JsonNode selector, String identity, GroupMembership membership) {
-		return identityMatches(selector, identity, membership.allowGroups());
+	public static boolean allowSubjectMatches(JsonNode selector, String identity, GroupMembership membership,
+			IdentityMatching identities) {
+		return identityMatches(selector, identity, membership.allowGroups(), identities::names);
 	}
 
 	/**
@@ -58,8 +67,9 @@ public final class Selectors {
 	 * policy): the last-known groups select, and when membership is unknown under
 	 * the deny stale policy a selector naming any group selects too.
 	 */
-	public static boolean restrictiveSubjectMatches(JsonNode selector, String identity, GroupMembership membership) {
-		if (identityMatches(selector, identity, membership.restrictiveGroups())) {
+	public static boolean restrictiveSubjectMatches(JsonNode selector, String identity, GroupMembership membership,
+			IdentityMatching identities) {
+		if (identityMatches(selector, identity, membership.restrictiveGroups(), identities::mayBe)) {
 			return true;
 		}
 		return membership.restrictUnknown() && namesAnyGroup(selector);

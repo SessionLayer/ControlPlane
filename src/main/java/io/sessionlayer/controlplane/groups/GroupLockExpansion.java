@@ -68,7 +68,7 @@ public class GroupLockExpansion {
 	private static final String LIVE_IDENTITIES = """
 			SELECT s.identity, bool_or(s.access_model = 'breakglass') AS breakglass,
 			    g.groups, g.asserted_at, g.source, g.invalidated_at,
-			    EXISTS (SELECT 1 FROM config.service_account sa WHERE sa.name = s.identity) AS machine
+			    EXISTS (SELECT 1 FROM config.service_account sa WHERE s.identity = 'sa:' || sa.name) AS machine
 			FROM runtime.ssh_session s
 			LEFT JOIN runtime.identity_group_snapshot g ON g.identity = s.identity
 			WHERE s.ended_at IS NULL AND s.gateway_id = :gatewayId

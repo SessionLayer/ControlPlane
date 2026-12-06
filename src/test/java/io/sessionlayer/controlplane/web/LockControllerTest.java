@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 import io.sessionlayer.controlplane.api.model.CreateLockRequest;
 import io.sessionlayer.controlplane.api.model.LockTarget;
 import io.sessionlayer.controlplane.audit.AuditEventStore;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.data.runtime.AccessLock;
 import io.sessionlayer.controlplane.data.runtime.AccessLockRepository;
 import io.sessionlayer.controlplane.grpc.LockFeedHub;
@@ -44,7 +45,7 @@ class LockControllerTest {
 	@SuppressWarnings("unchecked")
 	void setUp() {
 		controller = new LockController(accessLocks, lockFeedHub, audit, platformAuthorization, currentAuthentication,
-				tx);
+				tx, IdentityMatching.EMAIL);
 		when(currentAuthentication.subject()).thenReturn(Mono.just(new PlatformSubject("admin", List.of())));
 		when(audit.record(any(), any(), any(), any(), any(), any(), any())).thenReturn(Mono.empty());
 		when(tx.transactional(any(Mono.class))).thenAnswer(invocation -> invocation.getArgument(0));

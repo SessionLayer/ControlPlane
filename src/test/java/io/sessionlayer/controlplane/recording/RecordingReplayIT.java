@@ -3,6 +3,7 @@ package io.sessionlayer.controlplane.recording;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.sessionlayer.controlplane.api.model.SignedUrl;
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.runtime.AuditEvent;
 import io.sessionlayer.controlplane.data.runtime.RecordingRef;
 import io.sessionlayer.controlplane.platform.PlatformPermissions;
@@ -96,7 +97,7 @@ class RecordingReplayIT extends AbstractRecordingIT {
 
 		assertThat(fetch(signed.getUrl().toString())).isEqualTo(ciphertext);
 
-		List<AuditEvent> events = auditEvents.findByActor(svc).collectList().block();
+		List<AuditEvent> events = auditEvents.findByActor(Identities.serviceAccount(svc)).collectList().block();
 		assertThat(events).anySatisfy(e -> {
 			assertThat(e.action()).isEqualTo("recording.replay");
 			assertThat(e.correlationId()).isEqualTo(sessionId);
@@ -119,7 +120,7 @@ class RecordingReplayIT extends AbstractRecordingIT {
 				.exchange().expectStatus().isOk().expectBody().jsonPath("$.method").isEqualTo("GET").jsonPath("$.url")
 				.exists();
 
-		assertThat(auditEvents.findByActor(svc).collectList().block())
+		assertThat(auditEvents.findByActor(Identities.serviceAccount(svc)).collectList().block())
 				.anySatisfy(e -> assertThat(e.action()).isEqualTo("recording.export"));
 	}
 
@@ -189,7 +190,7 @@ class RecordingReplayIT extends AbstractRecordingIT {
 		client.post().uri("/v1/recordings/" + UUID.randomUUID() + "/replay").header("Authorization", "Bearer " + token)
 				.exchange().expectStatus().isForbidden(); // absent id: SAME 403, no oracle
 
-		assertThat(auditEvents.findByActor(svc).collectList().block()).anySatisfy(e -> {
+		assertThat(auditEvents.findByActor(Identities.serviceAccount(svc)).collectList().block()).anySatisfy(e -> {
 			assertThat(e.action()).isEqualTo("recording.replay");
 			assertThat(e.outcome()).isEqualTo("denied");
 		});

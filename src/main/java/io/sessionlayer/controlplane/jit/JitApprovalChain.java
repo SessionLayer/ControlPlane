@@ -1,5 +1,6 @@
 package io.sessionlayer.controlplane.jit;
 
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -42,10 +43,14 @@ public final class JitApprovalChain {
 		return count;
 	}
 
-	public static boolean hasActed(JsonNode approvals, String approver) {
+	/**
+	 * Separation of duties restricts, so any spelling that may be this approver
+	 * counts.
+	 */
+	public static boolean hasActed(JsonNode approvals, String approver, IdentityMatching identities) {
 		if (approvals != null && approvals.isArray()) {
 			for (JsonNode element : approvals) {
-				if (approver != null && approver.equals(text(element, "approver"))) {
+				if (identities.mayBe(text(element, "approver"), approver)) {
 					return true;
 				}
 			}
@@ -53,12 +58,13 @@ public final class JitApprovalChain {
 		return false;
 	}
 
-	public static boolean matches(Level level, String approverIdentity, Collection<String> approverGroups) {
+	public static boolean matches(Level level, String approverIdentity, Collection<String> approverGroups,
+			IdentityMatching identities) {
 		if (level == null || level.value() == null) {
 			return false;
 		}
 		if (KIND_EMAIL.equals(level.kind())) {
-			return level.value().equals(approverIdentity);
+			return identities.names(level.value(), approverIdentity);
 		}
 		if (KIND_OIDC_GROUP.equals(level.kind())) {
 			return approverGroups != null && approverGroups.contains(level.value());

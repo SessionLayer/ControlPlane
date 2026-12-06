@@ -1,6 +1,7 @@
 package io.sessionlayer.controlplane.agent;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.authz.LockMatching;
 import io.sessionlayer.controlplane.ca.mtls.InternalMtlsCaService;
 import io.sessionlayer.controlplane.ca.mtls.LeafCertificateSpec;
@@ -111,7 +112,8 @@ public class AgentEnrollmentService {
 		LockMatching.LockSubject subject = new LockMatching.LockSubject(null, node.id().toString(), labels(node),
 				Set.of(), null, Set.of());
 		return accessLocks.findAll().filter(lock -> unexpired(lock, now))
-				.filter(lock -> LockMatching.matches(lock.targetSelector(), subject)).next()
+				// A node has no identity, so no identity facet can match it in either mode.
+				.filter(lock -> LockMatching.matches(lock.targetSelector(), subject, IdentityMatching.EXACT)).next()
 				.flatMap(lock -> denied(node.name(), "node_locked", AgentJoinException.Reason.PERMISSION_DENIED))
 				.then();
 	}

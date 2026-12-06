@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.config.OperatorSettingsRepository;
 import io.sessionlayer.controlplane.data.runtime.AuditEvent;
 import io.sessionlayer.controlplane.platform.PlatformPermissions;
@@ -88,7 +89,7 @@ class RecordingCustomerKeyIT extends AbstractConfigApiIT {
 		assertThat(settings.findSingleton().block().recordingCustomerPublicKey())
 				.isEqualTo(pair.getPublic().getEncoded());
 
-		List<AuditEvent> audit = auditEvents.findByActor(admin).collectList().block();
+		List<AuditEvent> audit = auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block();
 		assertThat(audit).anySatisfy(e -> {
 			assertThat(e.action()).isEqualTo("operator_settings.recording_key.provision");
 			assertThat(e.detail().get("before")).isNull();
@@ -277,7 +278,7 @@ class RecordingCustomerKeyIT extends AbstractConfigApiIT {
 				.contentType(MediaType.APPLICATION_JSON).bodyValue(good).exchange().expectStatus().isOk().expectBody()
 				.jsonPath("$.fingerprintSha256").isEqualTo(fingerprint(incoming));
 
-		List<AuditEvent> audit = auditEvents.findByActor(admin).collectList().block();
+		List<AuditEvent> audit = auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block();
 		assertThat(audit).anySatisfy(e -> {
 			assertThat(e.action()).isEqualTo("operator_settings.recording_key.rotate");
 			assertThat(e.detail().get("before").get("fingerprintSha256").stringValue())

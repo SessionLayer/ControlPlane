@@ -6,6 +6,7 @@ import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.audit.AuditEventStore.AuditRecord;
 import io.sessionlayer.controlplane.authz.GroupMembership;
 import io.sessionlayer.controlplane.authz.GroupMembershipSource;
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.config.ServiceAccountRepository;
 import io.sessionlayer.controlplane.data.runtime.AccessLockRepository;
 import io.sessionlayer.controlplane.grpc.LockFeedHub;
@@ -58,8 +59,8 @@ import tools.jackson.databind.JsonNode;
  *
  * <p>
  * Freshness is the assertion's age against {@code snapshot-ttl}; an invalidated
- * snapshot is stale. Identities that are registered service accounts have no
- * IdP groups by definition ({@link GroupMembership.Status#NONE}); any other
+ * snapshot is stale. Service-account principals ({@code sa:<name>}) have no IdP
+ * groups by definition ({@link GroupMembership.Status#NONE}); any other
  * identity without a snapshot has unknown membership
  * ({@link GroupMembership.Status#MISSING}).
  */
@@ -171,8 +172,21 @@ public class GroupSnapshotService implements GroupMembershipSource {
 				.map((row, meta) -> new Snapshot(row.get("groups", String[].class),
 						instant(row.get("asserted_at", OffsetDateTime.class)), row.get("source", String.class),
 						row.get("invalidated_at", OffsetDateTime.class) != null))
-				.one().map(snapshot -> classify(snapshot, false, now)).switchIfEmpty(Mono.defer(() -> serviceAccounts
-						.findByName(identity).hasElement().map(machine -> classify(null, machine, now))));
+				.one().map(snapshot -> classify(snapshot, false, now)).switchIfEmpty(
+						Mono.defer(() -> isServiceAccount(identity).map(machine -> classify(null, machine, now))));
+	}
+
+	/**
+	 * Only the service-account namespace names a machine. A person's identity is
+	 * never taken for one, so an account named after someone cannot turn their
+	 * unknown membership into a known-empty one and lift a deny, lock or limit that
+	 * unknown membership triggers.
+	 */
+	private Mono<Boolean> isServiceAccount(String identity) {
+		if (!identity.startsWith(Identities.SERVICE_ACCOUNT_PREFIX)) {
+			return Mono.just(false);
+		}
+		return serviceAccounts.findByName(identity.substring(Identities.SERVICE_ACCOUNT_PREFIX.length())).hasElement();
 	}
 
 	/** A stored snapshot row, as the lock-feed expansion also reads it. */

@@ -1,6 +1,7 @@
 package io.sessionlayer.controlplane.data.runtime;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.UUID;
 import org.springframework.data.r2dbc.repository.Query;
 import org.springframework.data.repository.reactive.ReactiveCrudRepository;
@@ -11,7 +12,7 @@ public interface JitRequestRepository extends ReactiveCrudRepository<JitRequest,
 
 	Flux<JitRequest> findByState(String state);
 
-	Flux<JitRequest> findByRequester(String requester);
+	Flux<JitRequest> findByRequesterIn(Collection<String> requesters);
 
 	@Query("SELECT * FROM runtime.jit_request WHERE requester = :requester AND target_node_id = :nodeId "
 			+ "AND principal = :principal AND state IN ('APPROVED', 'ACTIVE') AND grant_expires_at > :now "

@@ -1,6 +1,7 @@
 package io.sessionlayer.controlplane.audit;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore.AuditQuery;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -23,7 +24,8 @@ final class AuditSearchSql {
 	record Built(String sql, Map<String, Object> params) {
 	}
 
-	static Built build(AuditQuery q, UUID afterId, int limitPlusOne, ObjectMapper objectMapper) {
+	static Built build(AuditQuery q, UUID afterId, int limitPlusOne, ObjectMapper objectMapper,
+			IdentityMatching identities) {
 		List<String> where = new ArrayList<>();
 		Map<String, Object> params = new LinkedHashMap<>();
 
@@ -31,8 +33,8 @@ final class AuditSearchSql {
 			where.add("id < :cursor_id");
 			params.put("cursor_id", afterId);
 		}
-		eq(where, params, "actor", q.actor());
-		eq(where, params, "subject", q.subject());
+		identity(where, params, "actor", q.actor(), identities);
+		identity(where, params, "subject", q.subject(), identities);
 		eq(where, params, "action", q.action());
 		eq(where, params, "outcome", q.outcome());
 		eq(where, params, "session_id", q.sessionId());
@@ -62,6 +64,22 @@ final class AuditSearchSql {
 				+ (where.isEmpty() ? "" : " WHERE " + String.join(" AND ", where)) + " ORDER BY id DESC LIMIT "
 				+ limitPlusOne;
 		return new Built(sql, params);
+	}
+
+	// A person's rows hold the canonical spelling and a Basic or service-account
+	// actor its exact one, so a filter typed in either form finds both.
+	private static void identity(List<String> where, Map<String, Object> params, String column, String value,
+			IdentityMatching identities) {
+		if (value == null || value.isBlank()) {
+			return;
+		}
+		List<String> spellings = identities.spellings(value);
+		List<String> names = new ArrayList<>();
+		for (int i = 0; i < spellings.size(); i++) {
+			names.add(":" + column + i);
+			params.put(column + i, spellings.get(i));
+		}
+		where.add(column + " IN (" + String.join(", ", names) + ")");
 	}
 
 	private static void eq(List<String> where, Map<String, Object> params, String column, Object value) {

@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.pin;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.authz.AuthzProperties;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.data.runtime.Pin;
 import io.sessionlayer.controlplane.data.runtime.PinRepository;
 import java.time.Duration;
@@ -19,18 +20,32 @@ public class PinService {
 	private final PinRepository pins;
 	private final AuthzProperties authzProperties;
 	private final AuditEventStore audit;
+	private final IdentityMatching identities;
 
-	public PinService(PinRepository pins, AuthzProperties authzProperties, AuditEventStore audit) {
+	/**
+	 * An admin-written identity is held to the rules a sign-in is: an email that
+	 * could pass for another, or a malformed {@code sa:} principal, names no one.
+	 */
+	public static final String IDENTITY_REFUSED = "the identity is not one a principal can have: an email with a"
+			+ " character that could pass for another address, or a service account not spelled sa:<name>";
+
+	public PinService(PinRepository pins, AuthzProperties authzProperties, AuditEventStore audit,
+			IdentityMatching identities) {
 		this.pins = pins;
 		this.authzProperties = authzProperties;
 		this.audit = audit;
+		this.identities = identities;
 	}
 
-	public Mono<Pin> create(String fingerprint, String identity, String sourceCidr, List<String> principals,
+	public Mono<Pin> create(String fingerprint, String rawIdentity, String sourceCidr, List<String> principals,
 			long ttlSeconds, String actor) {
+		String identity = identities.canonical(rawIdentity);
 		if (fingerprint == null || fingerprint.isBlank() || identity == null || identity.isBlank() || principals == null
 				|| principals.isEmpty()) {
 			return Mono.error(new IllegalArgumentException("fingerprint, identity and principals are required"));
+		}
+		if (identities.refusal(rawIdentity, true) != null) {
+			return Mono.error(new IllegalArgumentException(IDENTITY_REFUSED));
 		}
 		long cappedSeconds = Math.min(Math.max(1, ttlSeconds), authzProperties.getMaxGrantTtl().getSeconds());
 		Instant expiresAt = Instant.now().plus(Duration.ofSeconds(cappedSeconds));
@@ -72,7 +87,8 @@ public class PinService {
 	 * standing access. It discloses nothing new - {@code user:manage}, the
 	 * permission gating this read, also MINTS pins.
 	 */
-	public Flux<Pin> listActive(String identity) {
+	public Flux<Pin> listActive(String rawIdentity) {
+		String identity = identities.canonical(rawIdentity);
 		Instant now = Instant.now();
 		Flux<Pin> matching = (identity == null || identity.isBlank()) ? pins.findAll() : pins.findByIdentity(identity);
 		return matching.filter(p -> p.active(now));
@@ -89,7 +105,8 @@ public class PinService {
 		});
 	}
 
-	public Mono<Long> revokeForIdentity(String identity, String actor, String reason) {
+	public Mono<Long> revokeForIdentity(String rawIdentity, String actor, String reason) {
+		String identity = identities.canonical(rawIdentity);
 		Instant now = Instant.now();
 		return pins.findByIdentity(identity).filter(p -> p.revokedAt() == null).flatMap(p -> pins.save(p.revoked(now)))
 				.count().flatMap(

@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.audit;
 
 import io.r2dbc.postgresql.codec.Json;
 import io.r2dbc.spi.Parameters;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.data.runtime.AuditEvent;
 import io.sessionlayer.controlplane.data.runtime.AuditEventRepository;
 import io.sessionlayer.controlplane.web.CursorPages;
@@ -58,14 +59,16 @@ public class PostgresAuditEventStore implements AuditEventStore {
 	private final DatabaseClient db;
 	private final TransactionalOperator tx;
 	private final AuditForwarder forwarder;
+	private final IdentityMatching identities;
 
 	public PostgresAuditEventStore(AuditEventRepository events, ObjectMapper objectMapper, DatabaseClient db,
-			TransactionalOperator tx, AuditForwarder forwarder) {
+			TransactionalOperator tx, AuditForwarder forwarder, IdentityMatching identities) {
 		this.events = events;
 		this.objectMapper = objectMapper;
 		this.db = db;
 		this.tx = tx;
 		this.forwarder = forwarder;
+		this.identities = identities;
 	}
 
 	@Override
@@ -273,7 +276,7 @@ public class PostgresAuditEventStore implements AuditEventStore {
 	public Mono<AuditPage> search(AuditQuery query) {
 		int pageSize = CursorPages.clamp(query.limit());
 		UUID afterId = CursorPages.decodeCursor(query.cursor());
-		AuditSearchSql.Built built = AuditSearchSql.build(query, afterId, pageSize + 1, objectMapper);
+		AuditSearchSql.Built built = AuditSearchSql.build(query, afterId, pageSize + 1, objectMapper, identities);
 		DatabaseClient.GenericExecuteSpec spec = db.sql(built.sql());
 		for (Map.Entry<String, Object> param : built.params().entrySet()) {
 			spec = spec.bind(param.getKey(), param.getValue());

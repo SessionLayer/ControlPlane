@@ -3,6 +3,7 @@ package io.sessionlayer.controlplane.jit;
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.audit.AuditEventStore.AuditRecord;
 import io.sessionlayer.controlplane.authz.Capabilities;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.authz.Selectors;
 import io.sessionlayer.controlplane.data.config.JitPolicy;
 import io.sessionlayer.controlplane.data.config.JitPolicyRepository;
@@ -50,10 +51,11 @@ public class JitLifecycleService {
 	private final TransactionalOperator tx;
 	private final ObjectMapper objectMapper;
 	private final SloMetrics metrics;
+	private final IdentityMatching identities;
 
 	public JitLifecycleService(JitRequestRepository requests, JitPolicyRepository policies, NodeRepository nodes,
 			AccessLockRepository accessLocks, LockFeedHub lockFeedHub, AuditEventStore audit, JitProperties properties,
-			TransactionalOperator tx, ObjectMapper objectMapper, SloMetrics metrics) {
+			TransactionalOperator tx, ObjectMapper objectMapper, SloMetrics metrics, IdentityMatching identities) {
 		this.requests = requests;
 		this.policies = policies;
 		this.nodes = nodes;
@@ -64,6 +66,7 @@ public class JitLifecycleService {
 		this.tx = tx;
 		this.objectMapper = objectMapper;
 		this.metrics = metrics;
+		this.identities = identities;
 	}
 
 	public Mono<JitRequest> submit(String requester, UUID targetNodeId, String principal, List<String> capabilities,
@@ -170,12 +173,12 @@ public class JitLifecycleService {
 						return lazilyExpire(request, now).then(Mono.error(
 								new JitException(JitException.Reason.NOT_PENDING, "the approval window has elapsed")));
 					}
-					if (request.requester().equals(approver)) {
+					if (identities.mayBe(request.requester(), approver)) {
 						return auditReject(request, "self_approval", approver)
 								.then(Mono.error(new JitException(JitException.Reason.SELF_APPROVAL,
 										"the requester cannot decide their own request")));
 					}
-					if (JitApprovalChain.hasActed(request.approvals(), approver)) {
+					if (JitApprovalChain.hasActed(request.approvals(), approver, identities)) {
 						return auditReject(request, "already_acted", approver)
 								.then(Mono.error(new JitException(JitException.Reason.ALREADY_ACTED,
 										"this approver has already acted on this request")));
@@ -183,7 +186,7 @@ public class JitLifecycleService {
 					List<Level> chain = JitApprovalChain.levels(request.approvalChain());
 					int level = JitApprovalChain.approvedCount(request.approvals());
 					if (level >= chain.size()
-							|| !JitApprovalChain.matches(chain.get(level), approver, approverGroups)) {
+							|| !JitApprovalChain.matches(chain.get(level), approver, approverGroups, identities)) {
 						return auditReject(request, "not_an_approver", approver)
 								.then(Mono.error(new JitException(JitException.Reason.NOT_AN_APPROVER,
 										"not an approver for the next chain level")));

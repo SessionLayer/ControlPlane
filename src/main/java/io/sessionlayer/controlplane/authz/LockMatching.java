@@ -25,7 +25,11 @@ public final class LockMatching {
 		}
 	}
 
-	public static boolean matches(JsonNode target, LockSubject subject) {
+	/**
+	 * A lock restricts, so an identity facet matches every spelling that may be the
+	 * subject.
+	 */
+	public static boolean matches(JsonNode target, LockSubject subject, IdentityMatching identities) {
 		if (target == null || !target.isObject() || target.isEmpty()) {
 			return true; // uninterpretable/empty → fail closed (lock applies)
 		}
@@ -39,13 +43,13 @@ public final class LockMatching {
 		}
 		if (target.has("identity")) {
 			recognized = true;
-			if (equalsNonNull(Selectors.text(target.get("identity")), subject.identity())) {
+			if (identities.mayBe(Selectors.text(target.get("identity")), subject.identity())) {
 				return true;
 			}
 		}
 		if (target.has("identities")) {
 			recognized = true;
-			if (containsText(target.get("identities"), subject.identity())) {
+			if (containsIdentity(target.get("identities"), subject.identity(), identities)) {
 				return true;
 			}
 		}
@@ -102,6 +106,18 @@ public final class LockMatching {
 		// An object with no facet we understand could be meant to lock this connect;
 		// fail closed rather than silently ignore it.
 		return !recognized;
+	}
+
+	private static boolean containsIdentity(JsonNode array, String identity, IdentityMatching identities) {
+		if (array == null || !array.isArray()) {
+			return false;
+		}
+		for (JsonNode element : array) {
+			if (identities.mayBe(Selectors.text(element), identity)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static boolean principalLocked(String locked, LockSubject subject) {

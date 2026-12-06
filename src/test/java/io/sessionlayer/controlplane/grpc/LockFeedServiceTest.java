@@ -7,6 +7,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.authz.LockFeedProperties;
 import io.sessionlayer.controlplane.data.runtime.AccessLock;
 import io.sessionlayer.controlplane.data.runtime.AccessLockRepository;
@@ -50,7 +51,7 @@ class LockFeedServiceTest {
 		properties.setResyncInterval(RESYNC);
 		MtlsProperties mtls = new MtlsProperties();
 		mtls.setRpcTimeout(RPC_TIMEOUT);
-		hub = new LockFeedHub(locks, properties);
+		hub = new LockFeedHub(locks, properties, IdentityMatching.EMAIL);
 		// lockStream() is what is tested here; the per-Gateway group-lock expansion
 		// sits after it, in streamLocks(), and is covered by its own tests.
 		service = new LockFeedService(hub, properties, mtls, mock(GatewayIdentityRepository.class),

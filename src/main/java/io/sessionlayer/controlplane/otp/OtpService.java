@@ -4,9 +4,11 @@ import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.auth.AuthProperties;
 import io.sessionlayer.controlplane.auth.RateLimiter;
 import io.sessionlayer.controlplane.auth.Secrets;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.data.config.OperatorSettingsRepository;
 import io.sessionlayer.controlplane.data.runtime.Otp;
 import io.sessionlayer.controlplane.data.runtime.OtpRepository;
+import io.sessionlayer.controlplane.pin.PinService;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -37,15 +39,17 @@ public class OtpService {
 	private final RateLimiter rateLimiter;
 	private final AuthProperties authProperties;
 	private final DatabaseClient db;
+	private final IdentityMatching identities;
 
 	public OtpService(OtpRepository otps, OperatorSettingsRepository settings, AuditEventStore audit,
-			RateLimiter rateLimiter, AuthProperties authProperties, DatabaseClient db) {
+			RateLimiter rateLimiter, AuthProperties authProperties, DatabaseClient db, IdentityMatching identities) {
 		this.otps = otps;
 		this.settings = settings;
 		this.audit = audit;
 		this.rateLimiter = rateLimiter;
 		this.authProperties = authProperties;
 		this.db = db;
+		this.identities = identities;
 	}
 
 	public record IssuedOtp(java.util.UUID id, String otp, Instant expiresAt) {
@@ -54,10 +58,14 @@ public class OtpService {
 	public record Resolved(String identity, List<String> principals) {
 	}
 
-	public Mono<IssuedOtp> issue(String identity, List<String> allowedPrincipals, String sourceCidr, Integer ttlSeconds,
-			String actor) {
+	public Mono<IssuedOtp> issue(String rawIdentity, List<String> allowedPrincipals, String sourceCidr,
+			Integer ttlSeconds, String actor) {
+		String identity = identities.canonical(rawIdentity);
 		if (identity == null || identity.isBlank() || allowedPrincipals == null || allowedPrincipals.isEmpty()) {
 			return Mono.error(new IllegalArgumentException("identity and at least one principal are required"));
+		}
+		if (identities.refusal(rawIdentity, true) != null) {
+			return Mono.error(new IllegalArgumentException(PinService.IDENTITY_REFUSED));
 		}
 		return defaultTtlSeconds().map(defaultTtl -> clamp(ttlSeconds == null ? defaultTtl : ttlSeconds))
 				.flatMap(ttl -> {

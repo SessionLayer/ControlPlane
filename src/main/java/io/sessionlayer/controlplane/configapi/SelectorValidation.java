@@ -16,7 +16,7 @@ final class SelectorValidation {
 			return;
 		}
 		try {
-			Selectors.identityMatches(selector, "validate", List.of());
+			Selectors.identityMatches(selector, "validate", List.of(), String::equals);
 		} catch (RuntimeException bad) {
 			throw ApiProblemException.validation("identitySelector is not a valid selector: " + bad.getMessage());
 		}

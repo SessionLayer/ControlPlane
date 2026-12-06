@@ -1,6 +1,7 @@
 package io.sessionlayer.controlplane.web;
 
 import io.sessionlayer.controlplane.api.model.LockTarget;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -31,13 +32,20 @@ final class LockIngestValidation {
 		}
 	}
 
-	static ObjectNode toSelector(LockTarget target) {
+	/**
+	 * Identities are stored canonical, the spelling every principal and the Gateway
+	 * use.
+	 */
+	static ObjectNode toSelector(LockTarget target, IdentityMatching identities) {
 		if (target == null) {
 			throw invalid("a lock target is required");
 		}
 		ObjectNode selector = JSON.objectNode();
 		boolean any = false;
-		any |= putStrings(selector, "identities", target.getIdentities(), "identities");
+		List<String> targetIdentities = target.getIdentities() == null
+				? null
+				: target.getIdentities().stream().map(identities::canonical).toList();
+		any |= putStrings(selector, "identities", targetIdentities, "identities");
 		any |= putStrings(selector, "groups", target.getGroups(), "groups");
 		any |= putStrings(selector, "principals", target.getPrincipals(), "principals");
 		any |= putLabels(selector, target.getNodeLabels());

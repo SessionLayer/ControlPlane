@@ -1,6 +1,7 @@
 package io.sessionlayer.controlplane.platform;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.data.config.PlatformRole;
 import io.sessionlayer.controlplane.data.config.PlatformRoleRepository;
 import io.sessionlayer.controlplane.data.config.RoleBinding;
@@ -23,12 +24,14 @@ public class PlatformAuthorizationService implements PlatformAuthorization {
 	private final PlatformRoleRepository roles;
 	private final RoleBindingRepository bindings;
 	private final AuditEventStore audit;
+	private final IdentityMatching identities;
 
 	public PlatformAuthorizationService(PlatformRoleRepository roles, RoleBindingRepository bindings,
-			AuditEventStore audit) {
+			AuditEventStore audit, IdentityMatching identities) {
 		this.roles = roles;
 		this.bindings = bindings;
 		this.audit = audit;
+		this.identities = identities;
 	}
 
 	@Override
@@ -99,9 +102,11 @@ public class PlatformAuthorizationService implements PlatformAuthorization {
 				: PlatformDecision.Reason.NO_GRANTING_BINDING);
 	}
 
-	private static boolean targets(RoleBinding binding, PlatformSubject subject) {
+	private boolean targets(RoleBinding binding, PlatformSubject subject) {
 		if ("user".equals(binding.subjectKind())) {
-			return binding.subject() != null && binding.subject().equals(subject.identity());
+			// A service account is bound as sa:<name>; its principal never equals a
+			// person's.
+			return identities.names(binding.subject(), subject.identity());
 		}
 		if ("group".equals(binding.subjectKind())) {
 			return subject.groups().contains(binding.subject());

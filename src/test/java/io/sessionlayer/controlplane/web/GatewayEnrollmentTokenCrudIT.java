@@ -3,6 +3,7 @@ package io.sessionlayer.controlplane.web;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.sessionlayer.controlplane.api.model.IssuedGatewayEnrollmentToken;
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.config.PlatformRole;
 import io.sessionlayer.controlplane.data.config.PlatformRoleRepository;
 import io.sessionlayer.controlplane.data.config.RoleBinding;
@@ -70,7 +71,7 @@ class GatewayEnrollmentTokenCrudIT extends AbstractAuthIT {
 				.bind("raw", issued.getToken()).map(row -> row.get("c", Long.class)).one().block();
 		assertThat(rawAnywhere).isZero();
 
-		List<AuditEvent> audit = auditEvents.findByActor(admin).collectList().block();
+		List<AuditEvent> audit = auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block();
 		assertThat(audit).anySatisfy(event -> {
 			assertThat(event.action()).isEqualTo("gateway_enrollment_token.issue");
 			assertThat(event.outcome()).isEqualTo("success");
@@ -145,7 +146,7 @@ class GatewayEnrollmentTokenCrudIT extends AbstractAuthIT {
 				.bind("n", "bad name!").map(row -> row.get("c", Long.class)).one().block();
 		assertThat(minted).isZero();
 
-		List<AuditEvent> audit = auditEvents.findByActor(admin).collectList().block();
+		List<AuditEvent> audit = auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block();
 		assertThat(audit).noneSatisfy(event -> assertThat(event.action()).isEqualTo("gateway_enrollment_token.issue"));
 	}
 
@@ -216,7 +217,7 @@ class GatewayEnrollmentTokenCrudIT extends AbstractAuthIT {
 				.exchange().expectStatus().isOk().expectBody(String.class).returnResult().getResponseBody();
 		assertThat(list).doesNotContain(gateway);
 
-		List<AuditEvent> audit = auditEvents.findByActor(admin).collectList().block();
+		List<AuditEvent> audit = auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block();
 		assertThat(audit).anySatisfy(event -> {
 			assertThat(event.action()).isEqualTo("gateway_enrollment_token.revoke");
 			assertThat(event.subject()).isEqualTo(issued.getId().toString());
@@ -231,7 +232,8 @@ class GatewayEnrollmentTokenCrudIT extends AbstractAuthIT {
 			PlatformRole role = roles
 					.save(PlatformRole.create("ge-role-" + UUID.randomUUID(), List.of(permissions), "test", "default"))
 					.block();
-			bindings.save(RoleBinding.create(role.id(), "user", saName, null, "default")).block();
+			bindings.save(RoleBinding.create(role.id(), "user", Identities.serviceAccount(saName), null, "default"))
+					.block();
 		}
 		var token = machineIdentity.issueToken(new MachineIdentityService.TokenRequest("client_credentials", saName,
 				null, null, issued.clientSecret(), null), "203.0.113.31").block();

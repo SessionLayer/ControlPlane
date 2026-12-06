@@ -1,5 +1,6 @@
 package io.sessionlayer.controlplane.web;
 
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.config.JitPolicy;
 import io.sessionlayer.controlplane.data.config.JitPolicyRepository;
 import io.sessionlayer.controlplane.data.config.PlatformRole;
@@ -49,7 +50,8 @@ class JitCrudIT extends AbstractAuthIT {
 		String zone = unique();
 		UUID node = seedNode(zone);
 		String approver = "boss-" + unique() + "@corp";
-		seedPolicy(zone, approver);
+		// The approver is a service account, so the chain names its principal.
+		seedPolicy(zone, Identities.serviceAccount(approver));
 		String requester = "svc-jit-req-" + UUID.randomUUID();
 		String reqToken = tokenWith(requester);
 
@@ -59,7 +61,7 @@ class JitCrudIT extends AbstractAuthIT {
 				.bodyValue(Map.of("targetNodeId", node.toString(), "principal", "deploy", "reason", "prod fix"))
 				.exchange().expectStatus().isCreated().returnResult(Map.class).getResponseBody().blockFirst();
 		org.assertj.core.api.Assertions.assertThat(created).containsEntry("state", "PENDING_APPROVAL")
-				.containsEntry("requester", requester);
+				.containsEntry("requester", Identities.serviceAccount(requester));
 		String id = created.get("id").toString();
 
 		String apToken = tokenWith(approver, PlatformPermissions.REQUEST_APPROVE);
@@ -119,7 +121,8 @@ class JitCrudIT extends AbstractAuthIT {
 			PlatformRole role = roles
 					.save(PlatformRole.create("jit-role-" + UUID.randomUUID(), List.of(permissions), "test", "default"))
 					.block();
-			bindings.save(RoleBinding.create(role.id(), "user", saName, null, "default")).block();
+			bindings.save(RoleBinding.create(role.id(), "user", Identities.serviceAccount(saName), null, "default"))
+					.block();
 		}
 		var token = machineIdentity.issueToken(new MachineIdentityService.TokenRequest("client_credentials", saName,
 				null, null, issued.clientSecret(), null), "203.0.113.30").block();

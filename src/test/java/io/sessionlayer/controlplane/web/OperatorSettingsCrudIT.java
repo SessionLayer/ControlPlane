@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.config.OperatorSettings;
 import io.sessionlayer.controlplane.data.config.OperatorSettingsRepository;
 import io.sessionlayer.controlplane.data.runtime.AuditEvent;
@@ -88,7 +89,7 @@ class OperatorSettingsCrudIT extends AbstractConfigApiIT {
 
 		assertThat(settings.findSingleton().block().auditRetentionDays()).isEqualTo(400);
 
-		List<AuditEvent> audit = auditEvents.findByActor(admin).collectList().block();
+		List<AuditEvent> audit = auditEvents.findByActor(Identities.serviceAccount(admin)).collectList().block();
 		assertThat(audit).anySatisfy(e -> {
 			assertThat(e.action()).isEqualTo("operator_settings.update");
 			assertThat(e.detail().get("before").get("auditRetentionDays").asInt()).isEqualTo(365);

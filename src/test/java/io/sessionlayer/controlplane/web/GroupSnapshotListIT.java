@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.sessionlayer.controlplane.authz.GroupMembership;
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.groups.GroupSnapshotService;
 import io.sessionlayer.controlplane.groups.GroupSnapshotSource;
 import io.sessionlayer.controlplane.oidc.GroupsClaim;
@@ -213,9 +214,10 @@ class GroupSnapshotListIT extends AbstractConfigApiIT {
 		// A service account's membership is known to be empty, and it has no entry.
 		String machine = "svc-gs-machine-" + UUID.randomUUID();
 		tokenWith(machine);
-		assertThat(snapshots.membership(machine, Instant.now()).block().status())
+		String principal = Identities.serviceAccount(machine);
+		assertThat(snapshots.membership(principal, Instant.now()).block().status())
 				.isEqualTo(GroupMembership.Status.NONE);
-		assertThat(identities(reader, "?identity=" + machine)).isEmpty();
+		assertThat(identities(reader, "?identity=" + principal)).isEmpty();
 	}
 
 	@Test

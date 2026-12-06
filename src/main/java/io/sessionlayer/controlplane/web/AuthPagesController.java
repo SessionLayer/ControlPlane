@@ -155,6 +155,10 @@ public class AuthPagesController {
 				"Your identity provider did not confirm that your email address is verified, so it cannot"
 						+ " identify you here. Verify the address with your identity provider, or ask your"
 						+ " administrator.";
+			case IdTokenValidator.InvalidIdToken.IDENTITY_NOT_ACCEPTED ->
+				"Your identity provider sent an identity this Control Plane does not accept: it contains a"
+						+ " character that could pass for a different address, or a reserved prefix. Ask your"
+						+ " administrator.";
 			default -> "The sign-in could not be verified.";
 		};
 	}

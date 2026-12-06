@@ -3,6 +3,7 @@ package io.sessionlayer.controlplane.recording;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.runtime.AuditEvent;
 import io.sessionlayer.controlplane.data.runtime.RecordingRef;
 import io.sessionlayer.controlplane.platform.PlatformPermissions;
@@ -37,8 +38,8 @@ class RecordingGovernanceIT extends AbstractRecordingIT {
 		assertThat(after).isNotNull();
 		assertThat(after.prunedAt()).isNotNull();
 		assertThat(after.deleteMode()).isEqualTo("governance");
-		assertThat(after.deletedBy()).isEqualTo(svc);
-		assertThat(auditEvents.findByActor(svc).collectList().block())
+		assertThat(after.deletedBy()).isEqualTo(Identities.serviceAccount(svc));
+		assertThat(auditEvents.findByActor(Identities.serviceAccount(svc)).collectList().block())
 				.anySatisfy(e -> assertThat(e.action()).isEqualTo("recording.delete"));
 	}
 
@@ -132,7 +133,7 @@ class RecordingGovernanceIT extends AbstractRecordingIT {
 				.bodyValue(Map.of("held", false)).exchange().expectStatus().isOk().expectBody().jsonPath("$.legalHold")
 				.isEqualTo(false);
 
-		List<AuditEvent> holds = auditEvents.findByActor(svc).collectList().block().stream()
+		List<AuditEvent> holds = auditEvents.findByActor(Identities.serviceAccount(svc)).collectList().block().stream()
 				.filter(e -> e.action().equals("recording.legal_hold")).toList();
 		assertThat(holds).hasSize(2);
 		assertThat(recordings.findById(ref.id()).block().legalHold()).isFalse();

@@ -210,6 +210,41 @@ class OidcJwtValidationTest {
 				.identity()).isEqualTo("alice");
 	}
 
+	/**
+	 * KELVIN SIGN lower-cases to ASCII k: folded, it would sign in as
+	 * kate@corp.example. It is refused instead, as is an address in the
+	 * service-account namespace.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = {"\u212Aate@corp.example", "\uFF4Bate@corp.example", "kate@corp.example.",
+			"sa:kate@corp.example"})
+	void aVerifiedEmailThatCouldPassForAnotherIsRefusedNotFolded(String email) {
+		assertThatThrownBy(
+				() -> validator(new OidcProperties()).resolve(token(Map.of("email", email, "email_verified", true))))
+				.isInstanceOfSatisfying(IdTokenValidator.InvalidIdToken.class, invalid -> assertThat(invalid.reason())
+						.isEqualTo(IdTokenValidator.InvalidIdToken.IDENTITY_NOT_ACCEPTED));
+	}
+
+	@Test
+	void aVerifiedEmailIsFolded() {
+		assertThat(validator(new OidcProperties())
+				.resolve(token(Map.of("email", "Kate@Corp.Example", "email_verified", true))).identity())
+				.isEqualTo("kate@corp.example");
+	}
+
+	/** No claim, opaque or not, may name a service-account principal. */
+	@Test
+	void anOpaqueIdentityInTheServiceAccountNamespaceIsRefused() {
+		OidcProperties props = new OidcProperties();
+		props.setIdentityClaim("preferred_username");
+
+		assertThatThrownBy(() -> validator(props).resolve(token(Map.of("preferred_username", "SA:deploy-bot"))))
+				.isInstanceOfSatisfying(IdTokenValidator.InvalidIdToken.class, invalid -> assertThat(invalid.reason())
+						.isEqualTo(IdTokenValidator.InvalidIdToken.IDENTITY_NOT_ACCEPTED));
+		assertThat(validator(props).resolve(token(Map.of("preferred_username", "Kerberos@REALM"))).identity())
+				.isEqualTo("Kerberos@REALM");
+	}
+
 	@Test
 	void validateRefusesAnUnverifiedEmailAfterTheNonceCheck() {
 		IdpJwtDecoder mockDecoder = mock(IdpJwtDecoder.class);

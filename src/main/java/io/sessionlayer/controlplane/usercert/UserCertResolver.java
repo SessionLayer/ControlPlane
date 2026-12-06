@@ -1,6 +1,7 @@
 package io.sessionlayer.controlplane.usercert;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.ca.CaRotationService;
 import io.sessionlayer.controlplane.ca.CaRotationService.TrustedCa;
 import io.sessionlayer.controlplane.ca.backend.vault.VaultUserCertIdentity;
@@ -21,11 +22,14 @@ public class UserCertResolver {
 	private final CaRotationService caRotation;
 	private final AuditEventStore audit;
 	private final VaultUserCertIdentity vaultIdentity;
+	private final IdentityMatching identities;
 
-	public UserCertResolver(CaRotationService caRotation, AuditEventStore audit, VaultUserCertIdentity vaultIdentity) {
+	public UserCertResolver(CaRotationService caRotation, AuditEventStore audit, VaultUserCertIdentity vaultIdentity,
+			IdentityMatching identities) {
 		this.caRotation = caRotation;
 		this.audit = audit;
 		this.vaultIdentity = vaultIdentity;
+		this.identities = identities;
 	}
 
 	public record Resolved(String identity, List<String> principals) {
@@ -42,7 +46,8 @@ public class UserCertResolver {
 				return audit("system", "denied", verdict.reason(), sourceIp).then(Mono.empty());
 			}
 			String identity = verdict.identity();
-			if (issuedByVault(trusted, verdict.trustedCa())) {
+			boolean vault = issuedByVault(trusted, verdict.trustedCa());
+			if (vault) {
 				// Users sign these themselves in Vault, which derives the key id from the
 				// signing token: an operator pattern decides which key ids name whom.
 				VaultUserCertIdentity.Mapping mapping = vaultIdentity.map(identity);
@@ -50,6 +55,13 @@ public class UserCertResolver {
 					return audit("system", "denied", mapping.refusal(), sourceIp).then(Mono.empty());
 				}
 				identity = mapping.identity();
+			}
+			// A self-signed Vault key id names a person; a service-account principal
+			// comes only from a CA the operator runs. Either way, an identity that could
+			// pass for another is refused here, not folded later.
+			String refusal = identities.refusal(identity, !vault);
+			if (refusal != null) {
+				return audit("system", "denied", refusal, sourceIp).then(Mono.empty());
 			}
 			String resolved = identity;
 			return audit(resolved, "success", "ok", sourceIp).thenReturn(new Resolved(resolved, verdict.principals()));

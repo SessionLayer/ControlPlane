@@ -1,5 +1,6 @@
 package io.sessionlayer.controlplane.security;
 
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.groups.GroupSnapshotService;
 import io.sessionlayer.controlplane.machine.MachineTokenProperties;
 import io.sessionlayer.controlplane.machine.MachineTokenSigner;
@@ -158,8 +159,11 @@ public class SecurityConfiguration {
 						"not a machine token"));
 			}
 			List<String> groups = jwt.getClaimAsStringList("groups");
-			return Mono.just(new RestAuthenticationToken(new AuthenticatedPrincipal(jwt.getSubject(),
-					groups == null ? List.of() : groups, AuthMethod.CLIENT_CREDENTIALS)));
+			// The token's sub is the account name; the principal is in the service-account
+			// namespace so no account name can equal a person's identity.
+			return Mono.just(
+					new RestAuthenticationToken(new AuthenticatedPrincipal(Identities.serviceAccount(jwt.getSubject()),
+							groups == null ? List.of() : groups, AuthMethod.CLIENT_CREDENTIALS)));
 		});
 		return manager;
 	}

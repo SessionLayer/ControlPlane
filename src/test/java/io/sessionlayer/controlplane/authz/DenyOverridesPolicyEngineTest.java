@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
 
 class DenyOverridesPolicyEngineTest {
 
-	private final PolicyEngine engine = new DenyOverridesPolicyEngine();
+	private final PolicyEngine engine = new DenyOverridesPolicyEngine(IdentityMatching.EMAIL);
 
 	private DataPlaneDecision evaluate(List<DpRule> grants, List<AccessLock> locks, AuthorizationRequest request) {
 		return engine.evaluate(request, grants, locks, AuthzFixtures.now());

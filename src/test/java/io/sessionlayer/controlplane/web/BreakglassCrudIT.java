@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.ca.wire.SshWriter;
 import io.sessionlayer.controlplane.data.config.PlatformRole;
 import io.sessionlayer.controlplane.data.config.PlatformRoleRepository;
@@ -105,7 +106,8 @@ class BreakglassCrudIT extends AbstractAuthIT {
 		client.post().uri("/v1/breakglass/activations/" + activation.id() + "/review")
 				.header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
 				.bodyValue(Map.of("note", "reviewed post-incident")).exchange().expectStatus().isOk().expectBody()
-				.jsonPath("$.reviewStatus").isEqualTo("reviewed").jsonPath("$.reviewer").isEqualTo(admin);
+				.jsonPath("$.reviewStatus").isEqualTo("reviewed").jsonPath("$.reviewer")
+				.isEqualTo(Identities.serviceAccount(admin));
 
 		client.get().uri("/v1/breakglass/activations?reviewStatus=reviewed").header("Authorization", "Bearer " + token)
 				.exchange().expectStatus().isOk().expectBody().jsonPath("$.activations").isArray();
@@ -129,7 +131,8 @@ class BreakglassCrudIT extends AbstractAuthIT {
 			PlatformRole role = roles
 					.save(PlatformRole.create("bg-role-" + UUID.randomUUID(), List.of(permissions), "test", "default"))
 					.block();
-			bindings.save(RoleBinding.create(role.id(), "user", saName, null, "default")).block();
+			bindings.save(RoleBinding.create(role.id(), "user", Identities.serviceAccount(saName), null, "default"))
+					.block();
 		}
 		var token = machineIdentity.issueToken(new MachineIdentityService.TokenRequest("client_credentials", saName,
 				null, null, issued.clientSecret(), null), "203.0.113.30").block();
