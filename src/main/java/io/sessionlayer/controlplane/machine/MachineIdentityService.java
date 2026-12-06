@@ -152,7 +152,7 @@ public class MachineIdentityService {
 		}
 		// Bucket on the non-forgeable source IP, never the attacker-supplied client_id
 		// (which would give a fresh unthrottled bucket per request).
-		String bucketKey = sourceIp == null || sourceIp.isBlank() ? "no-source" : sourceIp;
+		String bucketKey = sourceIp == null || sourceIp.isBlank() ? "no-source" : RateLimiter.addressKey(sourceIp);
 		return rateLimiter.tryAcquire("token:" + bucketKey, authProperties.getTokenEndpoint()).flatMap(allowed -> {
 			if (!allowed) {
 				return Mono.<IssuedToken>error(new TokenRequestDenied("rate_limited"));

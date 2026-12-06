@@ -15,7 +15,7 @@ class ClientAddressResolverTest {
 	private static final InetAddress PROXY = ip("10.0.0.6");
 	private static final InetAddress DIRECT_CLIENT = ip("203.0.113.9");
 
-	private final ClientAddressResolver resolver = new ClientAddressResolver(List.of("10.0.0.0/8", "fd00::/8"));
+	private final ClientAddressResolver resolver = new ClientAddressResolver(List.of("10.0.0.0/8", "fd00::/32"));
 
 	@Test
 	void withNoTrustedProxiesTheHeaderIsNeverRead() {
@@ -90,7 +90,7 @@ class ClientAddressResolverTest {
 
 	@Test
 	void aScopedPeerIsNeverATrustedProxy() throws Exception {
-		ClientAddressResolver linkLocal = new ClientAddressResolver(List.of("fe80::/10"));
+		ClientAddressResolver linkLocal = new ClientAddressResolver(List.of("fe80::/64"));
 		InetAddress scoped = java.net.Inet6Address.getByAddress(null, ip("fe80::1").getAddress(), 2);
 
 		assertThat(linkLocal.isTrustedProxy(scoped)).isFalse();
@@ -123,10 +123,17 @@ class ClientAddressResolverTest {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = {"0.0.0.0/0", "::/0", "10.0.0.0/ 0"})
-	void trustingEveryPeerIsRefused(String entry) {
+	@ValueSource(strings = {"0.0.0.0/0", "::/0", "10.0.0.0/ 0", "0.0.0.0/1", "128.0.0.0/1", "10.0.0.0/7", "::/1",
+			"8000::/1", "2001:db8::/31"})
+	void trustingMostOfTheAddressSpaceIsRefused(String entry) {
 		assertThatThrownBy(() -> new ClientAddressResolver(List.of(entry))).isInstanceOf(IllegalStateException.class)
-				.hasMessageContaining("trusts every peer");
+				.hasMessageContaining("trusts too much of the address space");
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"10.0.0.0/8", "2001:db8::/32", "192.0.2.10/32", "2001:db8::10/128"})
+	void theWidestAcceptedRangesStart(String entry) {
+		assertThat(new ClientAddressResolver(List.of(entry)).trustedProxies()).containsExactly(entry);
 	}
 
 	@Test

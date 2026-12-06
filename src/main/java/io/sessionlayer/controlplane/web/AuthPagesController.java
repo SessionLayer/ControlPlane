@@ -42,7 +42,7 @@ public class AuthPagesController {
 					.just(html(HttpStatus.NOT_FOUND.value(), page("Unavailable", "OIDC sign-in is not configured.")));
 		}
 		String browserIp = ClientAddresses.sourceIp(exchange);
-		String bucket = "verify:" + (browserIp == null ? "" : browserIp);
+		String bucket = "verify:" + RateLimiter.addressKey(browserIp);
 		return rateLimiter.tryAcquire(bucket, authProperties.getDevicePoll()).flatMap(allowed -> {
 			if (!allowed) {
 				return Mono.just(html(429, page("Slow down", "Too many attempts. Please wait and try again.")));

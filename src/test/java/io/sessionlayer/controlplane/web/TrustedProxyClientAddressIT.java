@@ -48,6 +48,21 @@ class TrustedProxyClientAddressIT extends AbstractClientAddressIT {
 		assertThat(bucketCount("token:198.51.100.11")).isEqualTo(1L);
 	}
 
+	/**
+	 * Rotating through one IPv6 /64 does not buy fresh buckets; the next /64 does.
+	 */
+	@Test
+	void ipv6ClientsBehindTheProxyAreKeyedByTheirSlash64() {
+		token("2001:db8:5:6::1").expectStatus().isUnauthorized();
+		token("2001:db8:5:6::2").expectStatus().isUnauthorized();
+		token("2001:db8:5:6:ffff::3").expectStatus().isUnauthorized();
+		token("2001:db8:5:6::4").expectStatus().isEqualTo(429);
+
+		token("2001:db8:5:7::1").expectStatus().isUnauthorized();
+		assertThat(bucketCount("token:2001:db8:5:7:0:0:0:0/64")).isEqualTo(1L);
+		assertThat(latestAuditSourceIp("machine.token.issue", "denied")).contains("2001:db8:5:7:0:0:0:1");
+	}
+
 	@Test
 	void withoutAForwardedForTheProxyIsKeyedAsItself() {
 		token(null).expectStatus().isUnauthorized();

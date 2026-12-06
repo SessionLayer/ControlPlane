@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.web;
 
 import io.sessionlayer.controlplane.authz.AuditSourceIp;
 import io.sessionlayer.controlplane.authz.Cidrs;
+import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.List;
@@ -32,13 +33,20 @@ import java.util.List;
  */
 public final class ClientAddressResolver {
 
+	/**
+	 * Shorter prefixes cover a large part of the address space; no proxy tier needs
+	 * that.
+	 */
+	static final int SHORTEST_IPV4_PREFIX = 8;
+	static final int SHORTEST_IPV6_PREFIX = 32;
+
 	private final List<String> trustedProxies;
 
 	/**
 	 * @throws IllegalStateException
-	 *             if an entry is not a usable CIDR, or is a {@code /0} (which would
-	 *             trust every peer and so re-open the forged-header hole this model
-	 *             closes)
+	 *             if an entry is not a usable CIDR, or is shorter than /8 (IPv4) or
+	 *             /32 (IPv6), which would trust most peers and so re-open the
+	 *             forged-header hole this model closes
 	 */
 	public ClientAddressResolver(List<String> trustedProxies) {
 		List<String> validated = new ArrayList<>();
@@ -175,10 +183,16 @@ public final class ClientAddressResolver {
 			throw new IllegalStateException("sessionlayer.web.trusted-proxies entry '" + cidr
 					+ "' is not a CIDR (write a single proxy as /32 or /128): " + unusable.getMessage());
 		}
-		if (Integer.parseInt(trimmed.substring(trimmed.indexOf('/') + 1).trim()) == 0) {
+		int slash = trimmed.indexOf('/');
+		int prefix = Integer.parseInt(trimmed.substring(slash + 1).trim());
+		boolean ipv4 = InetAddress.ofLiteral(trimmed.substring(0, slash).trim()) instanceof Inet4Address;
+		int shortest = ipv4 ? SHORTEST_IPV4_PREFIX : SHORTEST_IPV6_PREFIX;
+		if (prefix < shortest) {
+			// 0.0.0.0/1 plus 128.0.0.0/1 is /0 in two lines: refuse the halves too.
 			throw new IllegalStateException("sessionlayer.web.trusted-proxies entry '" + cidr
-					+ "' trusts every peer, so any client could choose its own address; list only the"
-					+ " reverse proxies in front of the Control Plane");
+					+ "' trusts too much of the address space (shorter than /" + shortest
+					+ "), so almost any client could choose its own address; list only the reverse proxies in"
+					+ " front of the Control Plane");
 		}
 		return trimmed;
 	}

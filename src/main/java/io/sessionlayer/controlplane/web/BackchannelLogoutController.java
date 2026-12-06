@@ -42,7 +42,7 @@ public class BackchannelLogoutController {
 			return Mono.just(ResponseEntity.badRequest().build());
 		}
 		String ip = ClientAddresses.sourceIp(exchange);
-		String bucket = "bcl:" + (ip == null ? "" : ip);
+		String bucket = "bcl:" + RateLimiter.addressKey(ip);
 		return rateLimiter.tryAcquire(bucket, authProperties.getTokenEndpoint()).flatMap(allowed -> {
 			if (!allowed) {
 				return Mono.just(ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).<Void>build());

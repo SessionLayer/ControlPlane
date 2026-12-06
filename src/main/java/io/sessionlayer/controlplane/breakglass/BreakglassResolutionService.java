@@ -71,26 +71,27 @@ public class BreakglassResolutionService {
 
 	public Mono<Resolution> resolveCode(String code, String sourceIp, UUID nodeId, UUID callerGatewayId) {
 		String ip = sourceIp == null ? "" : sourceIp;
-		return rateLimiter.tryAcquire("breakglass:code:" + ip, authProperties.getOtpVerify()).flatMap(allowed -> {
-			if (!allowed) {
-				return denied("rate_limited", ip);
-			}
-			String hash = Secrets.sha256Hex(code == null ? "" : code);
-			return db.sql(CONSUME_CODE).bind("hash", hash).bind("sourceIp", ip)
-					.map((row, meta) -> new ConsumedCode(row.get("identity", String.class),
-							listOf(row.get("allowed_principals", String[].class)),
-							row.get("node_selector", String.class)))
-					.one().flatMap(consumed -> {
-						// The code is spent (atomic); a wrong node scope now fails closed but the
-						// single-use code is not reusable - an emergency operator targets the node.
-						if (!BreakglassNodeScope.permits(parse(consumed.nodeSelector()), nodeId)) {
-							return denied("node_scope", ip);
-						}
-						return mint(consumed.identity(), consumed.principals(), nodeId, ip, callerGatewayId,
-								"offline_code");
-					}).switchIfEmpty(denied("invalid_or_used", ip))
-					.onErrorResume(err -> denied("evaluation_error", ip));
-		});
+		return rateLimiter.tryAcquire("breakglass:code:" + RateLimiter.addressKey(ip), authProperties.getOtpVerify())
+				.flatMap(allowed -> {
+					if (!allowed) {
+						return denied("rate_limited", ip);
+					}
+					String hash = Secrets.sha256Hex(code == null ? "" : code);
+					return db.sql(CONSUME_CODE).bind("hash", hash).bind("sourceIp", ip)
+							.map((row, meta) -> new ConsumedCode(row.get("identity", String.class),
+									listOf(row.get("allowed_principals", String[].class)),
+									row.get("node_selector", String.class)))
+							.one().flatMap(consumed -> {
+								// The code is spent (atomic); a wrong node scope now fails closed but the
+								// single-use code is not reusable - an emergency operator targets the node.
+								if (!BreakglassNodeScope.permits(parse(consumed.nodeSelector()), nodeId)) {
+									return denied("node_scope", ip);
+								}
+								return mint(consumed.identity(), consumed.principals(), nodeId, ip, callerGatewayId,
+										"offline_code");
+							}).switchIfEmpty(denied("invalid_or_used", ip))
+							.onErrorResume(err -> denied("evaluation_error", ip));
+				});
 	}
 
 	private record ConsumedCode(String identity, List<String> principals, String nodeSelector) {

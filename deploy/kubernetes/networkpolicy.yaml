@@ -26,11 +26,19 @@ spec:
             matchLabels: { app.kubernetes.io/name: sessionlayer-gateway }
       ports:
         - { protocol: TCP, port: 9443 }
-    # REST + OIDC pages: browsers via the Dashboard, admins, automation. This
-    # is deliberately broad - it is meant to sit behind a TLS-terminating L7
-    # load balancer/ingress, which can be anywhere in the cluster or outside
-    # it; the load balancer + OIDC/mTLS auth are the real gate, not this rule.
-    - ports:
+    # REST + OIDC pages: browsers, the Dashboard, admins and automation, all
+    # through the TLS-terminating ingress. Only the ingress controller may
+    # connect: SESSIONLAYER_WEB_TRUSTED_PROXIES makes the Control Plane believe
+    # the X-Forwarded-For of the peers it lists, so a pod that can reach this
+    # port from inside a trusted range could otherwise forge its client address
+    # (rate-limit buckets, audit source_ip, the Basic escape hatch's CIDR gate).
+    # Match your ingress controller's namespace. If your load balancer reaches
+    # the pods directly (no in-cluster ingress), replace this selector with an
+    # ipBlock of the load balancer's addresses.
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: ingress-nginx }
+      ports:
         - { protocol: TCP, port: 8080 }
 
   egress:
