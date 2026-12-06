@@ -5,8 +5,10 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 import com.google.protobuf.ByteString;
 import io.grpc.ManagedChannel;
+import io.grpc.Metadata;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
+import io.grpc.protobuf.ProtoUtils;
 import io.netty.handler.ssl.SslContext;
 import io.sessionlayer.controlplane.agent.AgentJoinTokenService;
 import io.sessionlayer.controlplane.ca.mtls.LeafCertificateSpec;
@@ -19,13 +21,18 @@ import io.sessionlayer.controlplane.data.runtime.AgentIdentityRepository;
 import io.sessionlayer.controlplane.data.runtime.Node;
 import io.sessionlayer.controlplane.data.runtime.NodeRepository;
 import io.sessionlayer.controlplane.grpc.v1.AgentIdentityGrpc;
+import io.sessionlayer.controlplane.grpc.v1.AgentIdentityRefusal;
+import io.sessionlayer.controlplane.grpc.v1.AgentIdentityRefusalReason;
+import io.sessionlayer.controlplane.grpc.v1.ComponentInfo;
 import io.sessionlayer.controlplane.grpc.v1.EnrollAgentRequest;
 import io.sessionlayer.controlplane.grpc.v1.EnrollAgentResponse;
 import io.sessionlayer.controlplane.grpc.v1.MtlsJoinProof;
+import io.sessionlayer.controlplane.grpc.v1.NoCommonVersion;
 import io.sessionlayer.controlplane.grpc.v1.OidcJoinProof;
 import io.sessionlayer.controlplane.grpc.v1.RenewAgentIdentityRequest;
 import io.sessionlayer.controlplane.grpc.v1.RenewAgentIdentityResponse;
 import io.sessionlayer.controlplane.grpc.v1.TokenJoinProof;
+import io.sessionlayer.controlplane.protocol.ProtocolVersions;
 import io.sessionlayer.controlplane.support.StubIdp;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
@@ -48,6 +55,18 @@ import tools.jackson.databind.node.ObjectNode;
 class AgentJoinLifecycleIT extends AbstractMtlsIT {
 
 	private static final String POP_PREFIX = "sessionlayer-mtls-join-pop-v1:";
+
+	// The trailer keys agent.proto and handshake.proto name, spelled out rather
+	// than derived from the server's own constants.
+	private static final Metadata.Key<NoCommonVersion> NO_COMMON_VERSION = Metadata.Key.of(
+			"sessionlayer.controlplane.v1.nocommonversion-bin",
+			ProtoUtils.metadataMarshaller(NoCommonVersion.getDefaultInstance()));
+	private static final Metadata.Key<AgentIdentityRefusal> AGENT_IDENTITY_REFUSAL = Metadata.Key.of(
+			"sessionlayer.controlplane.v1.agentidentityrefusal-bin",
+			ProtoUtils.metadataMarshaller(AgentIdentityRefusal.getDefaultInstance()));
+
+	private static final ComponentInfo AGENT_CLIENT = agentClient(1, 1, 1, 1);
+	private static final ComponentInfo RETIRED_AGENT_CLIENT = agentClient(1, 0, 1, 0);
 	private static final String OIDC_AUDIENCE = "sessionlayer-agents";
 
 	private static final StubIdp IDP;
@@ -160,6 +179,9 @@ class AgentJoinLifecycleIT extends AbstractMtlsIT {
 		StatusRuntimeException mismatch = catchThrowableOfType(StatusRuntimeException.class,
 				() -> renew(agent, "node-clone", 7));
 		assertThat(mismatch.getStatus().getCode()).isEqualTo(Status.Code.FAILED_PRECONDITION);
+		assertThat(mismatch.getTrailers().get(AGENT_IDENTITY_REFUSAL).getReason())
+				.isEqualTo(AgentIdentityRefusalReason.AGENT_IDENTITY_REFUSAL_REASON_GENERATION_MISMATCH);
+		assertThat(mismatch.getTrailers().containsKey(NO_COMMON_VERSION)).isFalse();
 
 		AgentIdentity locked = agentIdentities.findById(agent.agentId()).block();
 		assertThat(locked.status()).isEqualTo("locked");
@@ -186,6 +208,64 @@ class AgentJoinLifecycleIT extends AbstractMtlsIT {
 		StatusRuntimeException afterLock = catchThrowableOfType(StatusRuntimeException.class,
 				() -> renew(agent, "node-clone", 0));
 		assertThat(afterLock.getStatus().getCode()).isEqualTo(Status.Code.PERMISSION_DENIED);
+		assertThat(afterLock.getTrailers().containsKey(AGENT_IDENTITY_REFUSAL)).isFalse();
+	}
+
+	@Test
+	void enrollWithoutACommonVersionIsRefusedBeforeTheTokenIsConsumed() {
+		String raw = mintToken("node-retired");
+
+		StatusRuntimeException refused = catchThrowableOfType(StatusRuntimeException.class,
+				() -> submit(tokenRequest("node-retired", raw, RETIRED_AGENT_CLIENT)));
+
+		assertThat(refused.getStatus().getCode()).isEqualTo(Status.Code.FAILED_PRECONDITION);
+		NoCommonVersion detail = refused.getTrailers().get(NO_COMMON_VERSION);
+		assertThat(detail.getClientMin()).isEqualTo(ProtocolVersions.of(1, 0));
+		assertThat(detail.getClientMax()).isEqualTo(ProtocolVersions.of(1, 0));
+		assertThat(detail.getServerMin()).isEqualTo(ProtocolVersions.of(1, 1));
+		assertThat(detail.getServerMax()).isEqualTo(ProtocolVersions.of(1, 1));
+		assertThat(refused.getTrailers().containsKey(AGENT_IDENTITY_REFUSAL)).isFalse();
+		assertThat(nodes.findByName("node-retired").block()).isNull();
+
+		// Nothing was consumed or written: the same single-use token still enrolls.
+		EnrollAgentResponse enrolled = submit(tokenRequest("node-retired", raw));
+		assertThat(enrolled.getGeneration()).isZero();
+	}
+
+	@Test
+	void enrollThatAdvertisesNoRangeIsRefused() {
+		String raw = mintToken("node-no-range");
+
+		StatusRuntimeException refused = catchThrowableOfType(StatusRuntimeException.class,
+				() -> submit(tokenRequest("node-no-range", raw, null)));
+
+		assertThat(refused.getStatus().getCode()).isEqualTo(Status.Code.FAILED_PRECONDITION);
+		assertThat(refused.getTrailers().get(NO_COMMON_VERSION).getClientMax()).isEqualTo(ProtocolVersions.of(0, 0));
+		assertThat(submit(tokenRequest("node-no-range", raw)).getGeneration()).isZero();
+	}
+
+	// A stale generation on the same call proves the order: had the generation
+	// been compared first, this would have locked the identity as a clone.
+	@Test
+	void renewWithoutACommonVersionIsRefusedBeforeTheGenerationIsCompared() {
+		EnrolledAgent agent = enrollToken("node-renew-retired");
+		String fingerprint = agentIdentities.findById(agent.agentId()).block().fingerprint();
+
+		for (long presented : new long[]{0, 7}) {
+			StatusRuntimeException refused = catchThrowableOfType(StatusRuntimeException.class,
+					() -> renew(agent, "node-renew-retired", presented, RETIRED_AGENT_CLIENT));
+			assertThat(refused.getStatus().getCode()).isEqualTo(Status.Code.FAILED_PRECONDITION);
+			assertThat(refused.getTrailers().get(NO_COMMON_VERSION)).isNotNull();
+			assertThat(refused.getTrailers().containsKey(AGENT_IDENTITY_REFUSAL)).isFalse();
+		}
+
+		AgentIdentity unchanged = agentIdentities.findById(agent.agentId()).block();
+		assertThat(unchanged.status()).isEqualTo("active");
+		assertThat(unchanged.generation()).isZero();
+		assertThat(unchanged.fingerprint()).isEqualTo(fingerprint);
+		assertThat(accessLocks.findAll().toStream().anyMatch(lock -> coversNode(lock, agent.nodeId()))).isFalse();
+
+		assertThat(renew(agent, "node-renew-retired", 0).getGeneration()).isEqualTo(1);
 	}
 
 	@Test
@@ -248,9 +328,9 @@ class AgentJoinLifecycleIT extends AbstractMtlsIT {
 	private EnrolledAgent enrollToken(String nodeName) {
 		KeyPair keyPair = MtlsTestSupport.generateEcKeyPair();
 		byte[] csr = MtlsTestSupport.csr(keyPair, nodeName);
-		EnrollAgentResponse response = submit(
-				EnrollAgentRequest.newBuilder().setNodeName(nodeName).setPkcs10Csr(ByteString.copyFrom(csr))
-						.setToken(TokenJoinProof.newBuilder().setJoinToken(mintToken(nodeName))).build());
+		EnrollAgentResponse response = submit(EnrollAgentRequest.newBuilder().setNodeName(nodeName)
+				.setPkcs10Csr(ByteString.copyFrom(csr)).setClient(AGENT_CLIENT)
+				.setToken(TokenJoinProof.newBuilder().setJoinToken(mintToken(nodeName))).build());
 		return toEnrolled(response, keyPair);
 	}
 
@@ -260,7 +340,7 @@ class AgentJoinLifecycleIT extends AbstractMtlsIT {
 		byte[] csr = MtlsTestSupport.csr(keyPair, nodeName);
 		EnrollAgentResponse response = submit(
 				EnrollAgentRequest.newBuilder().setNodeName(nodeName).setPkcs10Csr(ByteString.copyFrom(csr))
-						.setOidc(OidcJoinProof.newBuilder().setWorkloadToken(token)).build());
+						.setClient(AGENT_CLIENT).setOidc(OidcJoinProof.newBuilder().setWorkloadToken(token)).build());
 		return toEnrolled(response, keyPair);
 	}
 
@@ -273,12 +353,12 @@ class AgentJoinLifecycleIT extends AbstractMtlsIT {
 						LeafPurpose.CLIENT, BigInteger.valueOf(System.nanoTime()), Instant.now().minusSeconds(60),
 						Instant.now().plusSeconds(3600)));
 		byte[] pop = signPop(operatorLeafKey, csr);
-		EnrollAgentResponse response = submit(
-				EnrollAgentRequest.newBuilder().setNodeName(nodeName).setPkcs10Csr(ByteString.copyFrom(csr))
-						.setMtls(MtlsJoinProof.newBuilder()
-								.setOperatorCertificate(ByteString.copyFrom(operatorLeaf.getEncoded()))
-								.setPopSignature(ByteString.copyFrom(pop)))
-						.build());
+		EnrollAgentResponse response = submit(EnrollAgentRequest.newBuilder().setNodeName(nodeName)
+				.setPkcs10Csr(ByteString.copyFrom(csr)).setClient(AGENT_CLIENT)
+				.setMtls(MtlsJoinProof.newBuilder()
+						.setOperatorCertificate(ByteString.copyFrom(operatorLeaf.getEncoded()))
+						.setPopSignature(ByteString.copyFrom(pop)))
+				.build());
 		return toEnrolled(response, keyPair);
 	}
 
@@ -287,9 +367,17 @@ class AgentJoinLifecycleIT extends AbstractMtlsIT {
 	}
 
 	private EnrollAgentRequest tokenRequest(String nodeName, String rawToken) {
+		return tokenRequest(nodeName, rawToken, AGENT_CLIENT);
+	}
+
+	private EnrollAgentRequest tokenRequest(String nodeName, String rawToken, ComponentInfo client) {
 		byte[] csr = MtlsTestSupport.csr(MtlsTestSupport.generateEcKeyPair(), nodeName);
-		return EnrollAgentRequest.newBuilder().setNodeName(nodeName).setPkcs10Csr(ByteString.copyFrom(csr))
-				.setToken(TokenJoinProof.newBuilder().setJoinToken(rawToken)).build();
+		EnrollAgentRequest.Builder request = EnrollAgentRequest.newBuilder().setNodeName(nodeName)
+				.setPkcs10Csr(ByteString.copyFrom(csr)).setToken(TokenJoinProof.newBuilder().setJoinToken(rawToken));
+		if (client != null) {
+			request.setClient(client);
+		}
+		return request.build();
 	}
 
 	private EnrollAgentResponse submit(EnrollAgentRequest request) {
@@ -303,6 +391,11 @@ class AgentJoinLifecycleIT extends AbstractMtlsIT {
 	}
 
 	private RenewAgentIdentityResponse renew(EnrolledAgent agent, String nodeName, long currentGeneration) {
+		return renew(agent, nodeName, currentGeneration, AGENT_CLIENT);
+	}
+
+	private RenewAgentIdentityResponse renew(EnrolledAgent agent, String nodeName, long currentGeneration,
+			ComponentInfo client) {
 		KeyPair newKey = MtlsTestSupport.generateEcKeyPair();
 		SslContext ssl = MtlsTestSupport.clientSslContext(caCertificate(), agent.certificate(),
 				agent.keyPair().getPrivate());
@@ -311,10 +404,16 @@ class AgentJoinLifecycleIT extends AbstractMtlsIT {
 			return AgentIdentityGrpc.newBlockingStub(channel)
 					.renewAgentIdentity(RenewAgentIdentityRequest.newBuilder()
 							.setPkcs10Csr(ByteString.copyFrom(MtlsTestSupport.csr(newKey, nodeName)))
-							.setCurrentGeneration(currentGeneration).build());
+							.setCurrentGeneration(currentGeneration).setClient(client).build());
 		} finally {
 			shutdown(channel);
 		}
+	}
+
+	private static ComponentInfo agentClient(int minMajor, int minMinor, int maxMajor, int maxMinor) {
+		return ComponentInfo.newBuilder().setName("SessionLayer Agent").setSemver("0.1.0")
+				.setProtocolMin(ProtocolVersions.of(minMajor, minMinor))
+				.setProtocolMax(ProtocolVersions.of(maxMajor, maxMinor)).build();
 	}
 
 	private EnrolledAgent toEnrolled(EnrollAgentResponse response, KeyPair keyPair) {

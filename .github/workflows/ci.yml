@@ -27,13 +27,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
+      # contracts/lint.sh fetches its buf breaking baseline (the release tag it
+      # pins) from GitHub, so the checkout needs no history.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # Full history so contracts/lint.sh can diff proto against the `main`
-          # baseline (buf breaking). If main carries no contracts/proto, the check
-          # skips cleanly.
-          fetch-depth: 0
 
       - name: Verify vendored contracts match pinned upstream
         run: ./scripts/vendor-contracts.sh --check
@@ -59,11 +56,13 @@ jobs:
       # protoc (4.34.2) + protoc-gen-grpc-java (1.80.0) from Maven Central during the
       # build - more reproducible than a system protoc, and buf lint has its own parser.
 
-      - name: mvnw verify
-        run: ./mvnw -B -ntp verify
-
+      # Before the build: a contract that fails buf lint, buf breaking or redocly
+      # is reported in a minute instead of after the full test suite.
       - name: Contract lint (buf + redocly)
         run: ./contracts/lint.sh
+
+      - name: mvnw verify
+        run: ./mvnw -B -ntp verify
 
       # Known-vulnerability audit of the full Maven dependency tree: OSV-Scanner
       # resolves pom.xml transitively (parent, imported BOMs, every scope) from
