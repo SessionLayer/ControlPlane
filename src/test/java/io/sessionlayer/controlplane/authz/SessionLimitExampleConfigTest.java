@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.authz;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.data.config.OperatorSettings;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,10 +30,15 @@ class SessionLimitExampleConfigTest {
 				"sessionlayer.session-limits.default-max-session-seconds",
 				"sessionlayer.session-limits.default-idle-timeout-seconds");
 
+		// The example shows the values a fresh install already stores, so it can
+		// never drift from what an operator gets without it.
 		SessionLimitProperties bound = bind(example);
-		assertThat(bound.getDefaultMaxConcurrent()).isEqualTo(3);
-		assertThat(bound.getDefaultMaxSessionSeconds()).isEqualTo(28800);
-		assertThat(bound.getDefaultIdleTimeoutSeconds()).isEqualTo(1800);
+		assertThat(bound.getDefaultMaxConcurrent()).isEqualTo(OperatorSettings.DEFAULT_MAX_CONCURRENT_SESSIONS)
+				.isEqualTo(10);
+		assertThat(bound.getDefaultMaxSessionSeconds()).isEqualTo(OperatorSettings.DEFAULT_MAX_SESSION_SECONDS)
+				.isEqualTo(28800);
+		assertThat(bound.getDefaultIdleTimeoutSeconds()).isEqualTo(OperatorSettings.DEFAULT_IDLE_TIMEOUT_SECONDS)
+				.isEqualTo(900);
 	}
 
 	@Test
@@ -49,11 +55,16 @@ class SessionLimitExampleConfigTest {
 		});
 
 		SessionLimitProperties bound = bind(example);
-		assertThat(bound.getDefaultMaxConcurrent()).isEqualTo(3);
-		assertThat(bound.getDefaultMaxSessionSeconds()).isEqualTo(28800);
-		assertThat(bound.getDefaultIdleTimeoutSeconds()).isEqualTo(1800);
+		assertThat(bound.getDefaultMaxConcurrent()).isEqualTo(OperatorSettings.DEFAULT_MAX_CONCURRENT_SESSIONS);
+		assertThat(bound.getDefaultMaxSessionSeconds()).isEqualTo(OperatorSettings.DEFAULT_MAX_SESSION_SECONDS);
+		assertThat(bound.getDefaultIdleTimeoutSeconds()).isEqualTo(OperatorSettings.DEFAULT_IDLE_TIMEOUT_SECONDS);
 		assertThat(bound.getLeaseExtension()).isEqualTo(Duration.ofMinutes(15));
-		assertThat(bound.getReaper().getGrace()).isEqualTo(Duration.ofMinutes(5));
+		// The commented grace is the effective default: the code floors it at, and
+		// defaults it to, the lease-extension window.
+		SessionLimitProperties defaults = new SessionLimitProperties();
+		defaults.applyFloors();
+		assertThat(bound.getReaper().getGrace()).isEqualTo(defaults.getReaper().getGrace())
+				.isEqualTo(Duration.ofMinutes(15));
 	}
 
 	private static SessionLimitProperties bind(Map<String, String> properties) {

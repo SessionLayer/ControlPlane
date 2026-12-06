@@ -27,6 +27,10 @@ public final class DecisionContextCodec {
 		if (ctx.idleTimeoutSeconds() != null && ctx.idleTimeoutSeconds() > 0) {
 			builder.setIdleTimeoutSeconds(ctx.idleTimeoutSeconds());
 		}
+		// Absent (0 on the wire) means no maximum duration applies.
+		if (ctx.sessionDeadline() != null) {
+			builder.setSessionDeadlineEpochSeconds(ctx.sessionDeadline().getEpochSecond());
+		}
 		return builder.build();
 	}
 

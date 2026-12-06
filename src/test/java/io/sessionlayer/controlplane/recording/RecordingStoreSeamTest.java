@@ -73,8 +73,8 @@ class RecordingStoreSeamTest {
 		SshSession base = SshSession.create("alice", null, null, "deploy", null, null, "standing", List.of("shell"),
 				null, null, null, null, null, null, startedAt);
 		return new SshSession(sessionId, base.identity(), nodeId, null, base.principal(), null, null,
-				base.accessModel(), base.capabilities(), null, null, null, null, null, null, startedAt, null, null,
-				null, null, null);
+				base.accessModel(), base.capabilities(), null, null, null, null, null, null, null, startedAt, null,
+				null, null, null, null);
 	}
 
 	private Node nodeWithLabels(String key, String value) {

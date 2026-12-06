@@ -12,6 +12,7 @@ import io.sessionlayer.controlplane.breakglass.BreakglassCredentialService;
 import io.sessionlayer.controlplane.ca.wire.SshWriter;
 import io.sessionlayer.controlplane.data.config.DpRule;
 import io.sessionlayer.controlplane.data.config.DpRuleRepository;
+import io.sessionlayer.controlplane.data.config.OperatorSettings;
 import io.sessionlayer.controlplane.data.config.SessionLimitPolicy;
 import io.sessionlayer.controlplane.data.config.SessionLimitPolicyRepository;
 import io.sessionlayer.controlplane.data.runtime.AuditEvent;
@@ -163,7 +164,7 @@ class ConcurrentSessionLimitIT extends AbstractMtlsIT {
 					.isEqualTo(Decision.DECISION_ALLOW);
 			assertThat(authorize(gateway, defaulted, nodeId, "deploy").getDecision()).isEqualTo(Decision.DECISION_DENY);
 		} finally {
-			clearClusterDefault();
+			restoreClusterDefault();
 		}
 	}
 
@@ -327,9 +328,9 @@ class ConcurrentSessionLimitIT extends AbstractMtlsIT {
 				.bind("n", limit).fetch().rowsUpdated().block();
 	}
 
-	private void clearClusterDefault() {
-		db.sql("UPDATE config.operator_settings SET default_max_concurrent_sessions = NULL WHERE singleton = true")
-				.fetch().rowsUpdated().block();
+	// Back to the value a fresh install seeds: the singleton is shared by every IT.
+	private void restoreClusterDefault() {
+		setClusterDefault(OperatorSettings.DEFAULT_MAX_CONCURRENT_SESSIONS);
 	}
 
 	private <T> T onChannel(EnrolledGateway gateway, java.util.function.Function<ManagedChannel, T> call) {

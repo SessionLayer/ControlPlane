@@ -6,6 +6,7 @@ import io.grpc.ManagedChannel;
 import io.netty.handler.ssl.SslContext;
 import io.sessionlayer.controlplane.data.config.DpRule;
 import io.sessionlayer.controlplane.data.config.DpRuleRepository;
+import io.sessionlayer.controlplane.data.config.OperatorSettings;
 import io.sessionlayer.controlplane.data.config.OperatorSettingsRepository;
 import io.sessionlayer.controlplane.data.runtime.Node;
 import io.sessionlayer.controlplane.data.runtime.NodeRepository;
@@ -36,12 +37,15 @@ class SessionLimitConfigBindingIT extends AbstractMtlsIT {
 	@Autowired
 	private DpRuleRepository dpRules;
 
-	// Restore shared singleton state for other ITs.
+	// Restore shared singleton state for other ITs: the values a fresh install
+	// seeds.
 	@AfterEach
 	void resetClusterDefault() {
-		db.sql("UPDATE config.operator_settings SET default_max_concurrent_sessions = NULL, "
-				+ "default_max_session_seconds = NULL, default_idle_timeout_seconds = NULL WHERE singleton = true")
-				.fetch().rowsUpdated().block();
+		db.sql("UPDATE config.operator_settings SET default_max_concurrent_sessions = :concurrent, "
+				+ "default_max_session_seconds = :max, default_idle_timeout_seconds = :idle WHERE singleton = true")
+				.bind("concurrent", OperatorSettings.DEFAULT_MAX_CONCURRENT_SESSIONS)
+				.bind("max", OperatorSettings.DEFAULT_MAX_SESSION_SECONDS)
+				.bind("idle", OperatorSettings.DEFAULT_IDLE_TIMEOUT_SECONDS).fetch().rowsUpdated().block();
 	}
 
 	@Test
