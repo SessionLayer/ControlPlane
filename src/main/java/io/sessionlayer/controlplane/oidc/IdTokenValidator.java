@@ -1,7 +1,9 @@
 package io.sessionlayer.controlplane.oidc;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.stereotype.Component;
@@ -117,23 +119,44 @@ public class IdTokenValidator {
 		}
 	}
 
+	// Platform RBAC reads the same parse as the group snapshot: a claim that
+	// asserts nothing usable grants no group-bound platform role.
 	private List<String> extractGroups(Jwt jwt) {
-		Object raw = jwt.getClaims().get(properties.getGroupsClaim());
-		List<String> groups = new ArrayList<>();
-		if (raw instanceof List<?> list) {
-			list.forEach(v -> {
-				if (v != null) {
-					groups.add(v.toString());
-				}
-			});
-		} else if (raw instanceof String s && !s.isBlank()) {
-			for (String g : s.split("[\\s,]+")) {
-				if (!g.isBlank()) {
-					groups.add(g);
-				}
-			}
+		return groupsClaim(jwt.getClaims()).groups();
+	}
+
+	/**
+	 * The one reading of a validated token's groups claim, shared by the platform
+	 * RBAC principal and every group-snapshot capture so "present" and "parsed" can
+	 * never disagree. A string is ONE group name and is never split, so a name with
+	 * a space or comma cannot become several groups. Anything other than a string
+	 * or an array of strings is {@link GroupsClaim.State#MALFORMED}.
+	 */
+	public GroupsClaim groupsClaim(Map<String, Object> claims) {
+		Object raw = claims == null ? null : claims.get(properties.getGroupsClaim());
+		if (raw == null) {
+			return GroupsClaim.absent();
 		}
-		return List.copyOf(groups);
+		if (raw instanceof String single) {
+			return GroupsClaim.asserted(single.isBlank() ? List.of() : List.of(single));
+		}
+		if (raw instanceof Collection<?> values) {
+			List<String> groups = new ArrayList<>(values.size());
+			for (Object value : values) {
+				if (!(value instanceof String group)) {
+					return malformed("an array element that is not a string");
+				}
+				groups.add(group);
+			}
+			return GroupsClaim.asserted(groups);
+		}
+		return malformed("neither a string nor an array of strings");
+	}
+
+	private GroupsClaim malformed(String why) {
+		LOG.warn("the '{}' claim holds {}; the token asserts no groups and the identity's membership becomes "
+				+ "unknown", properties.getGroupsClaim(), why);
+		return GroupsClaim.malformed();
 	}
 
 	private static boolean constantTimeEquals(String a, String b) {

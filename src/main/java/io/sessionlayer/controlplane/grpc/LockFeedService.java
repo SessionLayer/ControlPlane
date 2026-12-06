@@ -89,9 +89,9 @@ public class LockFeedService extends LockFeedGrpc.LockFeedImplBase {
 		// snapshot.
 		// Every event passes through the group-lock expansion on its way out, in
 		// order (concatMap), so a group lock always reaches the Gateway naming the
-		// identities it covers at send time.
+		// identities it covers among that Gateway's own sessions at send time.
 		Flux<LockEvent> stream = requireActiveGateway(callerGatewayId, presentedFingerprint)
-				.flatMapMany(gw -> lockStream(gw.id()).concatMap(groupLocks::expand));
+				.flatMapMany(gw -> lockStream(gw.id()).concatMap(event -> groupLocks.expand(event, gw.id())));
 		ServerStreamBridge.forward(stream, server, "StreamLocks");
 	}
 

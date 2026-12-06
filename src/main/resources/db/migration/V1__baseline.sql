@@ -852,6 +852,8 @@ CREATE TABLE runtime.identity_group_snapshot (
     captured_at timestamp with time zone NOT NULL,
     source text NOT NULL,
     subject text,
+    invalidated_at timestamp with time zone,
+    invalid_reason text,
     version bigint DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -861,6 +863,8 @@ CREATE TABLE runtime.identity_group_snapshot (
 COMMENT ON TABLE runtime.identity_group_snapshot IS 'Per-identity IdP group snapshot: the groups the IdP asserted in the newest validated token the Control Plane has seen for the identity. SSH authorization reads group membership from here, never from the Gateway. Freshness is asserted_at against sessionlayer.groups.snapshot-ttl.';
 
 COMMENT ON COLUMN runtime.identity_group_snapshot.asserted_at IS 'When the IdP asserted the groups (the token iat, never later than captured_at). Freshness is measured from here, not from captured_at.';
+
+COMMENT ON COLUMN runtime.identity_group_snapshot.invalidated_at IS 'Set when a sign-in for the identity could not be captured (a malformed groups claim, a storage failure, or a token from a different IdP subject while this snapshot is fresh). An invalidated snapshot counts as stale (membership unknown) until a newer capture replaces it; invalid_reason says why.';
 
 CREATE TABLE runtime.jit_request (
     id uuid NOT NULL,

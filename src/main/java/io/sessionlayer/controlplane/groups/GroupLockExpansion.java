@@ -13,6 +13,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.r2dbc.core.DatabaseClient;
@@ -20,7 +21,7 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 /**
- * Resolves group-targeted locks to identities on the lock feed.
+ * Resolves group-targeted locks to identities on each Gateway's lock feed.
  *
  * <p>
  * The Gateway matches a lock's {@code groups} facet against the groups signed
@@ -35,10 +36,21 @@ import reactor.core.publisher.Mono;
  * their channels. The stored lock is unchanged; only the wire copy is expanded.
  *
  * <p>
- * Identities without a live session need no entry: their next connect goes
- * through Authorize, which applies the group lock itself. Live sessions are the
- * unended {@code ssh_session} rows. A session whose only access path is
- * break-glass keeps the IdP-independent rule: only its last-known groups count.
+ * The expansion is per Gateway: a stream names only identities with a live
+ * session on the Gateway that opened it. A session lives on exactly one
+ * Gateway, so this is complete for teardown, and no Gateway can push identities
+ * into the lists, or the cap, that other Gateways receive. Identities without a
+ * live session need no entry: their next connect goes through Authorize, which
+ * applies the group lock itself. Live sessions are the unended
+ * {@code ssh_session} rows.
+ *
+ * <p>
+ * Break-glass stays IdP-independent (D15): an identity with a live break-glass
+ * session on the Gateway is named only for its last-known groups, never for
+ * unknown membership. The Gateway matches a lock per identity, so naming it
+ * would also tear the break-glass session down. The price is that such an
+ * identity's standing session, if it has one, is cut only at its next channel
+ * open, when the Gateway re-authorizes, not torn down at once.
  *
  * <p>
  * The expansion is recomputed for every lock event a stream sends, so each
@@ -52,13 +64,13 @@ public class GroupLockExpansion {
 	private static final Logger LOG = LoggerFactory.getLogger(GroupLockExpansion.class);
 
 	private static final String LIVE_IDENTITIES = """
-			SELECT s.identity, bool_or(s.access_model <> 'breakglass') AS standing,
-			    g.groups, g.asserted_at, g.source,
+			SELECT s.identity, bool_or(s.access_model = 'breakglass') AS breakglass,
+			    g.groups, g.asserted_at, g.source, g.invalidated_at,
 			    EXISTS (SELECT 1 FROM config.service_account sa WHERE sa.name = s.identity) AS machine
 			FROM runtime.ssh_session s
 			LEFT JOIN runtime.identity_group_snapshot g ON g.identity = s.identity
-			WHERE s.ended_at IS NULL
-			GROUP BY s.identity, g.groups, g.asserted_at, g.source""";
+			WHERE s.ended_at IS NULL AND s.gateway_id = :gatewayId
+			GROUP BY s.identity, g.groups, g.asserted_at, g.source, g.invalidated_at""";
 
 	private final DatabaseClient db;
 	private final GroupSnapshotService snapshots;
@@ -73,22 +85,26 @@ public class GroupLockExpansion {
 		this.mtlsProperties = mtlsProperties;
 	}
 
-	/** The event as it should go to a Gateway: group locks carry their members. */
-	public Mono<LockEvent> expand(LockEvent event) {
+	/**
+	 * The event as it should go to {@code gatewayId}: group locks carry the covered
+	 * identities that have a live session on that Gateway.
+	 */
+	public Mono<LockEvent> expand(LockEvent event, UUID gatewayId) {
 		return switch (event.getEventCase()) {
 			case SNAPSHOT -> {
 				LockSnapshot snapshot = event.getSnapshot();
 				if (snapshot.getLocksList().stream().noneMatch(GroupLockExpansion::targetsGroups)) {
 					yield Mono.just(event);
 				}
-				yield liveMembers().map(live -> {
+				yield liveMembers(gatewayId).map(live -> {
 					LockSnapshot.Builder expanded = snapshot.toBuilder().clearLocks();
 					snapshot.getLocksList().forEach(lock -> expanded.addLocks(expand(lock, live)));
 					return event.toBuilder().setSnapshot(expanded).build();
 				});
 			}
 			case ADDED -> targetsGroups(event.getAdded())
-					? liveMembers().map(live -> event.toBuilder().setAdded(expand(event.getAdded(), live)).build())
+					? liveMembers(gatewayId)
+							.map(live -> event.toBuilder().setAdded(expand(event.getAdded(), live)).build())
 					: Mono.just(event);
 			default -> Mono.just(event);
 		};
@@ -97,19 +113,20 @@ public class GroupLockExpansion {
 	record LiveMember(String identity, GroupMembership membership) {
 	}
 
-	private Mono<List<LiveMember>> liveMembers() {
+	private Mono<List<LiveMember>> liveMembers(UUID gatewayId) {
 		return Mono.defer(() -> {
 			Instant now = Instant.now();
-			return db.sql(LIVE_IDENTITIES).map((row, meta) -> {
+			return db.sql(LIVE_IDENTITIES).bind("gatewayId", gatewayId).map((row, meta) -> {
 				String identity = row.get("identity", String.class);
 				OffsetDateTime assertedAt = row.get("asserted_at", OffsetDateTime.class);
 				GroupSnapshotService.Snapshot snapshot = assertedAt == null
 						? null
 						: new GroupSnapshotService.Snapshot(row.get("groups", String[].class), assertedAt.toInstant(),
-								row.get("source", String.class));
+								row.get("source", String.class),
+								row.get("invalidated_at", OffsetDateTime.class) != null);
 				GroupMembership membership = snapshots.classify(snapshot,
 						Boolean.TRUE.equals(row.get("machine", Boolean.class)), now);
-				if (!Boolean.TRUE.equals(row.get("standing", Boolean.class))) {
+				if (Boolean.TRUE.equals(row.get("breakglass", Boolean.class))) {
 					membership = membership.lastKnownOnly();
 				}
 				return new LiveMember(identity, membership);
@@ -138,12 +155,14 @@ public class GroupLockExpansion {
 			return lock;
 		}
 		if (named.size() + members.size() > properties.getMaxLockExpansion()) {
-			// A partial list would leave some members' sessions running; the lock
-			// goes out fleet-wide instead (deny fails closed). Authorize still applies
-			// it exactly to new connects.
+			// A partial list would leave some members' sessions running, so this
+			// Gateway gets the lock as Gateway-wide instead (deny fails closed). The
+			// count is of this Gateway's own sessions, so no other Gateway can push it
+			// over. Authorize still applies the lock exactly to new connects.
 			LOG.error(
-					"group lock {} covers {} live identities, over sessionlayer.groups.max-lock-expansion={}; "
-							+ "sending it to Gateways as a fleet-wide lock until it shrinks",
+					"group lock {} covers {} live identities on one Gateway, over "
+							+ "sessionlayer.groups.max-lock-expansion={}; sending it to that Gateway for all its "
+							+ "sessions until it shrinks",
 					lock.getLockId(), named.size() + members.size(), properties.getMaxLockExpansion());
 			return lock.toBuilder().setTarget(target.toBuilder().setAll(true)).build();
 		}

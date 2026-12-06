@@ -3,7 +3,9 @@ package io.sessionlayer.controlplane.groups;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.sessionlayer.controlplane.authz.GroupMembership;
+import io.sessionlayer.controlplane.oidc.GroupsClaim;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
@@ -70,7 +72,8 @@ class GroupSnapshotServiceTest {
 	void theTtlIsConfigurable() {
 		GroupSnapshotProperties properties = new GroupSnapshotProperties();
 		properties.setSnapshotTtl(Duration.ofMinutes(30));
-		GroupSnapshotService service = new GroupSnapshotService(null, null, null, null, null, null, properties);
+		GroupSnapshotService service = new GroupSnapshotService(null, null, null, null, null, null, properties,
+				new SimpleMeterRegistry());
 		assertThat(service.classify(snapshot(NOW.minus(Duration.ofMinutes(31)), "sre"), false, NOW).status())
 				.isEqualTo(GroupMembership.Status.STALE);
 		assertThat(service.classify(snapshot(NOW.minus(Duration.ofMinutes(29)), "sre"), false, NOW).status())
@@ -81,14 +84,30 @@ class GroupSnapshotServiceTest {
 	void aTokenWithoutTheGroupsClaimAssertsNothingAndTouchesNoStore() {
 		// No database is wired: reaching it would throw.
 		GroupSnapshotService service = service(GroupSnapshotProperties.StalePolicy.DENY);
-		assertThat(service.capture("alice", null, NOW, GroupSnapshotSource.WEB_LOGIN, "sub").block()).isFalse();
-		assertThat(service.observeBearer("alice", null, NOW, "sub").block()).isFalse();
+		assertThat(service.capture("alice", GroupsClaim.absent(), NOW, GroupSnapshotSource.WEB_LOGIN, "sub").block())
+				.isFalse();
+		assertThat(service.observeBearer("alice", GroupsClaim.absent(), NOW, "sub").block()).isFalse();
+	}
+
+	@Test
+	void anInvalidatedSnapshotIsStaleHoweverRecentItsAssertion() {
+		GroupSnapshotService.Snapshot invalidated = new GroupSnapshotService.Snapshot(new String[]{"sre"},
+				NOW.minusSeconds(60), "web_login", true);
+		GroupMembership membership = service(GroupSnapshotProperties.StalePolicy.DENY).classify(invalidated, false,
+				NOW);
+		assertThat(membership.status()).isEqualTo(GroupMembership.Status.STALE);
+		assertThat(membership.allowGroups()).isEmpty();
+		assertThat(membership.restrictiveGroups()).containsExactly("sre");
+		assertThat(membership.restrictUnknown()).isTrue();
 	}
 
 	@Test
 	void capturedGroupsAreDedupedSortedAndBlankFree() {
 		assertThat(GroupSnapshotService.normalize(Arrays.asList("sre", "", null, "admins", "sre", " ")))
 				.containsExactly("admins", "sre");
+		// A control character cannot be stored; such a name is dropped instead of
+		// failing the whole capture.
+		assertThat(GroupSnapshotService.normalize(List.of("staff", "x\u0000y", "tab\tbed"))).containsExactly("staff");
 		assertThat(GroupSnapshotService.normalize(null)).isEmpty();
 	}
 
@@ -127,10 +146,11 @@ class GroupSnapshotServiceTest {
 	private static GroupSnapshotService service(GroupSnapshotProperties.StalePolicy policy) {
 		GroupSnapshotProperties properties = new GroupSnapshotProperties();
 		properties.setStalePolicy(policy);
-		return new GroupSnapshotService(null, null, null, null, null, null, properties);
+		return new GroupSnapshotService(null, null, null, null, null, null, properties, new SimpleMeterRegistry());
 	}
 
 	private static GroupSnapshotService.Snapshot snapshot(Instant assertedAt, String... groups) {
-		return new GroupSnapshotService.Snapshot(List.of(groups).toArray(String[]::new), assertedAt, "web_login");
+		return new GroupSnapshotService.Snapshot(List.of(groups).toArray(String[]::new), assertedAt, "web_login",
+				false);
 	}
 }

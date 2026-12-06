@@ -482,6 +482,9 @@ public class ConnectAuthorizationService {
 						if (MODEL_BREAKGLASS.equals(accessModel) && request.membership().unknown()) {
 							detail.put("group_membership_unknown_ignored", "true");
 						}
+						if (ceilings.unknownMembershipLimited()) {
+							detail.put("group_membership_unknown_limit", "true");
+						}
 						AuditRecord auditRecord = AuditRecord
 								.builder(callerGatewayId.toString(), identity, DECISION_ACTION, "success")
 								.session(sessionId).node(node.id()).detail(detail).sourceIp(auditableIp(sourceIp))
@@ -581,25 +584,36 @@ public class ConnectAuthorizationService {
 						.flatMap(settings -> Mono.justOrEmpty(settings.defaultMaxConcurrentSessions())));
 	}
 
-	private record SessionCeilings(Integer maxSessionSeconds, Integer idleTimeoutSeconds) {
-		static final SessionCeilings NONE = new SessionCeilings(null, null);
+	/**
+	 * @param unknownMembershipLimited
+	 *            a session-limit policy selects this identity only because its
+	 *            group membership is unknown; recorded on the allow so an operator
+	 *            can tell a tightened session from an ordinary one
+	 */
+	private record SessionCeilings(Integer maxSessionSeconds, Integer idleTimeoutSeconds,
+			boolean unknownMembershipLimited) {
+		static final SessionCeilings NONE = new SessionCeilings(null, null, false);
 	}
 
 	private Mono<SessionCeilings> resolveSessionCeilings(String identity, GroupMembership membership) {
-		return sessionLimitPolicies.findAll()
-				.filter(policy -> Selectors.restrictiveSubjectMatches(policy.identitySelector(), identity, membership))
-				.collectList().flatMap(matching -> {
-					Integer duration = mostRestrictive(matching, SessionLimitPolicy::maxSessionSeconds);
-					Integer idle = mostRestrictive(matching, SessionLimitPolicy::idleTimeoutSeconds);
-					if (duration != null && idle != null) {
-						return Mono.just(new SessionCeilings(duration, idle));
-					}
-					return operatorSettings.findSingleton()
-							.map(settings -> new SessionCeilings(
-									duration != null ? duration : positiveOrNull(settings.defaultMaxSessionSeconds()),
-									idle != null ? idle : positiveOrNull(settings.defaultIdleTimeoutSeconds())))
-							.defaultIfEmpty(new SessionCeilings(duration, idle));
-				});
+		GroupMembership lastKnown = membership.lastKnownOnly();
+		return sessionLimitPolicies.findAll().collectList().flatMap(policies -> {
+			List<SessionLimitPolicy> matching = policies.stream().filter(
+					policy -> Selectors.restrictiveSubjectMatches(policy.identitySelector(), identity, membership))
+					.toList();
+			boolean unknownLimited = membership.restrictUnknown() && matching.stream().anyMatch(
+					policy -> !Selectors.restrictiveSubjectMatches(policy.identitySelector(), identity, lastKnown));
+			Integer duration = mostRestrictive(matching, SessionLimitPolicy::maxSessionSeconds);
+			Integer idle = mostRestrictive(matching, SessionLimitPolicy::idleTimeoutSeconds);
+			if (duration != null && idle != null) {
+				return Mono.just(new SessionCeilings(duration, idle, unknownLimited));
+			}
+			return operatorSettings.findSingleton()
+					.map(settings -> new SessionCeilings(
+							duration != null ? duration : positiveOrNull(settings.defaultMaxSessionSeconds()),
+							idle != null ? idle : positiveOrNull(settings.defaultIdleTimeoutSeconds()), unknownLimited))
+					.defaultIfEmpty(new SessionCeilings(duration, idle, unknownLimited));
+		});
 	}
 
 	private static Integer mostRestrictive(List<SessionLimitPolicy> policies,

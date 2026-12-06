@@ -6,6 +6,8 @@ import com.google.protobuf.ByteString;
 import io.grpc.ManagedChannel;
 import io.grpc.stub.StreamObserver;
 import io.netty.handler.ssl.SslContext;
+import io.sessionlayer.controlplane.auth.Secrets;
+import io.sessionlayer.controlplane.authz.GroupMembership;
 import io.sessionlayer.controlplane.breakglass.BreakglassCredentialService;
 import io.sessionlayer.controlplane.ca.CaSignerService;
 import io.sessionlayer.controlplane.ca.CertificateRequest;
@@ -45,13 +47,18 @@ import io.sessionlayer.controlplane.grpc.v1.ResolveBreakglassCodeRequest;
 import io.sessionlayer.controlplane.grpc.v1.ResolveUserCertRequest;
 import io.sessionlayer.controlplane.grpc.v1.ResolvedIdentity;
 import io.sessionlayer.controlplane.grpc.v1.StreamLocksRequest;
+import io.sessionlayer.controlplane.oidc.GroupsClaim;
 import io.sessionlayer.controlplane.oidc.OidcRpService;
 import io.sessionlayer.controlplane.support.StubIdp;
 import java.net.URI;
 import java.security.KeyPair;
 import java.security.interfaces.ECPublicKey;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -62,11 +69,13 @@ import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -87,6 +96,7 @@ import tools.jackson.databind.node.ObjectNode;
  * apply to every identity other ITs in this database authorize without a
  * snapshot.
  */
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 
 	private static final JsonNodeFactory JSON = JsonNodeFactory.instance;
@@ -94,6 +104,12 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 	private static final String SSH_IP = "10.90.0.7";
 	private static final String BROWSER_IP = "198.51.100.40";
 	private static final Duration FEED_TIMEOUT = Duration.ofSeconds(10);
+
+	// Each test token is issued a whole second after the previous one. A token's
+	// iat has one-second resolution and captures are strictly monotonic in it,
+	// so two sign-ins in the same second would make the second one a no-op; a
+	// real IdP does not issue a user two tokens a second apart.
+	private static final AtomicLong ISSUED = new AtomicLong();
 
 	private static final StubIdp IDP;
 	static {
@@ -107,10 +123,16 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 	@DynamicPropertySource
 	static void oidc(DynamicPropertyRegistry registry) {
 		registry.add("sessionlayer.oidc.enabled", () -> "true");
+		// This class needs its own context (its stub IdP's issuer is unique), and
+		// the test databases are shared: keep its pool small and close it after
+		// the class (@DirtiesContext) so the other contexts keep their connections.
+		registry.add("spring.r2dbc.pool.initial-size", () -> "1");
+		registry.add("spring.r2dbc.pool.max-size", () -> "4");
 		registry.add("sessionlayer.oidc.issuer", IDP::issuer);
 		registry.add("sessionlayer.oidc.client-id", () -> CLIENT_ID);
 		registry.add("sessionlayer.oidc.redirect-uri", () -> "https://cp.example.test:8443/v1/auth/callback");
 		registry.add("sessionlayer.locks.heartbeat-interval", () -> "PT0.2S");
+		registry.add("sessionlayer.locks.resync-interval", () -> "PT1S");
 	}
 
 	@Autowired
@@ -174,12 +196,26 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 		EnrolledGateway gateway = enroll("gw-grp-device-" + unique());
 		String identity = identity("dev");
 
-		// The Gateway starts the flow; the user signs in at the IdP and approves.
+		// The Gateway starts the flow. In the browser that entered the code the
+		// user signs in at the IdP (the groups are captured from that token), then
+		// explicitly approves on the confirmation page.
 		BeginDeviceFlowResponse begun = outerLeg(gateway)
 				.beginDeviceFlow(BeginDeviceFlowRequest.newBuilder().setSourceIp(SSH_IP).build());
 		DeviceFlow flow = deviceFlowService.pendingByUserCode(begun.getUserCode()).block();
-		OidcRpService.LoginResult login = signIn("device", flow.id(), identity, List.of(group));
-		deviceFlowService.approve(login.deviceFlowId(), login.identity(), BROWSER_IP).block();
+		String binding = "binding-" + UUID.randomUUID();
+		String authorizeUrl = oidcRpService.beginLogin("device", flow.id(), BROWSER_IP, Secrets.sha256Hex(binding))
+				.block();
+		Map<String, String> params = UriComponentsBuilder.fromUri(URI.create(authorizeUrl)).build().getQueryParams()
+				.toSingleValueMap();
+		String code = "code-" + UUID.randomUUID();
+		IDP.registerCode(code, subjectOf(identity), identity, List.of(group), CLIENT_ID, params.get("nonce"),
+				Instant.now().plusSeconds(300));
+		OidcRpService.LoginResult login = oidcRpService.handleCallback(code, params.get("state"), BROWSER_IP, binding)
+				.block();
+		String confirmToken = oidcRpService.issueConfirmation(login.loginId()).block();
+		OidcRpService.Confirmation confirmed = oidcRpService.consumeConfirmation(login.loginId(), confirmToken, binding)
+				.block();
+		deviceFlowService.approve(confirmed.deviceFlowId(), confirmed.identity(), BROWSER_IP).block();
 
 		// The Gateway learns the identity - and no groups - from the poll.
 		PollDeviceFlowResponse polled = outerLeg(gateway)
@@ -273,6 +309,104 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 		assertThat(captureSources(contractor)).containsExactly("web_login");
 	}
 
+	@Test
+	void aMalformedGroupsClaimMakesMembershipUnknown() {
+		String group = "ops-" + unique();
+		Scope scope = scope();
+		allow(scope, groupsSelector(group), "deploy");
+		EnrolledGateway gateway = enroll("gw-grp-malformed-" + unique());
+		String identity = identity("malformed");
+		signIn("web_login", null, identity, List.of(group));
+		assertThat(decision(gateway, identity, scope)).isEqualTo(Decision.DECISION_ALLOW);
+
+		// A claim the CP cannot read must not leave the previous assertion vouching.
+		signIn("web_login", null, identity, subjectOf(identity), Map.of(group, true), nextIssuedAt());
+
+		assertThat(snapshots.membership(identity, Instant.now()).block().status())
+				.isEqualTo(GroupMembership.Status.STALE);
+		assertThat(decision(gateway, identity, scope)).isEqualTo(Decision.DECISION_DENY);
+		assertThat(captureFailure(identity)).containsEntry("outcome", "failure")
+				.containsEntry("reason", "groups_claim_malformed").containsEntry("snapshot_invalidated", "true");
+	}
+
+	@Test
+	void aCaptureThatFailsInvalidatesTheOldSnapshot() throws Exception {
+		String group = "sre-" + unique();
+		String poison = "poison-" + unique();
+		Scope scope = scope();
+		allow(scope, groupsSelector(group), "deploy");
+		EnrolledGateway gateway = enroll("gw-grp-fail-" + unique());
+		String identity = identity("fail");
+		signIn("web_login", null, identity, List.of(group));
+		assertThat(decision(gateway, identity, scope)).isEqualTo(Decision.DECISION_ALLOW);
+
+		// The store refuses this one capture, as a full disk or a lost connection
+		// would; the sign-in still completes.
+		try (PoisonGroup ignored = poisonGroup(poison)) {
+			assertThat(signIn("web_login", null, identity, List.of(group, poison))).isNotNull();
+		}
+
+		assertThat(snapshots.membership(identity, Instant.now()).block().status())
+				.isEqualTo(GroupMembership.Status.STALE);
+		assertThat(decision(gateway, identity, scope)).isEqualTo(Decision.DECISION_DENY);
+		assertThat(captureFailure(identity)).containsEntry("reason", "capture_error")
+				.containsEntry("snapshot_invalidated", "true");
+	}
+
+	@Test
+	void aControlCharacterInAGroupNameDropsThatNameNotTheCapture() {
+		String group = "sre-" + unique();
+		Scope scope = scope();
+		allow(scope, groupsSelector(group), "deploy");
+		EnrolledGateway gateway = enroll("gw-grp-nul-" + unique());
+		String identity = identity("nul");
+		signIn("web_login", null, identity, List.of(group));
+		assertThat(decision(gateway, identity, scope)).isEqualTo(Decision.DECISION_ALLOW);
+
+		// Removed from the group; the new token also carries a name with a NUL.
+		signIn("web_login", null, identity, List.of("staff", "x\u0000y"));
+
+		assertThat(snapshots.membership(identity, Instant.now()).block().restrictiveGroups()).containsExactly("staff");
+		assertThat(decision(gateway, identity, scope)).isEqualTo(Decision.DECISION_DENY);
+	}
+
+	@Test
+	void aDifferentIdpSubjectCannotTakeOverAFreshSnapshot() {
+		String group = "dba-" + unique();
+		Scope scope = scope();
+		allow(scope, groupsSelector(group), "deploy");
+		EnrolledGateway gateway = enroll("gw-grp-sub-" + unique());
+		String identity = identity("reused");
+		signIn("web_login", null, identity, List.of(group));
+		assertThat(decision(gateway, identity, scope)).isEqualTo(Decision.DECISION_ALLOW);
+
+		// Another IdP subject resolves to the same identity while the snapshot is
+		// fresh: neither inherits nor overwrites, and nobody is vouched for.
+		signIn("web_login", null, identity, "other-subject-" + unique(), List.of("staff"), nextIssuedAt());
+
+		GroupMembership membership = snapshots.membership(identity, Instant.now()).block();
+		assertThat(membership.status()).isEqualTo(GroupMembership.Status.STALE);
+		assertThat(membership.restrictiveGroups()).containsExactly(group);
+		assertThat(decision(gateway, identity, scope)).isEqualTo(Decision.DECISION_DENY);
+		assertThat(captureFailure(identity)).containsEntry("outcome", "denied").containsEntry("reason",
+				"subject_mismatch");
+
+		// The rightful subject signing in again restores the snapshot.
+		signIn("web_login", null, identity, List.of(group));
+		assertThat(decision(gateway, identity, scope)).isEqualTo(Decision.DECISION_ALLOW);
+	}
+
+	@Test
+	void theCallbackRecordsWhenTheIdpAssertedTheGroups() {
+		String identity = identity("iat");
+		Instant issuedAt = Instant.now().minus(Duration.ofHours(2)).truncatedTo(ChronoUnit.SECONDS);
+		signIn("web_login", null, identity, subjectOf(identity), List.of("sre"), issuedAt);
+
+		GroupMembership membership = snapshots.membership(identity, Instant.now()).block();
+		assertThat(membership.assertedAt()).isEqualTo(issuedAt);
+		assertThat(membership.status()).isEqualTo(GroupMembership.Status.FRESH);
+	}
+
 	// Fresh / stale / missing x allow / deny / lock / limit.
 
 	@Test
@@ -355,6 +489,12 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 				assertThat(decision(gateway, identity, scope)).as("first session of %s", identity)
 						.isEqualTo(Decision.DECISION_ALLOW);
 			}
+			// An allow records when a limit policy selected the identity only because
+			// its membership is unknown.
+			assertThat(decisionAudit(cast.missing())).containsEntry("group_membership_unknown_limit", "true");
+			assertThat(decisionAudit(cast.staleNonMember())).containsEntry("group_membership_unknown_limit", "true");
+			assertThat(decisionAudit(cast.freshMember())).doesNotContainKey("group_membership_unknown_limit");
+			assertThat(decisionAudit(cast.freshNonMember())).doesNotContainKey("group_membership_unknown_limit");
 			assertThat(decision(gateway, cast.freshMember(), scope)).isEqualTo(Decision.DECISION_DENY);
 			assertThat(decisionAudit(cast.freshMember())).containsEntry("reason", "CONCURRENT_SESSION_LIMIT")
 					.doesNotContainKey("group_membership_unknown_deny");
@@ -407,9 +547,10 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 	void capturesAreMonotonicAndAudited() {
 		String identity = identity("mono");
 		Instant now = Instant.now();
-		assertThat(snapshots.observeBearer(identity, List.of("a"), now.minusSeconds(3600), "sub-1").block()).isTrue();
-		assertThat(snapshots.observeBearer(identity, List.of("b"), now.minusSeconds(7200), "sub-1").block())
-				.as("an older token never rolls membership back").isFalse();
+		assertThat(snapshots.observeBearer(identity, GroupsClaim.asserted(List.of("a")), now.minusSeconds(3600),
+				subjectOf(identity)).block()).isTrue();
+		assertThat(snapshots.observeBearer(identity, GroupsClaim.asserted(List.of("b")), now.minusSeconds(7200),
+				subjectOf(identity)).block()).as("an older token never rolls membership back").isFalse();
 		assertThat(snapshots.membership(identity, Instant.now()).block().restrictiveGroups()).containsExactly("a");
 
 		signIn("web_login", null, identity, List.of("c"));
@@ -469,6 +610,97 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 		}
 	}
 
+	@Test
+	void aSnapshotGoingStaleReachesTheFeedAtTheNextResync() {
+		String lockedGroup = "frozen-" + unique();
+		Scope scope = scope();
+		EnrolledGateway gateway = enroll("gw-grp-stale-" + unique());
+		String alice = identity("alice");
+		signIn("web_login", null, alice, List.of("staff-" + unique()));
+		allow(scope, identitiesSelector(alice), "deploy");
+		assertThat(decision(gateway, alice, scope)).isEqualTo(Decision.DECISION_ALLOW);
+
+		try (FeedStream feed = openFeed(gateway)) {
+			feed.await(LockEvent::hasSnapshot);
+			AccessLock lock = lock(groupsSelector(lockedGroup));
+			lockFeedHub.publishAdded(lock);
+			Lock added = feed.await(e -> e.hasAdded() && e.getAdded().getLockId().equals(lock.id().toString()))
+					.getAdded();
+			assertThat(added.getTarget().getIdentitiesList()).doesNotContain(alice);
+
+			// Alice's assertion ages past the TTL while nobody signs in, so no capture
+			// re-sends the lock. The periodic resync re-expands it and names her, and
+			// the Gateway tears her open session down.
+			db.sql("UPDATE runtime.identity_group_snapshot SET asserted_at = asserted_at - interval '13 hours' "
+					+ "WHERE identity = :identity").bind("identity", alice).fetch().rowsUpdated().block();
+			feed.await(e -> e.hasSnapshot()
+					&& e.getSnapshot().getLocksList().stream().anyMatch(l -> l.getLockId().equals(lock.id().toString())
+							&& l.getTarget().getIdentitiesList().contains(alice)));
+		}
+	}
+
+	@Test
+	void aGatewayCannotPushIdentitiesIntoAnotherGatewaysGroupLocks() {
+		Scope scope = scope();
+		allow(scope, JSON.objectNode().put("all", true), "guest");
+		EnrolledGateway rogue = enroll("gw-grp-rogue-" + unique());
+		EnrolledGateway honest = enroll("gw-grp-honest-" + unique());
+		List<String> ghosts = new ArrayList<>();
+		for (int i = 0; i < 3; i++) {
+			String ghost = identity("ghost" + i);
+			ghosts.add(ghost);
+			assertThat(authorize(rogue, ghost, List.of(), scope.nodeName(), "guest").getDecision())
+					.isEqualTo(Decision.DECISION_ALLOW);
+		}
+
+		try (FeedStream feed = openFeed(honest)) {
+			feed.await(LockEvent::hasSnapshot);
+			AccessLock lock = lock(groupsSelector("interns-" + unique()));
+			lockFeedHub.publishAdded(lock);
+			Lock added = feed.await(e -> e.hasAdded() && e.getAdded().getLockId().equals(lock.id().toString()))
+					.getAdded();
+			assertThat(added.getTarget().getIdentitiesList()).doesNotContainAnyElementsOf(ghosts);
+			assertThat(added.getTarget().getAll()).isFalse();
+		}
+		// The sessions are the rogue Gateway's own, so its own feed still names them.
+		try (FeedStream own = openFeed(rogue)) {
+			Lock inSnapshot = own.await(LockEvent::hasSnapshot).getSnapshot().getLocksList().stream()
+					.filter(l -> l.getTarget().getGroupsCount() > 0).findFirst().orElseThrow();
+			assertThat(inSnapshot.getTarget().getIdentitiesList()).containsAll(ghosts);
+		}
+	}
+
+	@Test
+	void aGroupLockSparesABreakGlassSessionForUnknownMembershipOnly() {
+		String lockedGroup = "frozen-" + unique();
+		Scope scope = scope();
+		EnrolledGateway gateway = enroll("gw-grp-bgfeed-" + unique());
+		String principal = "bg" + unique().substring(0, 6);
+		String mixed = identity("bg-mixed");
+		String standingOnly = identity("standing-only");
+		String knownMember = identity("bg-known");
+		signIn("web_login", null, knownMember, List.of(lockedGroup));
+		allow(scope, identitiesSelector(mixed, standingOnly), "deploy");
+		assertThat(decision(gateway, mixed, scope)).isEqualTo(Decision.DECISION_ALLOW);
+		assertThat(decision(gateway, standingOnly, scope)).isEqualTo(Decision.DECISION_ALLOW);
+		assertThat(breakglass(gateway, mixed, principal, scope, "10.90.1.8").getDecision())
+				.isEqualTo(Decision.DECISION_ALLOW);
+		assertThat(breakglass(gateway, knownMember, principal, scope, "10.90.1.8").getDecision())
+				.isEqualTo(Decision.DECISION_ALLOW);
+
+		try (FeedStream feed = openFeed(gateway)) {
+			feed.await(LockEvent::hasSnapshot);
+			AccessLock lock = lock(groupsSelector(lockedGroup));
+			lockFeedHub.publishAdded(lock);
+			Lock added = feed.await(e -> e.hasAdded() && e.getAdded().getLockId().equals(lock.id().toString()))
+					.getAdded();
+			// Unknown membership alone: the standing-only identity is named, the one
+			// holding a break-glass session is not (naming it would end that session
+			// too). A last-known member is named, break-glass or not.
+			assertThat(added.getTarget().getIdentitiesList()).contains(standingOnly, knownMember).doesNotContain(mixed);
+		}
+	}
+
 	// Fixtures.
 
 	/** One node with its own label, so rules scoped to it touch no other test. */
@@ -513,17 +745,34 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 
 	// A snapshot asserted 13 hours ago: past the 12h default TTL.
 	private void staleSnapshot(String identity, String group) {
-		assertThat(snapshots
-				.observeBearer(identity, List.of(group), Instant.now().minus(Duration.ofHours(13)), "sub-" + unique())
-				.block()).isTrue();
+		assertThat(snapshots.observeBearer(identity, GroupsClaim.asserted(List.of(group)),
+				Instant.now().minus(Duration.ofHours(13)), subjectOf(identity)).block()).isTrue();
 	}
 
 	private OidcRpService.LoginResult signIn(String purpose, UUID deviceFlowId, String identity, List<String> groups) {
+		return signIn(purpose, deviceFlowId, identity, subjectOf(identity), groups, nextIssuedAt());
+	}
+
+	private static Instant nextIssuedAt() {
+		return Instant.now().minusSeconds(600).plusSeconds(ISSUED.incrementAndGet());
+	}
+
+	// The IdP subject behind an identity: stable, as a real IdP's is.
+	private static String subjectOf(String identity) {
+		return "sub-" + identity;
+	}
+
+	/**
+	 * A sign-in whose token has this subject, groups claim (any shape; null omits
+	 * it) and iat.
+	 */
+	private OidcRpService.LoginResult signIn(String purpose, UUID deviceFlowId, String identity, String subject,
+			Object groupsClaim, Instant issuedAt) {
 		String authorizeUrl = oidcRpService.beginLogin(purpose, deviceFlowId, BROWSER_IP).block();
 		Map<String, String> params = UriComponentsBuilder.fromUri(URI.create(authorizeUrl)).build().getQueryParams()
 				.toSingleValueMap();
 		String code = "code-" + UUID.randomUUID();
-		IDP.registerCode(code, "sub-" + unique(), identity, groups, CLIENT_ID, params.get("nonce"),
+		IDP.registerCode(code, subject, identity, groupsClaim, CLIENT_ID, params.get("nonce"), issuedAt,
 				Instant.now().plusSeconds(300));
 		return oidcRpService.handleCallback(code, params.get("state"), BROWSER_IP).block();
 	}
@@ -593,6 +842,47 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 				.bind("identity", identity).map(row -> row.get("source", String.class)).all().collectList().block();
 	}
 
+	private Map<String, String> captureFailure(String identity) {
+		Map<String, String> detail = auditDetail(
+				"SELECT detail::text AS d FROM runtime.audit_event WHERE action = 'groups.snapshot.capture' "
+						+ "AND subject = :identity AND outcome <> 'success' ORDER BY seq DESC LIMIT 1",
+				identity);
+		String outcome = db
+				.sql("SELECT outcome FROM runtime.audit_event WHERE action = 'groups.snapshot.capture' "
+						+ "AND subject = :identity AND outcome <> 'success' ORDER BY seq DESC LIMIT 1")
+				.bind("identity", identity).map(row -> row.get("outcome", String.class)).one().block();
+		Map<String, String> out = new TreeMap<>(detail);
+		out.put("outcome", outcome);
+		return out;
+	}
+
+	/**
+	 * Makes the store refuse any snapshot write that carries {@code group}, as an
+	 * outage would. Installed as the schema owner, since the runtime role has no
+	 * DDL; removed on close.
+	 */
+	private static PoisonGroup poisonGroup(String group) throws SQLException {
+		String function = "w109_poison_" + group.replace('-', '_');
+		try (Connection owner = POSTGRES.createConnection(""); Statement sql = owner.createStatement()) {
+			sql.execute("CREATE FUNCTION runtime." + function + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+					+ "IF '" + group + "' = ANY(NEW.groups) THEN RAISE EXCEPTION 'simulated storage failure'; "
+					+ "END IF; RETURN NEW; END $$");
+			sql.execute("CREATE TRIGGER " + function + " BEFORE INSERT OR UPDATE ON runtime.identity_group_snapshot "
+					+ "FOR EACH ROW EXECUTE FUNCTION runtime." + function + "()");
+		}
+		return new PoisonGroup(function);
+	}
+
+	private record PoisonGroup(String function) implements AutoCloseable {
+		@Override
+		public void close() throws SQLException {
+			try (Connection owner = POSTGRES.createConnection(""); Statement sql = owner.createStatement()) {
+				sql.execute("DROP TRIGGER " + function + " ON runtime.identity_group_snapshot");
+				sql.execute("DROP FUNCTION runtime." + function + "()");
+			}
+		}
+	}
+
 	private Map<String, String> decisionAudit(String identity) {
 		return auditDetail("SELECT detail::text AS d FROM runtime.audit_event WHERE action = 'authz.decision' "
 				+ "AND subject = :identity ORDER BY seq DESC LIMIT 1", identity);
@@ -632,16 +922,23 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 	}
 
 	private AuthorizeResponse breakglass(EnrolledGateway gateway, String identity, String principal, Scope scope) {
+		return breakglass(gateway, identity, principal, scope, SSH_IP);
+	}
+
+	// Offline-code resolution is rate-limited per source address, so a test that
+	// needs many break-glass connects spreads them over its own address.
+	private AuthorizeResponse breakglass(EnrolledGateway gateway, String identity, String principal, Scope scope,
+			String sourceIp) {
 		String code = breakglassCredentials
 				.issueOfflineCodes(identity, List.of(principal), null, null, 1, null, "admin").block().rawCodes()
 				.get(0);
 		String nodeId = nodes.findByName(scope.nodeName()).block().id().toString();
 		var resolution = outerLeg(gateway).resolveBreakglassCode(
-				ResolveBreakglassCodeRequest.newBuilder().setCode(code).setSourceIp(SSH_IP).setNodeId(nodeId).build())
+				ResolveBreakglassCodeRequest.newBuilder().setCode(code).setSourceIp(sourceIp).setNodeId(nodeId).build())
 				.getResolution();
 		assertThat(resolution.getIdentity().getResolved()).isTrue();
 		AuthorizeRequest request = AuthorizeRequest.newBuilder().setIdentity(identity).setNodeId(nodeId)
-				.setRequestedPrincipal(principal).setSourceIp(SSH_IP).setSessionId(UUID.randomUUID().toString())
+				.setRequestedPrincipal(principal).setSourceIp(sourceIp).setSessionId(UUID.randomUUID().toString())
 				.setBreakglassToken(resolution.getBreakglassToken()).build();
 		return call(gateway, channel -> AuthorizationGrpc.newBlockingStub(channel).authorize(request));
 	}

@@ -21,7 +21,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * whose assertion is missing escapes them. Allow rules never select on unknown
  * membership under either policy.</li>
  * <li><b>max-lock-expansion</b> - the most identities the CP names in one group
- * lock on the lock feed. Past it the lock goes out fleet-wide ({@code all}),
+ * lock on one Gateway's lock feed (only that Gateway's live sessions count).
+ * Past it the lock goes to that Gateway for all its sessions ({@code all}),
  * because a partial list would leave members' live sessions running. Default
  * 10000.</li>
  * </ul>

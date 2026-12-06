@@ -10,10 +10,16 @@ package io.sessionlayer.controlplane.groups;
  */
 public enum GroupSnapshotSource {
 
-	/** The ID token from the sign-in that approved an SSH device-flow login. */
+	/**
+	 * The ID token from the sign-in on the device-flow verification page, captured
+	 * when the IdP returns, before the user approves or denies.
+	 */
 	DEVICE_FLOW("device_flow"),
 
-	/** The ID token from a plain sign-in on the Control Plane's own login page. */
+	/**
+	 * The ID token from a plain sign-in on the Control Plane's own pages. No page
+	 * offers one in this release; the value is kept for the column and contract.
+	 */
 	WEB_LOGIN("web_login"),
 
 	/** A bearer token on the REST API, as the Dashboard sends after its sign-in. */

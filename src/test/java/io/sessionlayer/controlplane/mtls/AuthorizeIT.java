@@ -43,6 +43,7 @@ import io.sessionlayer.controlplane.grpc.v1.DecisionContext;
 import io.sessionlayer.controlplane.grpc.v1.HostVerification;
 import io.sessionlayer.controlplane.grpc.v1.NodeConnection;
 import io.sessionlayer.controlplane.grpc.v1.SignSessionCertificateResponse;
+import io.sessionlayer.controlplane.oidc.GroupsClaim;
 import java.security.KeyPair;
 import java.security.interfaces.ECPublicKey;
 import java.time.Instant;
@@ -384,8 +385,8 @@ class AuthorizeIT extends AbstractMtlsIT {
 		EnrolledGateway gateway = enroll("gw-ctx-" + unique());
 		UUID sessionId = UUID.randomUUID();
 
-		groupSnapshots.capture(identity, List.of("oncall", "admins"), Instant.now(), GroupSnapshotSource.WEB_LOGIN,
-				"sub-" + identity).block();
+		groupSnapshots.capture(identity, GroupsClaim.asserted(List.of("oncall", "admins")), Instant.now(),
+				GroupSnapshotSource.WEB_LOGIN, "sub-" + identity).block();
 
 		// The signed groups are the CP's snapshot; the Gateway's are ignored.
 		AuthorizeRequest request = AuthorizeRequest.newBuilder().setIdentity(identity).setNodeId(nodeId.toString())

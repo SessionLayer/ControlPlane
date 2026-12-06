@@ -25,8 +25,8 @@ class PolicyEnginePropertyTest {
 	private final PolicyEngine engine = new DenyOverridesPolicyEngine();
 
 	private static final Instant NOW = Instant.parse("2026-07-11T00:00:00Z");
-	private static final AuthorizationRequest ALICE = new AuthorizationRequest("alice", List.of(), UUID.randomUUID(),
-			Map.of(), "10.0.0.1", null);
+	private static final AuthorizationRequest ALICE = new AuthorizationRequest("alice",
+			GroupMembership.known(List.of()), UUID.randomUUID(), Map.of(), "10.0.0.1", null);
 
 	private static final List<DpRule> ALLOW_POOL = List.of(
 			AuthzFixtures.allow("p1", AuthzFixtures.identity("alice"), List.of("deploy"), List.of("shell")),
@@ -78,8 +78,8 @@ class PolicyEnginePropertyTest {
 
 	@Property
 	void unselectedIdentityIsDefaultDenied(@ForAll("allowSubsets") List<DpRule> allows) {
-		AuthorizationRequest nobody = new AuthorizationRequest("nobody", List.of(), UUID.randomUUID(), Map.of(),
-				"10.0.0.1", null);
+		AuthorizationRequest nobody = new AuthorizationRequest("nobody", GroupMembership.known(List.of()),
+				UUID.randomUUID(), Map.of(), "10.0.0.1", null);
 		assertThat(engine.evaluate(nobody, allows, List.of(), NOW).allowed()).isFalse();
 	}
 

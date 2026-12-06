@@ -170,8 +170,8 @@ class DenyOverridesPolicyEngineTest {
 	void lockCanTargetAGroup() {
 		DpRule allow = AuthzFixtures.allow("a", AuthzFixtures.groups("admins"), List.of("deploy"), List.of("shell"));
 		AccessLock lock = AuthzFixtures.lock(AuthzFixtures.lockGroup("admins"));
-		AuthorizationRequest request = new AuthorizationRequest("bob", List.of("admins"), java.util.UUID.randomUUID(),
-				Map.of(), "10.0.0.1", "deploy");
+		AuthorizationRequest request = new AuthorizationRequest("bob", GroupMembership.known(List.of("admins")),
+				java.util.UUID.randomUUID(), Map.of(), "10.0.0.1", "deploy");
 		assertThat(engine.evaluate(request, List.of(allow), List.of(lock), AuthzFixtures.now()).reason())
 				.isEqualTo(DataPlaneDecision.Reason.LOCKED);
 	}

@@ -17,6 +17,7 @@ import io.sessionlayer.controlplane.grpc.v1.AuthorizeRequest;
 import io.sessionlayer.controlplane.grpc.v1.AuthorizeResponse;
 import io.sessionlayer.controlplane.grpc.v1.Decision;
 import io.sessionlayer.controlplane.grpc.v1.DecisionContext;
+import io.sessionlayer.controlplane.oidc.GroupsClaim;
 import io.sessionlayer.controlplane.oidc.IdTokenValidator;
 import io.sessionlayer.controlplane.oidc.IdpJwtDecoder;
 import io.sessionlayer.controlplane.oidc.OidcProperties;
@@ -63,8 +64,8 @@ class OidcGroupToLoginAuthorizeIT extends AbstractMtlsIT {
 		assertThat(deny.getDecision()).isEqualTo(Decision.DECISION_DENY);
 		assertThat(deny.getSessionToken()).isEmpty();
 
-		snapshots.capture(resolved.identity(), resolved.groups(), Instant.now(), GroupSnapshotSource.WEB_LOGIN,
-				resolved.subject()).block();
+		snapshots.capture(resolved.identity(), GroupsClaim.asserted(resolved.groups()), Instant.now(),
+				GroupSnapshotSource.WEB_LOGIN, resolved.subject()).block();
 
 		AuthorizeResponse allow = authorize(gateway, resolved.identity(), List.of(), node.name(), login);
 		assertThat(allow.getDecision()).isEqualTo(Decision.DECISION_ALLOW);

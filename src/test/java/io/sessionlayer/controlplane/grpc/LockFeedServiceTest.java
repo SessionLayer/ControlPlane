@@ -11,6 +11,7 @@ import io.sessionlayer.controlplane.authz.LockFeedProperties;
 import io.sessionlayer.controlplane.data.runtime.AccessLock;
 import io.sessionlayer.controlplane.data.runtime.AccessLockRepository;
 import io.sessionlayer.controlplane.data.runtime.GatewayIdentityRepository;
+import io.sessionlayer.controlplane.groups.GroupLockExpansion;
 import io.sessionlayer.controlplane.grpc.v1.Lock;
 import io.sessionlayer.controlplane.grpc.v1.LockEvent;
 import io.sessionlayer.controlplane.mtls.MtlsProperties;
@@ -50,7 +51,10 @@ class LockFeedServiceTest {
 		MtlsProperties mtls = new MtlsProperties();
 		mtls.setRpcTimeout(RPC_TIMEOUT);
 		hub = new LockFeedHub(locks, properties);
-		service = new LockFeedService(hub, properties, mtls, mock(GatewayIdentityRepository.class));
+		// lockStream() is what is tested here; the per-Gateway group-lock expansion
+		// sits after it, in streamLocks(), and is covered by its own tests.
+		service = new LockFeedService(hub, properties, mtls, mock(GatewayIdentityRepository.class),
+				mock(GroupLockExpansion.class));
 	}
 
 	@Test

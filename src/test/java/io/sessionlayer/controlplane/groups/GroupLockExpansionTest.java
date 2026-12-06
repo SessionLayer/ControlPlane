@@ -12,11 +12,13 @@ import io.sessionlayer.controlplane.grpc.v1.LockTarget;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class GroupLockExpansionTest {
 
 	private static final Instant ASSERTED = Instant.parse("2026-12-06T08:00:00Z");
+	private static final UUID GATEWAY = UUID.fromString("0195b2f0-3c6a-7000-8000-000000000001");
 
 	private final GroupSnapshotProperties properties = new GroupSnapshotProperties();
 	// No database: these tests exercise the pure expansion and the paths that must
@@ -57,7 +59,7 @@ class GroupLockExpansionTest {
 	}
 
 	@Test
-	void overTheExpansionCapTheLockGoesOutFleetWide() {
+	void overTheExpansionCapTheLockCoversEveryoneOnThatGateway() {
 		properties.setMaxLockExpansion(2);
 		List<GroupLockExpansion.LiveMember> live = List.of(member("a@corp", missing(true)),
 				member("b@corp", missing(true)), member("c@corp", missing(true)));
@@ -78,16 +80,16 @@ class GroupLockExpansionTest {
 	void eventsWithNoGroupLockPassThroughWithoutAnyRead() {
 		LockEvent heartbeat = LockEvent.newBuilder().setHeartbeat(Heartbeat.newBuilder().setSentAtEpochSeconds(1))
 				.build();
-		assertThat(expansion.expand(heartbeat).block()).isSameAs(heartbeat);
+		assertThat(expansion.expand(heartbeat, GATEWAY).block()).isSameAs(heartbeat);
 
 		LockEvent snapshot = LockEvent.newBuilder()
 				.setSnapshot(LockSnapshot.newBuilder().addLocks(
 						Lock.newBuilder().setLockId("l-2").setTarget(LockTarget.newBuilder().addIdentities("alice"))))
 				.build();
-		assertThat(expansion.expand(snapshot).block()).isSameAs(snapshot);
+		assertThat(expansion.expand(snapshot, GATEWAY).block()).isSameAs(snapshot);
 
 		LockEvent removed = LockEvent.newBuilder().setRemoved(LockRemoval.newBuilder().setLockId("l-3")).build();
-		assertThat(expansion.expand(removed).block()).isSameAs(removed);
+		assertThat(expansion.expand(removed, GATEWAY).block()).isSameAs(removed);
 	}
 
 	private static Lock groupLock(String group) {

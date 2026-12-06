@@ -1,6 +1,5 @@
 package io.sessionlayer.controlplane.authz;
 
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -20,17 +19,6 @@ public record AuthorizationRequest(String identity, GroupMembership membership, 
 				? new GroupMembership(GroupMembership.Status.MISSING, Set.of(), null, null, true)
 				: membership;
 		nodeLabels = (nodeLabels == null) ? Map.of() : Map.copyOf(nodeLabels);
-	}
-
-	/** A request whose groups are already known and fresh. */
-	public AuthorizationRequest(String identity, List<String> groups, UUID nodeId, Map<String, String> nodeLabels,
-			String sourceIp, String requestedPrincipal) {
-		this(identity, GroupMembership.known(groups), nodeId, nodeLabels, sourceIp, requestedPrincipal);
-	}
-
-	/** The groups an allow may select on (fresh membership only). */
-	public List<String> groups() {
-		return List.copyOf(membership.allowGroups());
 	}
 
 	public AuthorizationRequest withMembership(GroupMembership replacement) {

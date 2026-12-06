@@ -1,5 +1,6 @@
 package io.sessionlayer.controlplane.oidc;
 
+import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.audit.AuditEventStore.AuditRecord;
@@ -158,9 +159,8 @@ public class OidcRpService {
 				.one().switchIfEmpty(Mono.error(new IdTokenValidator.InvalidIdToken("unknown/expired/replayed state")))
 				.flatMap(consumed -> requireBinding(consumed, bindingSecret).then(metadata.discovery())
 						.flatMap(discovery -> client.exchangeCode(discovery, code, derivation.verifier(state)))
-						.flatMap(idToken -> idTokenValidator.validate(idToken, derivation.nonce(state))
-								.flatMap(resolved -> captureGroups(idToken, resolved, consumed.purpose())
-										.thenReturn(resolved)))
+						.flatMap(idToken -> idTokenValidator.validate(idToken, derivation.nonce(state)).flatMap(
+								resolved -> captureGroups(idToken, resolved, consumed.purpose()).thenReturn(resolved)))
 						.flatMap(resolved -> finish(consumed, resolved.identity(), "completed")
 								.thenReturn(new LoginResult(consumed.id(), resolved.identity(), resolved.groups(),
 										consumed.purpose(), consumed.deviceFlowId(), browserSourceIp, true))
@@ -202,28 +202,26 @@ public class OidcRpService {
 				: err.getClass().getSimpleName();
 	}
 
-	// The token was issued moments ago by the code exchange, so its assertion
-	// time is now. The capture never fails the sign-in. A token without the
-	// groups claim asserts nothing: the browser carries the authorize request,
-	// so a user can drop the groups scope, and reading that as "no groups"
-	// would let them shed a denied group.
+	// The capture never fails the sign-in. The token was validated just above,
+	// so reading its claim set here decides nothing about trust, only what the
+	// IdP asserted: the groups claim (absent asserts nothing, malformed makes
+	// membership unknown) and when it asserted them (iat).
 	private Mono<Boolean> captureGroups(String idToken, ResolvedIdentity resolved, String purpose) {
 		GroupSnapshotSource source = "device".equals(purpose)
 				? GroupSnapshotSource.DEVICE_FLOW
 				: GroupSnapshotSource.WEB_LOGIN;
-		List<String> groups = groupsClaimPresent(idToken) ? resolved.groups() : null;
-		return groupSnapshots.capture(resolved.identity(), groups, Instant.now(), source, resolved.subject());
-	}
-
-	// Only reached for a token the validator has just accepted, so this reads
-	// the claim set of a verified token and decides nothing beyond whether the
-	// claim is there.
-	private boolean groupsClaimPresent(String idToken) {
+		JWTClaimsSet claims;
 		try {
-			return SignedJWT.parse(idToken).getJWTClaimsSet().getClaim(properties.getGroupsClaim()) != null;
+			claims = SignedJWT.parse(idToken).getJWTClaimsSet();
 		} catch (ParseException unparseable) {
-			return false;
+			return groupSnapshots.capture(resolved.identity(), GroupsClaim.malformed(), Instant.now(), source,
+					resolved.subject());
 		}
+		// The code exchange issued this token moments ago, so a missing iat is
+		// read as now.
+		Instant issuedAt = claims.getIssueTime() == null ? Instant.now() : claims.getIssueTime().toInstant();
+		return groupSnapshots.capture(resolved.identity(), idTokenValidator.groupsClaim(claims.getClaims()), issuedAt,
+				source, resolved.subject());
 	}
 
 	private Mono<Long> finish(Consumed consumed, String identity, String status) {
