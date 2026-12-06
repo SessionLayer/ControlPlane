@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.support.TestImages;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
@@ -29,7 +30,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 class ControlPlaneSmokeIT {
 
 	@Container
-	static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
+	static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(TestImages.POSTGRES)
 			.withDatabaseName("sessionlayer").withUsername("sessionlayer").withPassword("sessionlayer");
 
 	@DynamicPropertySource

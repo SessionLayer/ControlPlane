@@ -2,7 +2,10 @@
 # Inject the CA public key at runtime with -e TRUSTED_USER_CA="<openssh public
 # key line>" (or bind-mount /etc/ssh/trusted_user_ca.pub). The presented user
 # cert must carry a principal matching the login user (deploy|dba).
-FROM debian:13-slim
+
+# debian:13-slim, pinned by digest. Testcontainers pre-pulls this base and
+# cannot parse a reference that carries both a tag and a digest.
+FROM debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
