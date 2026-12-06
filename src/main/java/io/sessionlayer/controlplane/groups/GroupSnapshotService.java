@@ -6,6 +6,7 @@ import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.audit.AuditEventStore.AuditRecord;
 import io.sessionlayer.controlplane.authz.GroupMembership;
 import io.sessionlayer.controlplane.authz.GroupMembershipSource;
+import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.data.config.ServiceAccountRepository;
 import io.sessionlayer.controlplane.data.runtime.AccessLockRepository;
@@ -134,6 +135,7 @@ public class GroupSnapshotService implements GroupMembershipSource {
 	private final ServiceAccountRepository serviceAccounts;
 	private final AccessLockRepository accessLocks;
 	private final LockFeedHub lockFeedHub;
+	private final IdentityMatching identities;
 	private final GroupSnapshotProperties properties;
 	private final MeterRegistry meters;
 
@@ -152,7 +154,7 @@ public class GroupSnapshotService implements GroupMembershipSource {
 
 	public GroupSnapshotService(DatabaseClient db, TransactionalOperator tx, AuditEventStore audit,
 			ServiceAccountRepository serviceAccounts, AccessLockRepository accessLocks, LockFeedHub lockFeedHub,
-			GroupSnapshotProperties properties, MeterRegistry meters) {
+			GroupSnapshotProperties properties, MeterRegistry meters, IdentityMatching identities) {
 		this.db = db;
 		this.tx = tx;
 		this.audit = audit;
@@ -161,6 +163,7 @@ public class GroupSnapshotService implements GroupMembershipSource {
 		this.lockFeedHub = lockFeedHub;
 		this.properties = properties;
 		this.meters = meters;
+		this.identities = identities;
 	}
 
 	@Override
@@ -245,7 +248,9 @@ public class GroupSnapshotService implements GroupMembershipSource {
 			where.add("identity > :after");
 		}
 		if (byIdentity) {
-			where.add("identity = :identity");
+			// The spelling typed and the stored canonical one, as the session and lease
+			// filters match.
+			where.add("identity = ANY(:identities)");
 		}
 		if (fresh != null) {
 			where.add(fresh ? FRESH_ONLY : STALE_ONLY);
@@ -258,7 +263,7 @@ public class GroupSnapshotService implements GroupMembershipSource {
 			spec = spec.bind("after", after);
 		}
 		if (byIdentity) {
-			spec = spec.bind("identity", identity);
+			spec = spec.bind("identities", identities.spellings(identity).toArray(String[]::new));
 		}
 		if (fresh != null) {
 			spec = spec.bind("staleBefore", at.minus(properties.getSnapshotTtl()));
