@@ -26,13 +26,14 @@ import org.springframework.stereotype.Component;
 public class StateDerivation {
 
 	private static final String KEY_INFO = "sessionlayer/oidc-state-derivation/v1";
+	static final int MIN_KEY_BYTES = 32;
 
 	private final byte[] key;
 
 	public StateDerivation(OidcProperties properties, KekProvider kekProvider) {
 		String configured = properties.getStateHmacKey();
 		if (configured != null && !configured.isBlank()) {
-			this.key = Base64.getDecoder().decode(configured.trim());
+			this.key = decodeConfiguredKey(configured);
 		} else {
 			Kek kek = kekProvider.newKek();
 			try {
@@ -41,6 +42,28 @@ public class StateDerivation {
 				kek.destroy();
 			}
 		}
+	}
+
+	/**
+	 * A configured key must be at least {@value #MIN_KEY_BYTES} bytes. Every
+	 * authorization request URL carries a state and the nonce HMAC'd from it, so
+	 * one observed URL is enough to brute-force a short key offline, and with it
+	 * the PKCE verifier of every later sign-in.
+	 */
+	static byte[] decodeConfiguredKey(String configured) {
+		byte[] decoded;
+		try {
+			decoded = Base64.getDecoder().decode(configured.trim());
+		} catch (IllegalArgumentException notBase64) {
+			throw new IllegalStateException("sessionlayer.oidc.state-hmac-key is not base64; leave it unset to"
+					+ " derive the key from the KEK, or set " + MIN_KEY_BYTES + " random bytes, base64-encoded");
+		}
+		if (decoded.length < MIN_KEY_BYTES) {
+			throw new IllegalStateException("sessionlayer.oidc.state-hmac-key decodes to " + decoded.length
+					+ " bytes; it must be at least " + MIN_KEY_BYTES + " random bytes (head -c 32 /dev/urandom |"
+					+ " base64), or unset to derive the key from the KEK");
+		}
+		return decoded;
 	}
 
 	public String verifier(String state) {
