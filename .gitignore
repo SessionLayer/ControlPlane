@@ -30,3 +30,6 @@ bom.json
 .factorypath
 .project
 .settings/
+
+# Python bytecode from the CI helper scripts
+__pycache__/
