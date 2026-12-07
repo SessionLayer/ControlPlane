@@ -1,7 +1,6 @@
 package io.sessionlayer.controlplane.ca.backend.aws;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.sessionlayer.controlplane.ca.CaKeyType;
 import io.sessionlayer.controlplane.ca.sign.EcdsaSignatures;
@@ -9,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.Signature;
 import java.security.interfaces.ECPublicKey;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -16,13 +16,17 @@ import org.junit.jupiter.api.Test;
  *
  * <pre>
  * export SESSIONLAYER_AWS_KMS_KEY_ARN=arn:aws:kms:eu-west-1:111122223333:key/&lt;key-id&gt;
- * ./mvnw -B -ntp verify -Dit.test=AwsKmsRealAccountIT -Dtest=none -DfailIfNoTests=false
+ * ./mvnw -B -ntp verify -Preal-cloud -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false
  * </pre>
  *
- * Run it on its own, as above: the {@link LocalKms} fixture the other KMS tests
- * share installs its placeholder credentials into this JVM's system properties,
- * which are the first link of the default chain and would shadow the
- * operator's.
+ * Tagged {@code real-cloud}: the default {@code verify} leaves it out, so it is
+ * neither run nor counted as skipped, and the {@code real-cloud} profile runs
+ * the real-cloud tests and nothing else. Asking for the profile is asking for
+ * this test, so a missing or malformed key ARN fails it rather than skipping
+ * it. Running it alone also matters for another reason: the {@link LocalKms}
+ * fixture the other KMS tests share installs its placeholder credentials into
+ * this JVM's system properties, which are the first link of the default chain
+ * and would shadow the operator's.
  *
  * <p>
  * The key must be {@code ECC_NIST_P256} with {@code SIGN_VERIFY} usage.
@@ -43,6 +47,7 @@ import org.junit.jupiter.api.Test;
  * }
  * </pre>
  */
+@Tag("real-cloud")
 class AwsKmsRealAccountIT {
 
 	private static final String KEY_ARN_ENV = "SESSIONLAYER_AWS_KMS_KEY_ARN";
@@ -55,7 +60,7 @@ class AwsKmsRealAccountIT {
 	@Test
 	void realKmsResolvesTheKeyAndSignsADigestThatVerifiesAgainstIt() throws Exception {
 		String keyArn = System.getenv(KEY_ARN_ENV);
-		assumeTrue(keyArn != null && !keyArn.isBlank(), KEY_ARN_ENV + " is not set");
+		assertThat(keyArn).as(KEY_ARN_ENV + " must name the KMS key this real-cloud test signs with").isNotBlank();
 
 		try (AwsKmsSignerFactory factory = new AwsKmsSignerFactory(propertiesAnchoredOn(keyArn))) {
 			KmsKeyArn key = KmsKeyArn.parse(keyArn, factory.anchor());
@@ -78,7 +83,7 @@ class AwsKmsRealAccountIT {
 
 	private static AwsKmsProperties propertiesAnchoredOn(String keyArn) {
 		String[] fields = keyArn.split(":", -1);
-		assumeTrue(fields.length == 6, KEY_ARN_ENV + " must be a full KMS key ARN");
+		assertThat(fields).as(KEY_ARN_ENV + " must be a full KMS key ARN").hasSize(6);
 		AwsKmsProperties properties = new AwsKmsProperties();
 		properties.setEnabled(true);
 		properties.setPartition(fields[PARTITION]);

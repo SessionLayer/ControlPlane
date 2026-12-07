@@ -87,6 +87,13 @@
 		<guava.version>33.7.2-android</guava.version>
 		<scram.version>3.4</scram.version>
 
+		<!--
+		  JUnit tags the integration tests leave out. `real-cloud` tests need a real
+		  cloud account and run only under -Preal-cloud, so the default `verify`
+		  neither runs them nor counts them as skipped.
+		-->
+		<it.excludedGroups>real-cloud</it.excludedGroups>
+
 	</properties>
 
 	<dependencyManagement>
@@ -542,6 +549,9 @@
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-failsafe-plugin</artifactId>
+				<configuration>
+					<excludedGroups>${it.excludedGroups}</excludedGroups>
+				</configuration>
 				<executions>
 					<execution>
 						<id>integration-tests</id>
@@ -603,5 +613,34 @@
 			</plugin>
 		</plugins>
 	</build>
+
+	<profiles>
+		<!--
+		  The integration tests that need a real cloud account, and only those:
+
+		    ./mvnw -B -ntp verify -Preal-cloud -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false
+
+		  Each one names the account, key and environment it needs in its own
+		  documentation (AwsKmsRealAccountIT: SESSIONLAYER_AWS_KMS_KEY_ARN), and fails
+		  when they are missing: asking for this profile is asking for those tests.
+		-->
+		<profile>
+			<id>real-cloud</id>
+			<properties>
+				<it.excludedGroups>no-group-excluded</it.excludedGroups>
+			</properties>
+			<build>
+				<plugins>
+					<plugin>
+						<groupId>org.apache.maven.plugins</groupId>
+						<artifactId>maven-failsafe-plugin</artifactId>
+						<configuration>
+							<groups>real-cloud</groups>
+						</configuration>
+					</plugin>
+				</plugins>
+			</build>
+		</profile>
+	</profiles>
 
 </project>
