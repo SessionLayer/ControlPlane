@@ -10,6 +10,12 @@ updates:
       - java
     commit-message:
       prefix: deps
+    ignore:
+      # 1.0 ships on Spring Boot 4.1.x: 4.2 changed the JSON the Control Plane
+      # writes (null members its tests require to be absent). Remove after the
+      # 1.0.0 GA release.
+      - dependency-name: "org.springframework.boot:*"
+        versions: [">= 4.2.0"]
     groups:
       minor-and-patch:
         update-types:
@@ -45,3 +51,8 @@ updates:
         update-types:
           - minor
           - patch
+    ignore:
+      # Stay on the Java LTS line (Corretto 25). The non-LTS majors 26, 27 and
+      # 28 are ignored; the next LTS, 29, is proposed as usual.
+      - dependency-name: "amazoncorretto"
+        versions: ["26", "27", "28"]
