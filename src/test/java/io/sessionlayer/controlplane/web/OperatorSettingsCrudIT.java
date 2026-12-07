@@ -27,10 +27,11 @@ class OperatorSettingsCrudIT extends AbstractConfigApiIT {
 
 	// The singleton is shared context state, so every test restores the cold-start
 	// values it started from rather than leaving a ratcheted row behind for the
-	// next one.
+	// next one. As the database owner: the database refuses the runtime role a
+	// shorter audit retention, as the API does.
 	@AfterEach
 	void resetSingleton() {
-		db.sql("UPDATE config.operator_settings SET audit_retention_days = 365, recording_retention_days = 365,"
+		ownerDb().sql("UPDATE config.operator_settings SET audit_retention_days = 365, recording_retention_days = 365,"
 				+ " default_worm_mode = 'governance', otp_ttl_seconds = 120, default_max_session_seconds = :max,"
 				+ " default_idle_timeout_seconds = :idle, default_max_concurrent_sessions = :concurrent,"
 				+ " origin = 'default' WHERE singleton = true")

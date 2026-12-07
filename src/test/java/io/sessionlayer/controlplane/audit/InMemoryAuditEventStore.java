@@ -45,7 +45,11 @@ public final class InMemoryAuditEventStore implements AuditEventStore {
 	}
 
 	private Mono<Void> append(AuditRecord rec, ObjectNode detail) {
-		Instant occurredAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
+		// Never before the head, as the Postgres store stamps every append.
+		Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+		Instant occurredAt = events.isEmpty() || !now.isBefore(events.get(events.size() - 1).occurredAt())
+				? now
+				: events.get(events.size() - 1).occurredAt();
 		AuditEvent event = AuditEvent.create(occurredAt, rec.actor(), rec.subject(), rec.action(), rec.outcome(),
 				rec.correlationId(), rec.sessionId(), rec.nodeId(), labelsNode(rec.nodeLabels()), rec.sourceIp(),
 				rec.accessModel(), rec.capabilities(), detail);
@@ -83,7 +87,27 @@ public final class InMemoryAuditEventStore implements AuditEventStore {
 
 	@Override
 	public Mono<AuditChainVerifier.Result> verifyChain() {
-		return Mono.just(AuditChainVerifier.verify(List.copyOf(events)));
+		return Mono.just(AuditChainVerifier.verifyFromOldest(List.copyOf(events), null));
+	}
+
+	@Override
+	public Mono<ChainPage> verifyChain(Long fromSeq, String checkpointHash, int maxRows) {
+		List<AuditEvent> rows = events.stream().filter(e -> fromSeq == null || e.seq() == null || e.seq() >= fromSeq)
+				.toList();
+		AuditChainVerifier.Walk walk = fromSeq == null
+				? AuditChainVerifier.fromOldest(null)
+				: checkpointHash == null
+						? new AuditChainVerifier.Walk()
+						: new AuditChainVerifier.Walk(fromSeq, checkpointHash);
+		int walked = 0;
+		for (AuditEvent row : rows) {
+			if (walked == maxRows || !walk.accept(row)) {
+				break;
+			}
+			walked++;
+		}
+		AuditChainVerifier.Result result = walk.result();
+		return Mono.just(new ChainPage(result, result.valid() && rows.size() <= maxRows));
 	}
 
 	private static boolean matches(AuditEvent e, AuditQuery q) {

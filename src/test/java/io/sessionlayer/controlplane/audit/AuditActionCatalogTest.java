@@ -39,11 +39,11 @@ class AuditActionCatalogTest {
 	private static final Set<String> NOT_ACTIONS = Set.of("audit.forward", "cp.authorize", "cp.cert_sign",
 			"service.name", "io.sessionlayer.controlplane", "auth.token");
 	/**
-	 * Catalogued, and written by another work item: {@code audit.verify} and
-	 * {@code audit.prune} by the audit chain verification (W-85). Remove an entry
-	 * once code writes it.
+	 * Catalogued, and written by another work item. None today; add an entry when
+	 * the contract catalogues an action before the code that writes it lands, and
+	 * remove it with the change that writes it.
 	 */
-	private static final Set<String> CATALOGUED_AHEAD_OF_CODE = Set.of("audit.verify", "audit.prune");
+	private static final Set<String> CATALOGUED_AHEAD_OF_CODE = Set.of();
 	/** Configuration keys and meter names: this application's and Spring's. */
 	private static final List<String> NOT_ACTION_PREFIXES = List.of("sessionlayer.", "spring.");
 
@@ -61,9 +61,13 @@ class AuditActionCatalogTest {
 
 	@Test
 	void actionsCataloguedAheadOfCodeAreCataloguedAndNotWrittenYet() throws IOException {
-		assertThat(catalogued(false)).containsAll(CATALOGUED_AHEAD_OF_CODE);
-		assertThat(emitted()).as("written now: remove from CATALOGUED_AHEAD_OF_CODE")
-				.doesNotContainAnyElementsOf(CATALOGUED_AHEAD_OF_CODE);
+		// Set arithmetic rather than containsAll, which refuses an empty list.
+		Set<String> uncatalogued = new TreeSet<>(CATALOGUED_AHEAD_OF_CODE);
+		uncatalogued.removeAll(catalogued(false));
+		assertThat(uncatalogued).as("ahead of code but not catalogued in %s", CATALOG).isEmpty();
+		Set<String> written = new TreeSet<>(emitted());
+		written.retainAll(CATALOGUED_AHEAD_OF_CODE);
+		assertThat(written).as("written now: remove from CATALOGUED_AHEAD_OF_CODE").isEmpty();
 	}
 
 	@Test

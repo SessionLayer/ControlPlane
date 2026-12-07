@@ -49,10 +49,11 @@ class ApiDriftIT extends AbstractAuthIT {
 			"trace");
 
 	/**
-	 * Specified, and implemented by another work item: the audit chain verification
-	 * (W-85). Remove an entry once code answers it.
+	 * Specified, and implemented by another work item. None today; add an entry
+	 * when the contract specifies an operation before the code that answers it
+	 * lands, and remove it with that code.
 	 */
-	private static final Set<String> SPECIFIED_AHEAD_OF_CODE = Set.of("GET /v1/audit-chain/verification");
+	private static final Set<String> SPECIFIED_AHEAD_OF_CODE = Set.of();
 
 	@Autowired
 	List<RequestMappingHandlerMapping> annotatedMappings;

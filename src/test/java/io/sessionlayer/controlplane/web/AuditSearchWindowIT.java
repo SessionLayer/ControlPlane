@@ -69,6 +69,6 @@ class AuditSearchWindowIT extends AbstractConfigApiIT {
 	private AuditEvent seed(String actor, UUID correlationId, Instant occurredAt) {
 		AuditEvent event = AuditEvent.create(occurredAt.truncatedTo(ChronoUnit.MICROS), actor, null, "window.probe",
 				"success", correlationId, null, null, null, null, null, null, JSON.objectNode());
-		return auditEvents.save(event).block();
+		return appendChainedAudit(event);
 	}
 }

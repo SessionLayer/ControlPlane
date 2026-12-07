@@ -55,6 +55,10 @@ public class ApiProblemException extends RuntimeException {
 		return new ApiProblemException(ApiProblemType.CONFLICT, detail);
 	}
 
+	public static ApiProblemException tooManyRequests(String detail) {
+		return new ApiProblemException(ApiProblemType.TOO_MANY_REQUESTS, detail);
+	}
+
 	public static ApiProblemException idempotencyConflict() {
 		return new ApiProblemException(ApiProblemType.IDEMPOTENCY_CONFLICT,
 				"the Idempotency-Key was reused with a different request");

@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.audit.AuditChainTestSupport;
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.audit.AuditEventStore.AuditQuery;
 import io.sessionlayer.controlplane.authz.Identities;
@@ -250,11 +251,12 @@ class AuditEventSearchIT extends AbstractConfigApiIT {
 
 	@Test
 	void searchAndGetLeaveTheChainVerifiableAndHeadUnchanged() {
+		AuditChainTestSupport.Checkpoint start = AuditChainTestSupport.checkpoint(auditEvents);
 		for (int i = 0; i < 3; i++) {
 			store.record("chain-probe", null, "readonly.probe", "success", UUID.randomUUID(), null,
 					Map.of("i", Integer.toString(i))).block();
 		}
-		assertThat(store.verifyChain().block().valid()).isTrue();
+		assertThat(AuditChainTestSupport.verifySince(store, start).valid()).isTrue();
 		String headBefore = chainHead();
 
 		AuditQuery all = new AuditQuery(null, null, null, null, null, null, null, null, null, null, null, Map.of(),
@@ -263,13 +265,13 @@ class AuditEventSearchIT extends AbstractConfigApiIT {
 			store.search(all).block();
 			store.findById(UUID.randomUUID()).block();
 		}
-		assertThat(store.verifyChain().block().valid()).isTrue();
+		assertThat(AuditChainTestSupport.verifySince(store, start).valid()).isTrue();
 		assertThat(chainHead()).isEqualTo(headBefore);
 
 		String token = tokenWith("svc-audit-ro-" + UUID.randomUUID(), PlatformPermissions.AUDIT_READ);
 		client.get().uri("/v1/audit-events?limit=1").header("Authorization", "Bearer " + token).exchange()
 				.expectStatus().isOk();
-		assertThat(store.verifyChain().block().valid()).isTrue();
+		assertThat(AuditChainTestSupport.verifySince(store, start).valid()).isTrue();
 	}
 
 	@Test
@@ -307,7 +309,7 @@ class AuditEventSearchIT extends AbstractConfigApiIT {
 			JsonNode nodeLabels, Instant occurredAt) {
 		AuditEvent event = AuditEvent.create(occurredAt, actor, subject, action, outcome, correlationId, sessionId,
 				nodeId, nodeLabels, sourceIp, accessModel, capabilities, JSON.objectNode());
-		return auditEvents.save(event).block();
+		return appendChainedAudit(event);
 	}
 
 	private static JsonNode labels(String... kv) {
@@ -354,8 +356,8 @@ class AuditEventSearchIT extends AbstractConfigApiIT {
 	}
 
 	private String chainHead() {
-		List<AuditEvent> chain = auditEvents.findChainOrdered().collectList().block();
-		return chain.isEmpty() ? null : chain.get(chain.size() - 1).recordHash();
+		AuditEvent head = auditEvents.findHead().block();
+		return head == null ? null : head.recordHash();
 	}
 
 	private String scopedToken(String saName, JsonNode scope, String... permissions) {

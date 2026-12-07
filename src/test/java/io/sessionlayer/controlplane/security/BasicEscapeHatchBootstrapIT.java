@@ -61,9 +61,11 @@ class BasicEscapeHatchBootstrapIT extends AbstractAuthIT {
 		db.sql("DELETE FROM config.role_binding WHERE role_id IN (SELECT id FROM config.platform_role"
 				+ " WHERE name = 'platform-admin')").fetch().rowsUpdated().block();
 		db.sql("DELETE FROM config.platform_role WHERE name = 'platform-admin'").fetch().rowsUpdated().block();
-		db.sql("UPDATE config.operator_settings SET bootstrap_completed = false, bootstrap_completed_at = null,"
-				+ " bootstrap_credential_hash = :hash, default_worm_mode = 'governance',"
-				+ " recording_customer_public_key = null WHERE singleton = true")
+		// As the owner: moving the WORM mode back from compliance is an owner action.
+		ownerDb()
+				.sql("UPDATE config.operator_settings SET bootstrap_completed = false, bootstrap_completed_at = null,"
+						+ " bootstrap_credential_hash = :hash, default_worm_mode = 'governance',"
+						+ " recording_customer_public_key = null WHERE singleton = true")
 				.bind("hash", Secrets.sha256Hex("printed-once-credential")).fetch().rowsUpdated().block();
 		http = WebTestClient.bindToServer().baseUrl("http://127.0.0.1:" + port).build();
 	}

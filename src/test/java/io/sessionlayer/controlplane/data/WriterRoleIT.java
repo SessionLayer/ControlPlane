@@ -2,6 +2,7 @@ package io.sessionlayer.controlplane.data;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.sessionlayer.controlplane.audit.AuditChainTestSupport;
 import io.sessionlayer.controlplane.data.runtime.AuditEvent;
 import io.sessionlayer.controlplane.data.runtime.AuditEventRepository;
 import io.sessionlayer.controlplane.data.runtime.Node;
@@ -9,13 +10,18 @@ import io.sessionlayer.controlplane.data.runtime.NodeRepository;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.test.StepVerifier;
 
 class WriterRoleIT extends AbstractDataIT {
 
 	@Autowired
 	private DatabaseClient db;
+
+	@Autowired
+	private TransactionalOperator tx;
 
 	@Autowired
 	private AuditEventRepository audits;
@@ -54,13 +60,27 @@ class WriterRoleIT extends AbstractDataIT {
 
 	@Test
 	void cannotUpdateOrDeleteAuditEvent() {
-		audits.save(AuditEvent.create(Instant.now(), "writer-role", null, "probe", "success", null, null, null, null,
-				null, null, null, null)).block();
+		AuditChainTestSupport.appendChained(db, tx, audits, AuditEvent.create(Instant.now(), "writer-role", null,
+				"probe", "success", null, null, null, null, null, null, null, null)).block();
 		StepVerifier.create(db.sql("UPDATE runtime.audit_event SET actor = 'x'").then()).verifyError();
 		StepVerifier.create(db.sql("DELETE FROM runtime.audit_event").then()).verifyError();
 		String part = "runtime.audit_event_" + java.time.YearMonth.now(java.time.ZoneOffset.UTC)
 				.format(java.time.format.DateTimeFormatter.ofPattern("yyyyMM"));
 		StepVerifier.create(db.sql("UPDATE " + part + " SET actor = 'x'").then()).verifyError();
+	}
+
+	/**
+	 * W-85: a verification anchors on the newest audit.prune row, so the runtime
+	 * role must not be able to forge one that explains a cut someone else made.
+	 */
+	@Test
+	void cannotForgeAnAuditPruneRow() {
+		AuditEvent forged = AuditEvent.create(Instant.now(), "db:sessionlayer", null, "audit.prune", "success", null,
+				null, null, null, null, null, null, null);
+		StepVerifier.create(AuditChainTestSupport.appendChained(db, tx, audits, forged))
+				.verifyErrorMatches(e -> NestedExceptionUtils.getMostSpecificCause(e).getMessage()
+						.contains("written only by runtime.audit_prune_before"));
+		assertThat(audits.findById(forged.id()).block()).isNull();
 	}
 
 	@Test
@@ -90,8 +110,8 @@ class WriterRoleIT extends AbstractDataIT {
 
 	@Test
 	void canInsertAuditAndDoNormalCrud() {
-		var e = audits.save(AuditEvent.create(Instant.now(), "writer-role-ok", null, "login", "success", null, null,
-				null, null, null, null, null, null)).block();
+		var e = AuditChainTestSupport.appendChained(db, tx, audits, AuditEvent.create(Instant.now(), "writer-role-ok",
+				null, "login", "success", null, null, null, null, null, null, null, null)).block();
 		assertThat(audits.findById(e.id()).block()).isNotNull();
 
 		var n = nodes.save(

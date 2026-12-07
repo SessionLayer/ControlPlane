@@ -89,3 +89,18 @@ groups:
           summary: "CP security alert: {{ $labels.kind }}"
           description: "{{ $value | humanize }} {{ $labels.kind }} alert(s) in the last 5m. breakglass_authenticated: a break-glass credential authenticated; review the breakglass.authenticated and breakglass.activation audit rows. agent_clone_detected: an agent presented a superseded credential generation; its identity is locked until an operator re-provisions it."
           runbook_url: "https://github.com/SessionLayer/Documentation/blob/main/docs/operations/monitoring.md"
+
+  - name: sessionlayer-cp-audit
+    rules:
+      # A Control Plane replica's clock is more than a second behind the newest
+      # audit event. Its audit events are stamped with that event's time, so
+      # occurred_at never runs backwards along the audit hash chain, but those
+      # timestamps are then off by the skew. Clock synchronisation (NTP) on every
+      # replica is a deployment requirement.
+      - alert: AuditClockSkew
+        expr: sum(increase(sessionlayer_audit_append_clock_behind_total{over_threshold="true"}[15m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "CP replica clock more than 1s behind the audit chain"
+          description: "{{ $value | humanize }} audit event(s) in the last 15m were written by a replica whose clock is more than a second behind the newest audit event; they carry that event's time instead of their own. Check NTP on every Control Plane replica; the replica's log names the skew."
+          runbook_url: "https://github.com/SessionLayer/Documentation/blob/main/docs/operations/monitoring.md"

@@ -14,8 +14,8 @@ import org.springframework.http.HttpStatusCode;
 public enum ApiProblemType {
 
 	VALIDATION("validation-error", 422, "Invalid configuration"), MALFORMED(null, 400, null), NOT_FOUND(null, 404,
-			null), CONFLICT(null, 409,
-					null), IDEMPOTENCY_CONFLICT("idempotency-key-conflict", 422, "Idempotency-Key reuse conflict");
+			null), CONFLICT(null, 409, null), IDEMPOTENCY_CONFLICT("idempotency-key-conflict", 422,
+					"Idempotency-Key reuse conflict"), TOO_MANY_REQUESTS(null, 429, null);
 
 	static final String BASE = "https://sessionlayer.github.io/problems/";
 

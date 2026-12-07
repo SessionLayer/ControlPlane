@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.r2dbc.spi.ConnectionFactories;
 import io.r2dbc.spi.ConnectionFactoryOptions;
+import io.sessionlayer.controlplane.audit.AuditChainTestSupport;
 import io.sessionlayer.controlplane.data.runtime.AuditEvent;
 import io.sessionlayer.controlplane.data.runtime.AuditEventRepository;
 import java.time.Instant;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.r2dbc.core.DatabaseClient;
+import org.springframework.transaction.reactive.TransactionalOperator;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import reactor.test.StepVerifier;
 import tools.jackson.databind.ObjectMapper;
@@ -24,6 +26,9 @@ class AppendOnlyAuditIT extends AbstractDataIT {
 
 	@Autowired
 	private DatabaseClient db;
+
+	@Autowired
+	private TransactionalOperator tx;
 
 	@Autowired
 	private ObjectMapper objectMapper;
@@ -44,16 +49,40 @@ class AppendOnlyAuditIT extends AbstractDataIT {
 				objectMapper.readTree("{\"rule\":\"r1\"}"));
 	}
 
+	private AuditEvent appendChained(AuditEvent event) {
+		return AuditChainTestSupport.appendChained(db, tx, auditEvents, event).block();
+	}
+
 	@Test
 	void insertIsAllowed() {
-		var saved = auditEvents.save(sampleEvent(UUID.randomUUID())).block();
+		var saved = appendChained(sampleEvent(UUID.randomUUID()));
 		assertThat(saved).isNotNull();
 		assertThat(auditEvents.findById(saved.id()).block()).isNotNull();
 	}
 
+	/**
+	 * W-85: a row without a hash is not one the verifier could skip; the schema
+	 * refuses it, so search can never show a row that verification does not see.
+	 */
+	@Test
+	void aRowWithoutAHashIsRefused() {
+		StepVerifier.create(auditEvents.save(sampleEvent(UUID.randomUUID())))
+				.verifyError(DataIntegrityViolationException.class);
+		AuditEvent prevOnly = sampleEvent(UUID.randomUUID()).withChain("0".repeat(64), null);
+		StepVerifier.create(auditEvents.save(prevOnly)).verifyError(DataIntegrityViolationException.class);
+	}
+
+	@Test
+	void aHashOfTheWrongShapeIsRefused() {
+		AuditEvent upper = sampleEvent(UUID.randomUUID()).withChain("0".repeat(64), "A".repeat(64));
+		AuditEvent shortHash = sampleEvent(UUID.randomUUID()).withChain("abc", "0".repeat(64));
+		StepVerifier.create(auditEvents.save(upper)).verifyError(DataIntegrityViolationException.class);
+		StepVerifier.create(auditEvents.save(shortHash)).verifyError(DataIntegrityViolationException.class);
+	}
+
 	@Test
 	void updateIsRejectedByTrigger() {
-		var saved = auditEvents.save(sampleEvent(UUID.randomUUID())).block();
+		var saved = appendChained(sampleEvent(UUID.randomUUID()));
 		StepVerifier
 				.create(ownerDb().sql("UPDATE runtime.audit_event SET actor = 'TAMPERED' WHERE id = :id")
 						.bind("id", saved.id()).fetch().rowsUpdated())
@@ -64,12 +93,13 @@ class AppendOnlyAuditIT extends AbstractDataIT {
 	void malformedSourceIpRejected() {
 		var bad = AuditEvent.create(Instant.now(), "admin@corp", null, "login", "success", null, null, null, null,
 				"not-an-ip", null, null, null);
-		StepVerifier.create(auditEvents.save(bad)).verifyError(DataIntegrityViolationException.class);
+		StepVerifier.create(AuditChainTestSupport.appendChained(db, tx, auditEvents, bad))
+				.verifyError(DataIntegrityViolationException.class);
 	}
 
 	@Test
 	void deleteIsRejectedByTrigger() {
-		var saved = auditEvents.save(sampleEvent(UUID.randomUUID())).block();
+		var saved = appendChained(sampleEvent(UUID.randomUUID()));
 		StepVerifier.create(ownerDb().sql("DELETE FROM runtime.audit_event WHERE id = :id").bind("id", saved.id())
 				.fetch().rowsUpdated()).verifyError(DataIntegrityViolationException.class);
 	}
@@ -83,11 +113,9 @@ class AppendOnlyAuditIT extends AbstractDataIT {
 	@Test
 	void oneCorrelatedStreamAcrossTrails() {
 		UUID correlation = UUID.randomUUID();
-		auditEvents.save(sampleEvent(correlation)).block();
-		auditEvents
-				.save(AuditEvent.create(Instant.now(), "alice@corp", "node-1", "ssh.connect", "success", correlation,
-						UUID.randomUUID(), UUID.randomUUID(), null, "203.0.113.7", "jit", List.of("shell"), null))
-				.block();
+		appendChained(sampleEvent(correlation));
+		appendChained(AuditEvent.create(Instant.now(), "alice@corp", "node-1", "ssh.connect", "success", correlation,
+				UUID.randomUUID(), UUID.randomUUID(), null, "203.0.113.7", "jit", List.of("shell"), null));
 		assertThat(auditEvents.findByCorrelationId(correlation).collectList().block()).hasSize(2);
 	}
 

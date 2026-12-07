@@ -30,6 +30,11 @@ public record AuditEvent(@Id UUID id, Instant occurredAt, String actor, String s
 				nodeLabels, sourceIp, accessModel, capabilities, detail, null, null, null, null, null);
 	}
 
+	public AuditEvent withOccurredAt(Instant occurredAt) {
+		return new AuditEvent(id, occurredAt, actor, subject, action, outcome, correlationId, sessionId, nodeId,
+				nodeLabels, sourceIp, accessModel, capabilities, detail, prevHash, recordHash, version, createdAt, seq);
+	}
+
 	public AuditEvent withChain(String prevHash, String recordHash) {
 		return new AuditEvent(id, occurredAt, actor, subject, action, outcome, correlationId, sessionId, nodeId,
 				nodeLabels, sourceIp, accessModel, capabilities, detail, prevHash, recordHash, version, createdAt, seq);
