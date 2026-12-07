@@ -30,8 +30,10 @@ public class BreakglassSecurityAlerts {
 	public Mono<Void> unverified(String identity, String reason) {
 		return Mono.fromRunnable(() -> {
 			metrics.alertRaised(SecurityAlertMetrics.BREAKGLASS_UNVERIFIED);
-			LOG.error("SECURITY: the break-glass key of {} was presented without its PIN or touch ({}) - refused; "
-					+ "treat the authenticator as stolen until its holder confirms otherwise", identity, reason);
+			LOG.error(
+					"SECURITY: the break-glass key of {} was presented without its PIN or touch ({}) - refused; "
+							+ "treat the authenticator as stolen until its holder confirms otherwise",
+					identity, reason);
 		});
 	}
 

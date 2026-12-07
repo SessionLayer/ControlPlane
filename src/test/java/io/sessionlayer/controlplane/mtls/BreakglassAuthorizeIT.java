@@ -126,9 +126,9 @@ class BreakglassAuthorizeIT extends AbstractMtlsIT {
 
 		record Case(Integer flags, String reason, String recorded, double alerts) {
 		}
+		// The last case is a Gateway that does not report the flags: refused, not paged.
 		for (Case c : List.of(new Case(0x01, "user_verification_missing", "0x01", 1),
 				new Case(0x04, "user_presence_missing", "0x04", 1),
-				// A Gateway that does not report the flags: refused, but not paged.
 				new Case(null, "flags_not_reported", "absent", 0))) {
 			double alertsBefore = unverifiedAlerts();
 			long allBefore = resolveRows();
@@ -200,9 +200,9 @@ class BreakglassAuthorizeIT extends AbstractMtlsIT {
 		// An offline code scoped to another node: node_scope, once.
 		ObjectNode otherNode = JsonNodeFactory.instance.objectNode();
 		otherNode.putArray("node_ids").add(UUID.randomUUID().toString());
-		String code = credentials
-				.issueOfflineCodes("bg-scoped-" + unique(), List.of("root"), otherNode, null, 1, null, "admin")
-				.block().rawCodes().get(0);
+		String scopedIdentity = "bg-scoped-" + unique();
+		var issued = credentials.issueOfflineCodes(scopedIdentity, List.of("root"), otherNode, null, 1, null, "admin");
+		String code = issued.block().rawCodes().get(0);
 		before = resolveRows();
 		assertThat(resolveCode(gateway, code, nodeId).getIdentity().getResolved()).isFalse();
 		assertThat(resolveRows()).isEqualTo(before + 1);
@@ -272,8 +272,7 @@ class BreakglassAuthorizeIT extends AbstractMtlsIT {
 	}
 
 	private long resolveRows() {
-		return auditEvents.findByActor("system").filter(e -> "breakglass.resolve".equals(e.action())).count()
-				.block();
+		return auditEvents.findByActor("system").filter(e -> "breakglass.resolve".equals(e.action())).count().block();
 	}
 
 	private List<AuditEvent> resolveDenials(String subject) {

@@ -177,13 +177,19 @@ public class BreakglassResolutionService {
 		detail.put("credential_id", cred.id().toString());
 		detail.put("sk_flags", skFlags == null ? "absent" : String.format("0x%02x", skFlags));
 		detail.put("source_ip", sourceIp == null ? "" : sourceIp);
-		Mono<Void> signal = FLAGS_NOT_REPORTED.equals(reason)
-				? Mono.fromRunnable(() -> LOG.warn("break-glass key {} refused: the Gateway did not report the "
-						+ "signature's FIDO flags (sk_flags); upgrade the Gateway", cred.id()))
-				: alerts.unverified(cred.identity(), reason);
+		Mono<Void> signal;
+		if (FLAGS_NOT_REPORTED.equals(reason)) {
+			signal = Mono.fromRunnable(() -> logFlagsNotReported(cred));
+		} else {
+			signal = alerts.unverified(cred.identity(), reason);
+		}
 		return signal
 				.then(audit.record("system", cred.identity(), "breakglass.resolve", "denied", null, nodeId, detail))
 				.then(Mono.empty());
+	}
+
+	private static void logFlagsNotReported(BreakglassCredential cred) {
+		LOG.warn("break-glass key {} refused: the Gateway did not report sk_flags; upgrade it", cred.id());
 	}
 
 	private Mono<Resolution> denied(String reason, String sourceIp) {
