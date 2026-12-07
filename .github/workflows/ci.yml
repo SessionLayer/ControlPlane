@@ -56,6 +56,11 @@ jobs:
           fi
           python3 scripts/migrations/check_migrations.py "${base[@]}"
 
+      # Every image a test, compose file, Dockerfile or workflow pulls is pinned by
+      # digest, so a moved, re-pushed or deleted tag cannot change what CI runs.
+      - name: Image references are pinned by digest
+        run: ./scripts/check-image-pins.sh
+
       - name: Set up JDK 25 (Corretto)
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:

@@ -7,6 +7,7 @@ import io.sessionlayer.controlplane.ca.key.SshEcdsaPublicKeys;
 import io.sessionlayer.controlplane.configapi.CaConfigService;
 import io.sessionlayer.controlplane.data.config.CaConfig;
 import io.sessionlayer.controlplane.support.CaConfigCleanup;
+import io.sessionlayer.controlplane.support.TestImages;
 import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
 import java.security.interfaces.ECPublicKey;
@@ -32,7 +33,7 @@ import reactor.test.StepVerifier;
 class CaLifecycleIT {
 
 	@Container
-	static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine")
+	static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(TestImages.POSTGRES)
 			.withDatabaseName("sessionlayer").withUsername("sessionlayer").withPassword("sessionlayer");
 
 	@DynamicPropertySource
