@@ -124,19 +124,23 @@ class BreakglassAuthorizeIT extends AbstractMtlsIT {
 		UUID nodeId = seedNode();
 		EnrolledGateway gateway = enroll("gw-bg-uv-" + unique());
 
-		record Case(Integer flags, String reason, String recorded) {
+		record Case(Integer flags, String reason, String recorded, double alerts) {
 		}
-		for (Case c : List.of(new Case(0x01, "user_verification_missing", "0x01"),
-				new Case(null, "user_verification_missing", "absent"),
-				new Case(0x04, "user_presence_missing", "0x04"))) {
+		for (Case c : List.of(new Case(0x01, "user_verification_missing", "0x01", 1),
+				new Case(0x04, "user_presence_missing", "0x04", 1),
+				// A Gateway that does not report the flags: refused, but not paged.
+				new Case(null, "flags_not_reported", "absent", 0))) {
 			double alertsBefore = unverifiedAlerts();
+			long allBefore = resolveRows();
 			int rowsBefore = resolveDenials(identity).size();
 
 			BreakglassResolution resolution = resolveKey(gateway, sk, nodeId, c.flags());
 
 			assertThat(resolution.getIdentity().getResolved()).as("flags %s", c.recorded()).isFalse();
 			assertThat(resolution.getBreakglassToken()).as("no token, flags %s", c.recorded()).isEmpty();
-			assertThat(unverifiedAlerts() - alertsBefore).as("one alert, flags %s", c.recorded()).isEqualTo(1.0);
+			assertThat(unverifiedAlerts() - alertsBefore).as("alerts, flags %s", c.recorded()).isEqualTo(c.alerts());
+			// Exactly one row, and it is this credential's: no subject-less second row.
+			assertThat(resolveRows()).as("rows, flags %s", c.recorded()).isEqualTo(allBefore + 1);
 			List<AuditEvent> rows = resolveDenials(identity);
 			assertThat(rows).hasSize(rowsBefore + 1);
 			AuditEvent row = rows.get(rows.size() - 1);
@@ -153,7 +157,7 @@ class BreakglassAuthorizeIT extends AbstractMtlsIT {
 	}
 
 	@Test
-	void anUnknownKeyGetsTheAnswerAnUnverifiedRegisteredKeyGets() throws Exception {
+	void anUnknownKeyGetsTheAnswerAndTheAuditCostAnUnverifiedRegisteredKeyGets() throws Exception {
 		String identity = "bg-known-" + unique();
 		byte[] registered = skBlob((byte) 0x54);
 		credentials.register(registered, identity, List.of("root"), null, null, "admin").block();
@@ -161,16 +165,47 @@ class BreakglassAuthorizeIT extends AbstractMtlsIT {
 		UUID nodeId = seedNode();
 		EnrolledGateway gateway = enroll("gw-bg-oracle-" + unique());
 
+		long before = resolveRows();
 		BreakglassResolution registeredUnverified = resolveKey(gateway, registered, nodeId, 0x01);
+		long registeredRows = resolveRows() - before;
 		double alertsBefore = unverifiedAlerts();
+		before = resolveRows();
 		BreakglassResolution unknownUnverified = resolveKey(gateway, unknown, nodeId, 0x01);
+		long unknownRows = resolveRows() - before;
 		BreakglassResolution unknownVerified = resolveKey(gateway, unknown, nodeId, 0x05);
 
-		// Byte for byte the same answer: nothing tells the Gateway, or a client
-		// timing it, whether a key is registered.
+		// Byte for byte the same answer, and the same single audit insert: neither
+		// tells the Gateway, or a client timing it, whether a key is registered.
 		assertThat(unknownUnverified).isEqualTo(registeredUnverified);
 		assertThat(unknownVerified).isEqualTo(registeredUnverified);
+		assertThat(registeredRows).isEqualTo(1);
+		assertThat(unknownRows).isEqualTo(registeredRows);
 		assertThat(unverifiedAlerts()).as("an unknown key raises no alert").isEqualTo(alertsBefore);
+	}
+
+	@Test
+	void everyRefusalWritesExactlyOneAuditRow() throws Exception {
+		UUID nodeId = seedNode();
+		EnrolledGateway gateway = enroll("gw-bg-rows-" + unique());
+
+		// A revoked credential with both flags: credential_unusable, once.
+		String identity = "bg-revoked-" + unique();
+		byte[] sk = skBlob((byte) 0x56);
+		UUID credentialId = credentials.register(sk, identity, List.of("root"), null, null, "admin").block().id();
+		credentials.revoke(credentialId, "admin").block();
+		long before = resolveRows();
+		assertThat(resolveKey(gateway, sk, nodeId, 0x05).getIdentity().getResolved()).isFalse();
+		assertThat(resolveRows()).isEqualTo(before + 1);
+
+		// An offline code scoped to another node: node_scope, once.
+		ObjectNode otherNode = JsonNodeFactory.instance.objectNode();
+		otherNode.putArray("node_ids").add(UUID.randomUUID().toString());
+		String code = credentials
+				.issueOfflineCodes("bg-scoped-" + unique(), List.of("root"), otherNode, null, 1, null, "admin")
+				.block().rawCodes().get(0);
+		before = resolveRows();
+		assertThat(resolveCode(gateway, code, nodeId).getIdentity().getResolved()).isFalse();
+		assertThat(resolveRows()).isEqualTo(before + 1);
 	}
 
 	@Test
@@ -234,6 +269,11 @@ class BreakglassAuthorizeIT extends AbstractMtlsIT {
 
 	private double unverifiedAlerts() {
 		return meters.counter("sessionlayer.security.alerts", "kind", "breakglass_unverified").count();
+	}
+
+	private long resolveRows() {
+		return auditEvents.findByActor("system").filter(e -> "breakglass.resolve".equals(e.action())).count()
+				.block();
 	}
 
 	private List<AuditEvent> resolveDenials(String subject) {

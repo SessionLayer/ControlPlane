@@ -139,8 +139,11 @@ registered key presented without them is refused, audited as
 `user_presence_missing` (the detail names the credential and the flags), and
 raises the new `breakglass_unverified` security alert, which the shipped
 `SecurityAlertRaised` rule pages on: it is what a stolen authenticator looks
-like. An unknown key gets the same answer as before. A Gateway that does not
-report the flags gets no break-glass token, so upgrade Gateways first.
+like. An unknown key gets the same answer as before, and every break-glass
+resolution, refused or not, writes exactly one audit row. A Gateway that does
+not report the flags gets no break-glass token: that is audited with reason
+`flags_not_reported` and logged as a warning, not paged. Upgrade Gateways
+first.
 
 ### Break-glass takes `sk-ssh-ed25519` keys
 

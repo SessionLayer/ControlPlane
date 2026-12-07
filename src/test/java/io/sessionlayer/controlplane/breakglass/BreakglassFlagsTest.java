@@ -12,14 +12,15 @@ import org.junit.jupiter.api.Test;
 class BreakglassFlagsTest {
 
 	@Test
-	void bothFlagsAreRequiredAndVerificationIsNamedFirst() {
-		assertThat(BreakglassResolutionService.missingAssertion(0x05)).isNull();
-		assertThat(BreakglassResolutionService.missingAssertion(0xC5)).isNull();
-		assertThat(BreakglassResolutionService.missingAssertion(0x01)).isEqualTo("user_verification_missing");
-		assertThat(BreakglassResolutionService.missingAssertion(0x00)).isEqualTo("user_verification_missing");
-		assertThat(BreakglassResolutionService.missingAssertion(0xFA)).isEqualTo("user_verification_missing");
-		assertThat(BreakglassResolutionService.missingAssertion(0x04)).isEqualTo("user_presence_missing");
-		assertThat(BreakglassResolutionService.missingAssertion(null)).as("not reported")
-				.isEqualTo("user_verification_missing");
+	void bothFlagsAreRequiredVerificationIsNamedFirstAndAbsenceHasItsOwnReason() {
+		assertThat(BreakglassResolutionService.refusal(0x05)).isNull();
+		assertThat(BreakglassResolutionService.refusal(0xC5)).isNull();
+		assertThat(BreakglassResolutionService.refusal(0x01)).isEqualTo("user_verification_missing");
+		assertThat(BreakglassResolutionService.refusal(0x00)).isEqualTo("user_verification_missing");
+		assertThat(BreakglassResolutionService.refusal(0xFA)).isEqualTo("user_verification_missing");
+		assertThat(BreakglassResolutionService.refusal(0x04)).isEqualTo("user_presence_missing");
+		// A Gateway that does not report the flags says nothing about the
+		// authenticator: refused, under its own reason.
+		assertThat(BreakglassResolutionService.refusal(null)).isEqualTo("flags_not_reported");
 	}
 }

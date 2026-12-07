@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -61,14 +62,15 @@ public class BreakglassResolutionService {
 
 	static final String USER_VERIFICATION_MISSING = "user_verification_missing";
 	static final String USER_PRESENCE_MISSING = "user_presence_missing";
+	static final String FLAGS_NOT_REPORTED = "flags_not_reported";
 
 	/**
 	 * Mints a token only for a registered, usable credential whose signature
 	 * asserted both user presence and user verification ({@code skFlags}, as the
 	 * Gateway read them from the verified signature; {@code null} when the Gateway
 	 * did not report them, which counts as neither). Every refusal answers the
-	 * Gateway the same way, so nothing it sees, or what the answer costs it, tells
-	 * a registered key from an unknown one.
+	 * Gateway the same way and writes exactly one audit row, so nothing the Gateway
+	 * sees, or what the answer costs, tells a registered key from an unknown one.
 	 */
 	public Mono<Resolution> resolveKey(byte[] skBlob, Integer skFlags, String sourceIp, UUID nodeId,
 			UUID callerGatewayId) {
@@ -79,16 +81,23 @@ public class BreakglassResolutionService {
 			return denied("malformed_key", sourceIp);
 		}
 		Instant now = Instant.now();
-		return credentials.findByKeyFingerprint(fingerprint).flatMap(cred -> {
-			String missing = missingAssertion(skFlags);
-			if (missing != null) {
-				return unverified(cred, missing, skFlags, sourceIp, nodeId);
-			}
-			if (!cred.active(now) || !BreakglassNodeScope.permits(cred.nodeSelector(), nodeId)) {
-				return denied("credential_unusable", sourceIp);
-			}
-			return mint(cred.identity(), cred.allowedPrincipals(), nodeId, sourceIp, callerGatewayId, "fido2");
-		}).switchIfEmpty(denied("no_credential", sourceIp));
+		// Branch on whether the lookup found a credential, not on an empty result: a
+		// refusal is empty too, and switchIfEmpty would add a second, subject-less row.
+		return credentials.findByKeyFingerprint(fingerprint).map(Optional::of).defaultIfEmpty(Optional.empty())
+				.flatMap(found -> {
+					if (found.isEmpty()) {
+						return denied("no_credential", sourceIp);
+					}
+					BreakglassCredential cred = found.get();
+					String refusal = refusal(skFlags);
+					if (refusal != null) {
+						return unverified(cred, refusal, skFlags, sourceIp, nodeId);
+					}
+					if (!cred.active(now) || !BreakglassNodeScope.permits(cred.nodeSelector(), nodeId)) {
+						return denied("credential_unusable", sourceIp);
+					}
+					return mint(cred.identity(), cred.allowedPrincipals(), nodeId, sourceIp, callerGatewayId, "fido2");
+				});
 	}
 
 	public Mono<Resolution> resolveCode(String code, String sourceIp, UUID nodeId, UUID callerGatewayId) {
@@ -103,7 +112,11 @@ public class BreakglassResolutionService {
 							.map((row, meta) -> new ConsumedCode(row.get("identity", String.class),
 									listOf(row.get("allowed_principals", String[].class)),
 									row.get("node_selector", String.class)))
-							.one().flatMap(consumed -> {
+							.one().map(Optional::of).defaultIfEmpty(Optional.empty()).flatMap(found -> {
+								if (found.isEmpty()) {
+									return denied("invalid_or_used", ip);
+								}
+								ConsumedCode consumed = found.get();
 								// The code is spent (atomic); a wrong node scope now fails closed but the
 								// single-use code is not reusable - an emergency operator targets the node.
 								if (!BreakglassNodeScope.permits(parse(consumed.nodeSelector()), nodeId)) {
@@ -111,8 +124,7 @@ public class BreakglassResolutionService {
 								}
 								return mint(consumed.identity(), consumed.principals(), nodeId, ip, callerGatewayId,
 										"offline_code");
-							}).switchIfEmpty(denied("invalid_or_used", ip))
-							.onErrorResume(err -> denied("evaluation_error", ip));
+							}).onErrorResume(err -> denied("evaluation_error", ip));
 				});
 	}
 
@@ -134,10 +146,15 @@ public class BreakglassResolutionService {
 
 	/**
 	 * Why a signature cannot authenticate break-glass, or {@code null} if it can.
-	 * User verification is named first: a stolen authenticator lacks its PIN.
+	 * {@code null} flags (a Gateway that does not report them) is its own reason:
+	 * it says nothing about the authenticator. Otherwise user verification is named
+	 * first: a stolen authenticator lacks its PIN.
 	 */
-	static String missingAssertion(Integer skFlags) {
-		int flags = skFlags == null ? 0 : skFlags;
+	static String refusal(Integer skFlags) {
+		if (skFlags == null) {
+			return FLAGS_NOT_REPORTED;
+		}
+		int flags = skFlags;
 		if ((flags & USER_VERIFIED) == 0) {
 			return USER_VERIFICATION_MISSING;
 		}
@@ -150,7 +167,9 @@ public class BreakglassResolutionService {
 	// A registered key that signed without its PIN or its touch, checked before
 	// whether the credential is still usable: a revoked key used this way is the
 	// same signal. Refused like everything else, but audited against the
-	// credential and its identity, and alerted on.
+	// credential and its identity, and alerted on. A Gateway that does not report
+	// the flags is a version problem, not a stolen key: audited and logged, never
+	// paged.
 	private Mono<Resolution> unverified(BreakglassCredential cred, String reason, Integer skFlags, String sourceIp,
 			UUID nodeId) {
 		Map<String, String> detail = new LinkedHashMap<>();
@@ -158,7 +177,11 @@ public class BreakglassResolutionService {
 		detail.put("credential_id", cred.id().toString());
 		detail.put("sk_flags", skFlags == null ? "absent" : String.format("0x%02x", skFlags));
 		detail.put("source_ip", sourceIp == null ? "" : sourceIp);
-		return alerts.unverified(cred.identity(), reason)
+		Mono<Void> signal = FLAGS_NOT_REPORTED.equals(reason)
+				? Mono.fromRunnable(() -> LOG.warn("break-glass key {} refused: the Gateway did not report the "
+						+ "signature's FIDO flags (sk_flags); upgrade the Gateway", cred.id()))
+				: alerts.unverified(cred.identity(), reason);
+		return signal
 				.then(audit.record("system", cred.identity(), "breakglass.resolve", "denied", null, nodeId, detail))
 				.then(Mono.empty());
 	}
