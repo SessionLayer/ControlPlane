@@ -142,7 +142,9 @@ public class AutoPinService {
 	public Mono<String> mint(UUID gatewayId, String identity, String sourceIp) {
 		String canonical = canonical(identity);
 		InetAddress source = ipLiteral(sourceIp);
-		if (gatewayId == null || canonical == null || source == null) {
+		// An identity that cannot name a principal gets no token, so it never reaches
+		// the pin step folded into someone else's.
+		if (gatewayId == null || canonical == null || source == null || identities.refusal(identity, true) != null) {
 			return Mono.empty();
 		}
 		SingleUseTokens.Minted minted = SingleUseTokens.mint();
@@ -169,12 +171,26 @@ public class AutoPinService {
 			return Mono.empty();
 		}
 		String actor = callerGatewayId == null ? "unknown" : callerGatewayId.toString();
-		String identity = canonical(requestIdentity);
-		Mono<Void> step = !tokenPresent
-				? refuse(actor, identity, "pin_token_missing", null)
-				: consume(rawToken).map(Optional::of).defaultIfEmpty(Optional.empty())
-						.flatMap(token -> pinIfEntitled(actor, callerGatewayId, token.orElse(null), fingerprint,
-								identity, requestSourceIp, decision));
+		// A spelling Authorize refuses before folding it (an email that could pass
+		// for another, a malformed sa: principal) is recorded as presented, with
+		// Authorize's refusal as the reason, and never folded into the principal it
+		// imitates. It is never pinned; its token is still spent.
+		String refused = requestIdentity == null || requestIdentity.isBlank()
+				? null
+				: identities.refusal(requestIdentity, true);
+		String identity = refused != null ? requestIdentity : canonical(requestIdentity);
+		Mono<Void> step;
+		if (refused != null) {
+			String logged = wellFormedFingerprint(fingerprint) ? fingerprint : null;
+			step = (tokenPresent ? consume(rawToken).then() : Mono.<Void>empty())
+					.then(refuse(actor, identity, refused, logged));
+		} else if (!tokenPresent) {
+			step = refuse(actor, identity, "pin_token_missing", null);
+		} else {
+			step = consume(rawToken).map(Optional::of).defaultIfEmpty(Optional.empty())
+					.flatMap(token -> pinIfEntitled(actor, callerGatewayId, token.orElse(null), fingerprint, identity,
+							requestSourceIp, decision));
+		}
 		return step.timeout(PIN_STEP_TIMEOUT).onErrorResume(error -> {
 			LOG.error("automatic pin step failed; the decision stands and no pin was created: {}", error.toString());
 			Map<String, String> detail = new HashMap<>();
