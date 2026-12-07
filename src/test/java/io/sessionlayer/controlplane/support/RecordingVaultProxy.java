@@ -43,6 +43,13 @@ public final class RecordingVaultProxy implements AutoCloseable {
 	private static final List<String> FORWARDED_HEADERS = List.of("X-Vault-Token", "X-Vault-Namespace",
 			"X-Vault-Request", "Content-Type", "Accept");
 
+	/**
+	 * The whole of one forwarded call. The Control Plane gives up on its own
+	 * timeout long before; this only keeps an upstream that never finishes from
+	 * holding a handler thread and a connection for good.
+	 */
+	private static final Duration FORWARD_TIMEOUT = Duration.ofSeconds(30);
+
 	private final String upstream;
 	private final HttpsServer server;
 	private final ExecutorService executor = Executors.newCachedThreadPool();
@@ -106,7 +113,7 @@ public final class RecordingVaultProxy implements AutoCloseable {
 			}
 		}
 		HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(upstream + exchange.getRequestURI()))
-				.timeout(Duration.ofSeconds(30)).method(exchange.getRequestMethod(),
+				.timeout(FORWARD_TIMEOUT).method(exchange.getRequestMethod(),
 						body.length == 0
 								? HttpRequest.BodyPublishers.noBody()
 								: HttpRequest.BodyPublishers.ofByteArray(body));
@@ -118,7 +125,8 @@ public final class RecordingVaultProxy implements AutoCloseable {
 		}
 		HttpResponse<byte[]> response;
 		try {
-			response = http.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+			response = BoundedHttp.send(http, request.build(), HttpResponse.BodyHandlers.ofByteArray(),
+					FORWARD_TIMEOUT);
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			exchange.close();

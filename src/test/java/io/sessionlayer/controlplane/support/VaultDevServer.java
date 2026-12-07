@@ -42,6 +42,19 @@ public final class VaultDevServer {
 
 	private static final int PORT = 8200;
 
+	/**
+	 * How long the server may take to report itself initialized, unsealed and
+	 * active on {@code /v1/sys/health}; a dev server does in about a second.
+	 */
+	private static final Duration STARTUP_TIMEOUT = Duration.ofSeconds(60);
+
+	/**
+	 * The whole of one administrative call, response body included: the dev server
+	 * answers in milliseconds, and a call that never completes fails the test
+	 * rather than hanging it.
+	 */
+	private static final Duration EXCHANGE_TIMEOUT = Duration.ofSeconds(30);
+
 	private final String rootToken = "root-" + UUID.randomUUID();
 	private final VaultContainer<?> container;
 	private final ObjectMapper json = new ObjectMapper();
@@ -53,8 +66,9 @@ public final class VaultDevServer {
 	@SuppressWarnings("resource")
 	private VaultDevServer(String image) {
 		this.container = new VaultContainer<>(DockerImageName.parse(image).asCompatibleSubstituteFor("hashicorp/vault"))
-				.withVaultToken(rootToken).withCommand("server", "-dev", "-dev-root-token-id=" + rootToken,
-						"-dev-listen-address=0.0.0.0:" + PORT);
+				.withVaultToken(rootToken)
+				.withCommand("server", "-dev", "-dev-root-token-id=" + rootToken, "-dev-listen-address=0.0.0.0:" + PORT)
+				.withStartupTimeout(STARTUP_TIMEOUT);
 	}
 
 	public static VaultDevServer hashicorpVault() {
@@ -317,13 +331,14 @@ public final class VaultDevServer {
 
 	private Response exchange(String method, String path, String body, String token) {
 		HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(address() + "/v1/" + path))
-				.timeout(Duration.ofSeconds(30)).method(method,
+				.timeout(EXCHANGE_TIMEOUT).method(method,
 						body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
 		if (token != null) {
 			request.header("X-Vault-Token", token);
 		}
 		try {
-			HttpResponse<String> response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+			HttpResponse<String> response = BoundedHttp.send(http, request.build(),
+					HttpResponse.BodyHandlers.ofString(), EXCHANGE_TIMEOUT);
 			JsonNode parsed = response.body() == null || response.body().isBlank()
 					? json.createObjectNode()
 					: json.readTree(response.body());

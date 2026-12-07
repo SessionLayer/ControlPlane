@@ -43,10 +43,12 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.testcontainers.containers.GenericContainer;
@@ -67,7 +69,19 @@ import tools.jackson.databind.node.ObjectNode;
  * {@link RecordingVaultProxy} over HTTPS with a configured CA bundle, logs in
  * with an AppRole limited to the documented policy, and every request it makes
  * is checked after each test: reads and {@code sign} only, never {@code issue}.
+ *
+ * <p>
+ * Every test, and the clean-up after it, is bounded: a call into Vault, the
+ * Control Plane or a container that never returns fails that test with the
+ * stuck thread's stack (and, through {@code junit-platform.properties}, a dump
+ * of every thread) instead of holding the integration-test run until CI cancels
+ * it. Each runs on a thread of its own, so even a call that ignores
+ * interruption cannot outlast the bound. The longest legitimate test builds the
+ * sshd test node's image on a cold Docker cache, well inside three minutes. A
+ * class-level bound does not reach lifecycle methods, so the clean-up carries
+ * its own.
  */
+@Timeout(value = 3, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 
 	private static final String ACTOR = "svc-vault-it";
@@ -138,6 +152,7 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 	 * integration test, none of which configures Vault.
 	 */
 	@AfterEach
+	@Timeout(value = 3, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 	void restoreLocalCasAndCheckEveryVaultCall() {
 		proxy().mode(RecordingVaultProxy.Mode.FORWARD);
 		if (sealed) {
