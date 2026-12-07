@@ -12,6 +12,7 @@ import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
@@ -60,8 +61,7 @@ class WormTlsTrustTest {
 		WormObjectStore store = store(start(identity.serverContext()), null);
 		try {
 			assertThatThrownBy(() -> store.probe().block(Duration.ofSeconds(30)))
-					.satisfies(e -> assertThat(Stream.iterate(e, Objects::nonNull, Throwable::getCause))
-							.anyMatch(SSLHandshakeException.class::isInstance));
+					.satisfies(e -> assertThat(causes(e)).anyMatch(SSLHandshakeException.class::isInstance));
 		} finally {
 			store.close();
 		}
@@ -75,8 +75,7 @@ class WormTlsTrustTest {
 		WormObjectStore store = store(start(served.serverContext()), other.writePem(temp).toString());
 		try {
 			assertThatThrownBy(() -> store.probe().block(Duration.ofSeconds(30)))
-					.satisfies(e -> assertThat(Stream.iterate(e, Objects::nonNull, Throwable::getCause))
-							.anyMatch(SSLHandshakeException.class::isInstance));
+					.satisfies(e -> assertThat(causes(e)).anyMatch(SSLHandshakeException.class::isInstance));
 		} finally {
 			store.close();
 		}
@@ -97,6 +96,12 @@ class WormTlsTrustTest {
 				.isInstanceOf(IllegalStateException.class).hasMessageContaining("contains no PEM certificate");
 	}
 
+	/** The exception, its causes, and what was suppressed along the way. */
+	private static Stream<Throwable> causes(Throwable failure) {
+		return Stream.iterate(failure, Objects::nonNull, Throwable::getCause)
+				.flatMap(t -> Stream.concat(Stream.of(t), Arrays.stream(t.getSuppressed())));
+	}
+
 	private String start(SSLContext context) throws IOException {
 		server = HttpsServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
 		server.setHttpsConfigurator(new HttpsConfigurator(context));
@@ -106,7 +111,8 @@ class WormTlsTrustTest {
 			exchange.close();
 		});
 		server.start();
-		return "https://localhost:" + server.getAddress().getPort();
+		// 127.0.0.1, not localhost: a refused ::1 would hide the handshake failure.
+		return "https://127.0.0.1:" + server.getAddress().getPort();
 	}
 
 	private static WormObjectStore store(String endpoint, String caFile) {
