@@ -10,6 +10,12 @@ updates:
       - java
     commit-message:
       prefix: deps
+    ignore:
+      # 1.0 ships on Spring Boot 4.1.x: 4.2 changed the JSON the Control Plane
+      # writes (null members its tests require to be absent). Remove after the
+      # 1.0.0 GA release.
+      - dependency-name: "org.springframework.boot:*"
+        versions: [">= 4.2.0"]
     groups:
       minor-and-patch:
         update-types:
