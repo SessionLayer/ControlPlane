@@ -119,14 +119,15 @@ class BreakglassAuthorizeIT extends AbstractMtlsIT {
 	@Test
 	void aRegisteredKeySignedWithoutItsPinOrTouchIsRefusedAuditedAndAlertedOn() throws Exception {
 		String identity = "bg-unverified-" + unique();
-		byte[] sk = skBlob((byte) 0x53);
+		byte[] sk = randomSkBlob();
 		credentials.register(sk, identity, List.of("root"), null, null, "admin").block();
 		UUID nodeId = seedNode();
 		EnrolledGateway gateway = enroll("gw-bg-uv-" + unique());
 
 		record Case(Integer flags, String reason, String recorded, double alerts) {
 		}
-		// The last case is a Gateway that does not report the flags: refused, not paged.
+		// The last case is a Gateway that does not report the flags: refused, not
+		// paged.
 		for (Case c : List.of(new Case(0x01, "user_verification_missing", "0x01", 1),
 				new Case(0x04, "user_presence_missing", "0x04", 1),
 				new Case(null, "flags_not_reported", "absent", 0))) {
@@ -159,9 +160,9 @@ class BreakglassAuthorizeIT extends AbstractMtlsIT {
 	@Test
 	void anUnknownKeyGetsTheAnswerAndTheAuditCostAnUnverifiedRegisteredKeyGets() throws Exception {
 		String identity = "bg-known-" + unique();
-		byte[] registered = skBlob((byte) 0x54);
+		byte[] registered = randomSkBlob();
 		credentials.register(registered, identity, List.of("root"), null, null, "admin").block();
-		byte[] unknown = skBlob((byte) 0x55);
+		byte[] unknown = randomSkBlob();
 		UUID nodeId = seedNode();
 		EnrolledGateway gateway = enroll("gw-bg-oracle-" + unique());
 
@@ -190,7 +191,7 @@ class BreakglassAuthorizeIT extends AbstractMtlsIT {
 
 		// A revoked credential with both flags: credential_unusable, once.
 		String identity = "bg-revoked-" + unique();
-		byte[] sk = skBlob((byte) 0x56);
+		byte[] sk = randomSkBlob();
 		UUID credentialId = credentials.register(sk, identity, List.of("root"), null, null, "admin").block().id();
 		credentials.revoke(credentialId, "admin").block();
 		long before = resolveRows();
@@ -323,6 +324,16 @@ class BreakglassAuthorizeIT extends AbstractMtlsIT {
 		for (int i = 1; i < q.length; i++) {
 			q[i] = fill;
 		}
+		return new SshWriter().writeString("sk-ecdsa-sha2-nistp256@openssh.com").writeString("nistp256").writeString(q)
+				.writeString("ssh:").toByteArray();
+	}
+
+	// Fresh key material: a fixed fill byte collides with keys other IT classes
+	// register in the same database, so an "unknown" key could be someone's.
+	private static byte[] randomSkBlob() {
+		byte[] q = new byte[65];
+		new SecureRandom().nextBytes(q);
+		q[0] = 0x04;
 		return new SshWriter().writeString("sk-ecdsa-sha2-nistp256@openssh.com").writeString("nistp256").writeString(q)
 				.writeString("ssh:").toByteArray();
 	}
