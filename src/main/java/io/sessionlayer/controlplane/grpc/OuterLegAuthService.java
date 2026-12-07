@@ -159,16 +159,16 @@ public class OuterLegAuthService extends OuterLegAuthGrpc.OuterLegAuthImplBase {
 	@Override
 	public void resolveBreakglassKey(ResolveBreakglassKeyRequest request,
 			StreamObserver<ResolveBreakglassKeyResponse> observer) {
-		// FIDO2 proof-of-possession (the sk-auth challenge/signature + any user
-		// verification) is proven UPSTREAM by the Gateway's SSH handshake before this
-		// RPC; the CP resolves identity from the PUBLIC key blob only, symmetric with
-		// ResolvePin. The AUTHENTICATED caller is the mTLS peer (AuthInterceptor),
-		// never a
-		// field; the minted token binds to it so a break-glass Authorize can only come
-		// from this GW.
+		// FIDO2 proof-of-possession is proven UPSTREAM by the Gateway's SSH
+		// handshake, which reports the verified signature's flags in sk_flags; the
+		// CP maps the PUBLIC key blob to a credential and mints only when those
+		// flags assert user presence and verification. The AUTHENTICATED caller is
+		// the mTLS peer (AuthInterceptor), never a field; the minted token binds to
+		// it so a break-glass Authorize can only come from this GW.
 		UUID caller = callerGatewayId();
+		Integer skFlags = request.hasSkFlags() ? request.getSkFlags() : null;
 		Mono<ResolveBreakglassKeyResponse> result = breakglassResolution
-				.resolveKey(request.getSkPublicKeyBlob().toByteArray(), blankToNull(request.getSourceIp()),
+				.resolveKey(request.getSkPublicKeyBlob().toByteArray(), skFlags, blankToNull(request.getSourceIp()),
 						parseUuid(request.getNodeId()), caller)
 				.map(r -> ResolveBreakglassKeyResponse.newBuilder().setResolution(toResolution(r)).build())
 				.defaultIfEmpty(

@@ -4,8 +4,10 @@ import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.auth.AuthProperties;
 import io.sessionlayer.controlplane.auth.RateLimiter;
 import io.sessionlayer.controlplane.auth.Secrets;
+import io.sessionlayer.controlplane.data.runtime.BreakglassCredential;
 import io.sessionlayer.controlplane.data.runtime.BreakglassCredentialRepository;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -53,7 +55,23 @@ public class BreakglassResolutionService {
 	public record Resolution(String identity, List<String> principals, String token) {
 	}
 
-	public Mono<Resolution> resolveKey(byte[] skBlob, String sourceIp, UUID nodeId, UUID callerGatewayId) {
+	/** FIDO flag bits of a security-key signature (OpenSSH PROTOCOL.u2f). */
+	static final int USER_PRESENT = 0x01;
+	static final int USER_VERIFIED = 0x04;
+
+	static final String USER_VERIFICATION_MISSING = "user_verification_missing";
+	static final String USER_PRESENCE_MISSING = "user_presence_missing";
+
+	/**
+	 * Mints a token only for a registered, usable credential whose signature
+	 * asserted both user presence and user verification ({@code skFlags}, as the
+	 * Gateway read them from the verified signature; {@code null} when the Gateway
+	 * did not report them, which counts as neither). Every refusal answers the
+	 * Gateway the same way, so nothing it sees, or what the answer costs it, tells
+	 * a registered key from an unknown one.
+	 */
+	public Mono<Resolution> resolveKey(byte[] skBlob, Integer skFlags, String sourceIp, UUID nodeId,
+			UUID callerGatewayId) {
 		String fingerprint;
 		try {
 			fingerprint = SkPublicKey.parse(skBlob).fingerprint();
@@ -62,6 +80,10 @@ public class BreakglassResolutionService {
 		}
 		Instant now = Instant.now();
 		return credentials.findByKeyFingerprint(fingerprint).flatMap(cred -> {
+			String missing = missingAssertion(skFlags);
+			if (missing != null) {
+				return unverified(cred, missing, skFlags, sourceIp, nodeId);
+			}
 			if (!cred.active(now) || !BreakglassNodeScope.permits(cred.nodeSelector(), nodeId)) {
 				return denied("credential_unusable", sourceIp);
 			}
@@ -108,6 +130,37 @@ public class BreakglassResolutionService {
 						.then(audit.record(identity, null, "breakglass.resolve", "success", null, nodeId,
 								Map.of("method", method, "gateway_id", String.valueOf(callerGatewayId))))
 						.thenReturn(new Resolution(identity, principals == null ? List.of() : principals, token)));
+	}
+
+	/**
+	 * Why a signature cannot authenticate break-glass, or {@code null} if it can.
+	 * User verification is named first: a stolen authenticator lacks its PIN.
+	 */
+	static String missingAssertion(Integer skFlags) {
+		int flags = skFlags == null ? 0 : skFlags;
+		if ((flags & USER_VERIFIED) == 0) {
+			return USER_VERIFICATION_MISSING;
+		}
+		if ((flags & USER_PRESENT) == 0) {
+			return USER_PRESENCE_MISSING;
+		}
+		return null;
+	}
+
+	// A registered key that signed without its PIN or its touch, checked before
+	// whether the credential is still usable: a revoked key used this way is the
+	// same signal. Refused like everything else, but audited against the
+	// credential and its identity, and alerted on.
+	private Mono<Resolution> unverified(BreakglassCredential cred, String reason, Integer skFlags, String sourceIp,
+			UUID nodeId) {
+		Map<String, String> detail = new LinkedHashMap<>();
+		detail.put("reason", reason);
+		detail.put("credential_id", cred.id().toString());
+		detail.put("sk_flags", skFlags == null ? "absent" : String.format("0x%02x", skFlags));
+		detail.put("source_ip", sourceIp == null ? "" : sourceIp);
+		return alerts.unverified(cred.identity(), reason)
+				.then(audit.record("system", cred.identity(), "breakglass.resolve", "denied", null, nodeId, detail))
+				.then(Mono.empty());
 	}
 
 	private Mono<Resolution> denied(String reason, String sourceIp) {

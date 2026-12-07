@@ -29,7 +29,13 @@ public class SecurityAlertMetrics {
 	/** An agent presented a superseded credential generation (FR-JOIN-5). */
 	public static final String AGENT_CLONE_DETECTED = "agent_clone_detected";
 
-	static final List<String> KINDS = List.of(BREAKGLASS_AUTHENTICATED, AGENT_CLONE_DETECTED);
+	/**
+	 * A registered break-glass key signed without its PIN or its touch: what a
+	 * stolen authenticator looks like (FR-ACC-6).
+	 */
+	public static final String BREAKGLASS_UNVERIFIED = "breakglass_unverified";
+
+	static final List<String> KINDS = List.of(BREAKGLASS_AUTHENTICATED, AGENT_CLONE_DETECTED, BREAKGLASS_UNVERIFIED);
 
 	private final MeterRegistry registry;
 

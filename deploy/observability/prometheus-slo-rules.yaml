@@ -87,5 +87,5 @@ groups:
         labels: { severity: critical }
         annotations:
           summary: "CP security alert: {{ $labels.kind }}"
-          description: "{{ $value | humanize }} {{ $labels.kind }} alert(s) in the last 5m. breakglass_authenticated: a break-glass credential authenticated; review the breakglass.authenticated and breakglass.activation audit rows. agent_clone_detected: an agent presented a superseded credential generation; its identity is locked until an operator re-provisions it."
+          description: "{{ $value | humanize }} {{ $labels.kind }} alert(s) in the last 5m. breakglass_authenticated: a break-glass credential authenticated; review the breakglass.authenticated and breakglass.activation audit rows. breakglass_unverified: a registered break-glass key was presented without its PIN or touch and refused - treat the authenticator as stolen; the breakglass.resolve denied row names the credential. agent_clone_detected: an agent presented a superseded credential generation; its identity is locked until an operator re-provisions it."
           runbook_url: "https://github.com/SessionLayer/Documentation/blob/main/docs/operations/monitoring.md"

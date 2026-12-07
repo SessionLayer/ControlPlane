@@ -363,7 +363,7 @@ class JitMergeAuthorizeIT extends AbstractMtlsIT {
 			return OuterLegAuthGrpc.newBlockingStub(channel)
 					.resolveBreakglassKey(
 							ResolveBreakglassKeyRequest.newBuilder().setSkPublicKeyBlob(ByteString.copyFrom(sk))
-									.setSourceIp(SOURCE_IP).setNodeId(nodeId.toString()).build())
+									.setSkFlags(0x05).setSourceIp(SOURCE_IP).setNodeId(nodeId.toString()).build())
 					.getResolution();
 		} finally {
 			shutdown(channel);

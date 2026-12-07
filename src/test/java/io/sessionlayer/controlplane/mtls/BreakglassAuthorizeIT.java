@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.google.protobuf.ByteString;
 import io.grpc.ManagedChannel;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.netty.handler.ssl.SslContext;
 import io.sessionlayer.controlplane.breakglass.BreakglassCredentialService;
 import io.sessionlayer.controlplane.breakglass.SkPublicKey;
@@ -53,6 +54,8 @@ class BreakglassAuthorizeIT extends AbstractMtlsIT {
 	private AccessLockRepository accessLocks;
 	@Autowired
 	private AuditEventRepository auditEvents;
+	@Autowired
+	private MeterRegistry meters;
 
 	@Test
 	void keyResolvesThenAuthorizeAllowsWithActivationAndAlert() throws Exception {
@@ -114,6 +117,63 @@ class BreakglassAuthorizeIT extends AbstractMtlsIT {
 	}
 
 	@Test
+	void aRegisteredKeySignedWithoutItsPinOrTouchIsRefusedAuditedAndAlertedOn() throws Exception {
+		String identity = "bg-unverified-" + unique();
+		byte[] sk = skBlob((byte) 0x53);
+		credentials.register(sk, identity, List.of("root"), null, null, "admin").block();
+		UUID nodeId = seedNode();
+		EnrolledGateway gateway = enroll("gw-bg-uv-" + unique());
+
+		record Case(Integer flags, String reason, String recorded) {
+		}
+		for (Case c : List.of(new Case(0x01, "user_verification_missing", "0x01"),
+				new Case(null, "user_verification_missing", "absent"),
+				new Case(0x04, "user_presence_missing", "0x04"))) {
+			double alertsBefore = unverifiedAlerts();
+			int rowsBefore = resolveDenials(identity).size();
+
+			BreakglassResolution resolution = resolveKey(gateway, sk, nodeId, c.flags());
+
+			assertThat(resolution.getIdentity().getResolved()).as("flags %s", c.recorded()).isFalse();
+			assertThat(resolution.getBreakglassToken()).as("no token, flags %s", c.recorded()).isEmpty();
+			assertThat(unverifiedAlerts() - alertsBefore).as("one alert, flags %s", c.recorded()).isEqualTo(1.0);
+			List<AuditEvent> rows = resolveDenials(identity);
+			assertThat(rows).hasSize(rowsBefore + 1);
+			AuditEvent row = rows.get(rows.size() - 1);
+			assertThat(row.outcome()).isEqualTo("denied");
+			assertThat(row.detail().get("reason").asString()).isEqualTo(c.reason());
+			assertThat(row.detail().get("sk_flags").asString()).isEqualTo(c.recorded());
+			assertThat(row.detail().get("credential_id").asString()).isNotBlank();
+		}
+
+		// Positive control: the same key with both flags resolves and mints.
+		BreakglassResolution verified = resolveKey(gateway, sk, nodeId, 0x05);
+		assertThat(verified.getIdentity().getResolved()).isTrue();
+		assertThat(verified.getBreakglassToken()).isNotBlank();
+	}
+
+	@Test
+	void anUnknownKeyGetsTheAnswerAnUnverifiedRegisteredKeyGets() throws Exception {
+		String identity = "bg-known-" + unique();
+		byte[] registered = skBlob((byte) 0x54);
+		credentials.register(registered, identity, List.of("root"), null, null, "admin").block();
+		byte[] unknown = skBlob((byte) 0x55);
+		UUID nodeId = seedNode();
+		EnrolledGateway gateway = enroll("gw-bg-oracle-" + unique());
+
+		BreakglassResolution registeredUnverified = resolveKey(gateway, registered, nodeId, 0x01);
+		double alertsBefore = unverifiedAlerts();
+		BreakglassResolution unknownUnverified = resolveKey(gateway, unknown, nodeId, 0x01);
+		BreakglassResolution unknownVerified = resolveKey(gateway, unknown, nodeId, 0x05);
+
+		// Byte for byte the same answer: nothing tells the Gateway, or a client
+		// timing it, whether a key is registered.
+		assertThat(unknownUnverified).isEqualTo(registeredUnverified);
+		assertThat(unknownVerified).isEqualTo(registeredUnverified);
+		assertThat(unverifiedAlerts()).as("an unknown key raises no alert").isEqualTo(alertsBefore);
+	}
+
+	@Test
 	void offlineCodeResolvesSingleUse() {
 		String identity = "bg-code-" + unique();
 		var issued = credentials.issueOfflineCodes(identity, List.of("root"), null, null, 1, null, "admin").block();
@@ -157,12 +217,28 @@ class BreakglassAuthorizeIT extends AbstractMtlsIT {
 				});
 	}
 
+	// A break-glass signature asserts user presence and user verification.
 	private BreakglassResolution resolveKey(EnrolledGateway gateway, byte[] sk, UUID nodeId) {
-		return outerLeg(gateway,
-				stub -> stub.resolveBreakglassKey(
-						ResolveBreakglassKeyRequest.newBuilder().setSkPublicKeyBlob(ByteString.copyFrom(sk))
-								.setSourceIp(SOURCE_IP).setNodeId(nodeId.toString()).build())
-						.getResolution());
+		return resolveKey(gateway, sk, nodeId, 0x05);
+	}
+
+	/** {@code skFlags == null}: a Gateway that does not report the flags. */
+	private BreakglassResolution resolveKey(EnrolledGateway gateway, byte[] sk, UUID nodeId, Integer skFlags) {
+		ResolveBreakglassKeyRequest.Builder request = ResolveBreakglassKeyRequest.newBuilder()
+				.setSkPublicKeyBlob(ByteString.copyFrom(sk)).setSourceIp(SOURCE_IP).setNodeId(nodeId.toString());
+		if (skFlags != null) {
+			request.setSkFlags(skFlags);
+		}
+		return outerLeg(gateway, stub -> stub.resolveBreakglassKey(request.build()).getResolution());
+	}
+
+	private double unverifiedAlerts() {
+		return meters.counter("sessionlayer.security.alerts", "kind", "breakglass_unverified").count();
+	}
+
+	private List<AuditEvent> resolveDenials(String subject) {
+		return auditEvents.findByActor("system").filter(e -> "breakglass.resolve".equals(e.action()))
+				.filter(e -> subject.equals(e.subject())).collectList().block();
 	}
 
 	private BreakglassResolution resolveCode(EnrolledGateway gateway, String code, UUID nodeId) {
