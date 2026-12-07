@@ -139,16 +139,27 @@ CREATE FUNCTION config.operator_settings_retention_ratchet() RETURNS trigger
     AS $$
 DECLARE
     owner_role name;
+    floor_days constant integer := 365;
 BEGIN
     -- The evidence-retention knobs move one way only (the REST contract): audit
     -- and recording retention only grow, and the default WORM mode only moves from
     -- governance to compliance. The API refuses the other direction, and so does
     -- the database, for anyone but the table owner: audit_retention_days is the
     -- audit prune's floor, and the recording knobs decide what new recordings
-    -- keep and whether they can be deleted.
+    -- keep and whether they can be deleted. The runtime role cannot delete the
+    -- singleton, so it cannot reset it either: an insert, which only happens when
+    -- no row exists, may not start below the shipped defaults (365 days each, the
+    -- column defaults and OperatorSettings.defaults()).
     SELECT pg_get_userbyid(c.relowner) INTO owner_role FROM pg_class c
         WHERE c.oid = 'config.operator_settings'::regclass;
     IF current_user IS NOT DISTINCT FROM owner_role THEN
+        RETURN NEW;
+    END IF;
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.audit_retention_days < floor_days OR NEW.recording_retention_days < floor_days THEN
+            RAISE EXCEPTION 'operator settings start at no less than % days of audit and recording retention; less is a database-owner action', floor_days
+                USING ERRCODE = 'insufficient_privilege';
+        END IF;
         RETURN NEW;
     END IF;
     IF NEW.audit_retention_days < OLD.audit_retention_days THEN
@@ -167,7 +178,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION config.operator_settings_retention_ratchet() IS 'Refuses, from anyone but the table owner, a shorter audit or recording retention and a default WORM mode moved back from compliance.';
+COMMENT ON FUNCTION config.operator_settings_retention_ratchet() IS 'Refuses, from anyone but the table owner, a shorter audit or recording retention, a default WORM mode moved back from compliance, and a new row below the shipped retention defaults.';
 
 CREATE FUNCTION runtime.audit_hash_field(value text) RETURNS bytea
     LANGUAGE sql IMMUTABLE
@@ -1866,7 +1877,7 @@ CREATE TRIGGER audit_event_no_update_delete BEFORE DELETE OR UPDATE ON runtime.a
 
 CREATE TRIGGER audit_event_prune_guard BEFORE INSERT ON runtime.audit_event FOR EACH ROW EXECUTE FUNCTION runtime.audit_event_prune_guard();
 
-CREATE TRIGGER operator_settings_retention_ratchet BEFORE UPDATE ON config.operator_settings FOR EACH ROW EXECUTE FUNCTION config.operator_settings_retention_ratchet();
+CREATE TRIGGER operator_settings_retention_ratchet BEFORE INSERT OR UPDATE ON config.operator_settings FOR EACH ROW EXECUTE FUNCTION config.operator_settings_retention_ratchet();
 
 CREATE TRIGGER ca_key_claim_no_truncate BEFORE TRUNCATE ON runtime.ca_key_claim FOR EACH STATEMENT EXECUTE FUNCTION runtime.ca_key_claim_immutable();
 
@@ -1977,7 +1988,7 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE config.jit_policy TO cp_runtime;
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE config.node_policy TO cp_runtime;
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE config.operator_settings TO cp_runtime;
+GRANT SELECT,INSERT,UPDATE ON TABLE config.operator_settings TO cp_runtime;
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE config.platform_role TO cp_runtime;
 

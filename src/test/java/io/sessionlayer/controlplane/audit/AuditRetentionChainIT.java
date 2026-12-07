@@ -257,6 +257,34 @@ class AuditRetentionChainIT {
 		assertThat(setting("default_worm_mode", String.class)).isEqualTo("governance");
 	}
 
+	/**
+	 * The ratchet cannot be sidestepped by replacing the row: the runtime role may
+	 * not delete the singleton, and a row it inserts (only possible when none
+	 * exists) may not start below the shipped retention defaults.
+	 */
+	@Test
+	void aDeleteThenInsertDowngradeIsRefused() {
+		owner().sql("INSERT INTO config.operator_settings (id) VALUES (gen_random_uuid()) ON CONFLICT (singleton) "
+				+ "DO NOTHING").then().block();
+		owner().sql("UPDATE config.operator_settings SET default_worm_mode = 'compliance'").then().block();
+
+		StepVerifier.create(db.sql("DELETE FROM config.operator_settings").then())
+				.verifyErrorMatches(e -> NestedExceptionUtils.getMostSpecificCause(e).getMessage()
+						.contains("permission denied"));
+		assertThat(setting("default_worm_mode", String.class)).isEqualTo("compliance");
+
+		// Were the row gone (only the owner can remove it), a weaker one may not
+		// take its place; the defaults may.
+		owner().sql("DELETE FROM config.operator_settings").then().block();
+		StepVerifier.create(db.sql("INSERT INTO config.operator_settings (id, audit_retention_days, "
+				+ "recording_retention_days) VALUES (gen_random_uuid(), 1, 1)").then())
+				.verifyErrorMatches(e -> NestedExceptionUtils.getMostSpecificCause(e).getMessage()
+						.contains("no less than 365 days"));
+		db.sql("INSERT INTO config.operator_settings (id) VALUES (gen_random_uuid())").then().block();
+		assertThat(setting("audit_retention_days", Integer.class)).isEqualTo(365);
+		assertThat(setting("default_worm_mode", String.class)).isEqualTo("governance");
+	}
+
 	private <T> T setting(String column, Class<T> type) {
 		return db.sql("SELECT " + column + " FROM config.operator_settings").map(row -> row.get(column, type)).one()
 				.block();
