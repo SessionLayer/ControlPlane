@@ -406,6 +406,43 @@ class AutoPinIT extends AbstractMtlsIT {
 		assertThat(latestPinCreateReason(login.identity())).isEqualTo("fingerprint_pinned_to_other_identity");
 	}
 
+	// A key once pinned to someone else is never auto-pinned to another identity,
+	// even after that pin is revoked: a host holding bob's forwarded agent proves
+	// his key and finishes its own OTP. An admin may still pin it deliberately.
+	@Test
+	void aKeyOncePinnedToAnotherIdentityIsNotAutoPinnedAfterThatPinIsRevoked() {
+		Login alice = login("alice-" + unique(), "10.90.24.7");
+		String fingerprint = fingerprint();
+		Pin bobs = pinService.create(fingerprint, "bob-" + unique(), null, List.of("deploy"), 600, "admin").block();
+		pinService.revoke(bobs.id(), "test-admin", "offboarding").block();
+
+		AuthorizeResponse response = authorize(gateway(), alice, fingerprint, alice.token());
+
+		assertThat(response.getDecision()).isEqualTo(Decision.DECISION_ALLOW);
+		assertThat(pinsFor(fingerprint)).extracting(Pin::identity).doesNotContain(alice.identity());
+		assertThat(latestPinCreate(alice.identity())).isEqualTo("denied|auto|" + gateway().gatewayId());
+		assertThat(latestPinCreateReason(alice.identity())).isEqualTo("fingerprint_was_pinned_to_other_identity");
+
+		Pin admin = pinService.create(fingerprint, alice.identity(), null, List.of("deploy"), 600, "admin").block();
+		assertThat(admin.kind()).isEqualTo(Pin.KIND_ADMIN);
+		assertThat(admin.identity()).isEqualTo(alice.identity());
+	}
+
+	@Test
+	void aKeyOncePinnedToAnotherIdentityIsNotAutoPinnedAfterThatPinExpires() {
+		Login alice = login("alice-" + unique(), "10.90.25.7");
+		String fingerprint = fingerprint();
+		String bob = "bob-" + unique();
+		Instant aMinuteAgo = Instant.now().minusSeconds(60);
+		pinRepository.save(Pin.create(fingerprint, bob, null, List.of("deploy"), aMinuteAgo, Pin.KIND_AUTO)).block();
+
+		AuthorizeResponse response = authorize(gateway(), alice, fingerprint, alice.token());
+
+		assertThat(response.getDecision()).isEqualTo(Decision.DECISION_ALLOW);
+		assertThat(pinsFor(fingerprint)).extracting(Pin::identity).doesNotContain(alice.identity());
+		assertThat(latestPinCreateReason(alice.identity())).isEqualTo("fingerprint_was_pinned_to_other_identity");
+	}
+
 	// Guards 4 and 5: the token is bound to the identity as the decision names it,
 	// stored as a hash only, lives at most 60 s, and never reaches a log line.
 	@Test

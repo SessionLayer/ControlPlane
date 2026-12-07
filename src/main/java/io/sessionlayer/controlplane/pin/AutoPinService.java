@@ -56,12 +56,13 @@ import reactor.core.publisher.Mono;
  * <p>
  * Three guards keep an automatic pin from changing what a key authenticates as.
  * An admin pin for the same {identity, fingerprint} is left exactly as it is. A
- * fingerprint with a live pin under any other identity is not pinned at all;
- * that is stricter than ResolvePin, which refuses only an ambiguous match from
- * one source, so an automatic pin never makes a key name two principals, from
- * any address. And a key registered as a break-glass credential is never
- * pinned, as an admin pin of it is not: break-glass requires the key's user
- * verification, which a pinned key would no longer need.
+ * fingerprint that has ever been pinned to any other identity, live, revoked or
+ * expired, is not pinned at all; that is stricter than ResolvePin, which
+ * refuses only an ambiguous match from one source, so an automatic pin never
+ * makes a key name two principals, from any address, and never moves a key from
+ * one person to another. And a key registered as a break-glass credential is
+ * never pinned, as an admin pin of it is not: break-glass requires the key's
+ * user verification, which a pinned key would no longer need.
  */
 @Service
 public class AutoPinService {
@@ -275,6 +276,15 @@ public class AutoPinService {
 							.anyMatch(other -> other.active(now) && !identity.equals(canonical(other.identity())));
 					if (pinnedElsewhere) {
 						return refuse(actor, identity, "fingerprint_pinned_to_other_identity", fingerprint);
+					}
+					// A key once pinned to someone else stays theirs to automatic pinning, even
+					// revoked or expired: a host holding that person's forwarded agent can prove
+					// the key on its own connection and finish its own OTP. Only an admin pins it
+					// to another identity.
+					boolean wasPinnedElsewhere = existing.stream()
+							.anyMatch(other -> !identity.equals(canonical(other.identity())));
+					if (wasPinnedElsewhere) {
+						return refuse(actor, identity, "fingerprint_was_pinned_to_other_identity", fingerprint);
 					}
 					// Revoked rows are history, never reissued: after any revoke the key gets a new
 					// row. An unrevoked auto pin is reissued even once expired; nobody revoked it,
