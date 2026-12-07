@@ -10,6 +10,12 @@ Every error the Control Plane REST API returns is an RFC 9457 problem document
 | `title` | A short summary of the type. Do not match on it. |
 | `detail` | What went wrong with this request. Do not match on it. |
 
+One `409` adds an extension member (RFC 9457 §3.2):
+
+| Member | On | Meaning |
+|---|---|---|
+| `drainableAt` | `POST /v1/cas/{caId}/drain`, refusing an early drain | When the drain becomes allowed (RFC 3339 date-time). |
+
 Two responses use another shape, because another specification or the operation
 fixes it:
 

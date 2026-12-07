@@ -1,6 +1,7 @@
 package io.sessionlayer.controlplane.data;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.sessionlayer.controlplane.data.config.BreakglassPolicy;
 import io.sessionlayer.controlplane.data.config.BreakglassPolicyRepository;
@@ -81,6 +82,14 @@ class ConfigRepositoryCrudIT extends AbstractDataIT {
 		assertThat(updated.version()).isGreaterThan(ca.version());
 		assertThat(caConfigs.findByCaKindAndRotationState("session", "active").block().backend()).isEqualTo("aws_kms");
 
+		// The active CA of a kind cannot be deleted (trigger ca_config_keep_active);
+		// once it is retired, it can.
+		assertThatThrownBy(() -> caConfigs.deleteById(ca.id()).block()).hasMessageContaining("cannot be deleted");
+		assertThat(caConfigs.findById(ca.id()).block()).isNotNull();
+		CaConfig retired = caConfigs.findById(ca.id()).block();
+		caConfigs.save(new CaConfig(retired.id(), retired.name(), retired.caKind(), retired.backend(),
+				retired.keyReference(), retired.algorithm(), "expired", retired.origin(), retired.version(),
+				retired.createdAt(), retired.updatedAt())).block();
 		caConfigs.deleteById(ca.id()).block();
 		assertThat(caConfigs.findById(ca.id()).block()).isNull();
 	}

@@ -9,11 +9,13 @@ import static org.mockito.Mockito.when;
 import io.sessionlayer.controlplane.ca.backend.azure.AzureKeyVaultCaProvisioner;
 import io.sessionlayer.controlplane.ca.backend.azure.AzureKeyVaultSignerFactory;
 import io.sessionlayer.controlplane.configapi.CaConfigService;
+import io.sessionlayer.controlplane.configapi.CaRotationStepService;
 import io.sessionlayer.controlplane.data.config.CaConfig;
 import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterial;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterialRepository;
 import io.sessionlayer.controlplane.support.AbstractAuthIT;
+import io.sessionlayer.controlplane.support.CaConfigCleanup;
 import io.sessionlayer.controlplane.web.ApiProblemException;
 import java.security.KeyPairGenerator;
 import java.security.interfaces.ECPublicKey;
@@ -26,6 +28,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.r2dbc.core.DatabaseClient;
 
 class AzureKeyVaultRotationIT extends AbstractAuthIT {
 
@@ -55,7 +58,11 @@ class AzureKeyVaultRotationIT extends AbstractAuthIT {
 	@Autowired
 	private CaConfigService caConfigService;
 	@Autowired
+	private CaRotationStepService rotationSteps;
+	@Autowired
 	private CaConfigRepository caConfigs;
+	@Autowired
+	private DatabaseClient db;
 	@Autowired
 	private CaKeyMaterialRepository caKeyMaterials;
 
@@ -64,7 +71,7 @@ class AzureKeyVaultRotationIT extends AbstractAuthIT {
 		// runtime.ca_key_material has NO FK to config.ca_config (a snapshot ref
 		// across the runtime/config boundary), so its rows do not cascade - they are
 		// left behind and each test seeds its own ids.
-		caConfigs.deleteAll().block();
+		CaConfigCleanup.deleteAll(db);
 		Mockito.reset(azureFactory);
 	}
 
@@ -91,8 +98,10 @@ class AzureKeyVaultRotationIT extends AbstractAuthIT {
 		when(azureFactory.fetchPublicKey(any())).thenReturn(publicKey);
 		UUID id = seedActiveLocalCa();
 
-		CaConfig active = caConfigService.rotate(id, ACTOR, "azure_keyvault",
+		CaConfig incoming = caConfigService.rotate(id, ACTOR, "azure_keyvault",
 				"https://myvault.vault.azure.net/keys/session-ca/" + VERSION, "ecdsa-p256").block();
+		assertThat(incoming.rotationState()).isEqualTo("incoming");
+		CaConfig active = rotationSteps.promote(incoming.id(), ACTOR).block();
 
 		assertThat(active.backend()).isEqualTo("azure_keyvault");
 		assertThat(active.keyReference()).isEqualTo("https://myvault.vault.azure.net/keys/session-ca/" + VERSION);

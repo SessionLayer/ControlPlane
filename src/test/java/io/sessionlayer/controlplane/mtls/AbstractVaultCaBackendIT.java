@@ -14,6 +14,7 @@ import io.sessionlayer.controlplane.ca.CaRotationService;
 import io.sessionlayer.controlplane.ca.CaSignerService;
 import io.sessionlayer.controlplane.ca.key.SshEcdsaPublicKeys;
 import io.sessionlayer.controlplane.configapi.CaConfigService;
+import io.sessionlayer.controlplane.configapi.CaRotationStepService;
 import io.sessionlayer.controlplane.data.config.CaConfig;
 import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterial;
@@ -77,6 +78,8 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 
 	@Autowired
 	private CaConfigService caConfigService;
+	@Autowired
+	private CaRotationStepService rotationSteps;
 	@Autowired
 	private CaConfigRepository caConfigs;
 	@Autowired
@@ -142,12 +145,15 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 			sealed = false;
 		}
 		for (String kind : List.of("user", "session", "host")) {
+			CaConfig pending = caConfigs.findByCaKindAndRotationState(kind, "incoming").block();
+			if (pending != null) {
+				caConfigService.delete(pending.id(), ACTOR).block();
+			}
 			CaConfig active = caConfigs.findByCaKindAndRotationState(kind, "active").block();
 			if (active != null && !"local".equals(active.backend())) {
-				caConfigService.rotate(active.id(), ACTOR, "local", "local:restore-" + UUID.randomUUID(), "ecdsa-p256")
-						.block();
+				rotateAndPromote(active, "local", "local:restore-" + UUID.randomUUID());
 			}
-			caRotation.drain(kind).block();
+			drainOutgoing(kind);
 		}
 		for (RecordingVaultProxy.Call call : proxy().calls()) {
 			String line = call.method() + " " + call.path();
@@ -165,7 +171,23 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 
 	protected CaConfig adopt(String kind, String keyReference) {
 		CaConfig active = caConfigs.findByCaKindAndRotationState(kind, "active").block();
-		return caConfigService.rotate(active.id(), ACTOR, "vault", keyReference, "ecdsa-p256").block();
+		return rotateAndPromote(active, "vault", keyReference);
+	}
+
+	/**
+	 * Retires every outgoing CA of the kind at once, as a drain with force would.
+	 */
+	private void drainOutgoing(String kind) {
+		caConfigs.findByCaKind(kind).filter(ca -> "outgoing".equals(ca.rotationState())).concatMap(caRotation::drain)
+				.blockLast();
+	}
+
+	/**
+	 * Begins a rotation from {@code from} and promotes the incoming CA it stores.
+	 */
+	private CaConfig rotateAndPromote(CaConfig from, String backend, String keyReference) {
+		CaConfig incoming = caConfigService.rotate(from.id(), ACTOR, backend, keyReference, "ecdsa-p256").block();
+		return rotationSteps.promote(incoming.id(), ACTOR).block();
 	}
 
 	protected ApiProblemException adoptionRefused(String kind, String keyReference, String algorithm) {
@@ -405,8 +427,8 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 		CaConfig retiredCa = adopt("user", retired + "/roles/users");
 		String replacement = vault().mountSshCa("ssh-users", "ec", 256);
 		vault().writeRole(replacement, "users", vault().userRole(replacement));
-		caConfigService.rotate(retiredCa.id(), ACTOR, "vault", replacement + "/roles/users", "ecdsa-p256").block();
-		caRotation.drain("user").block();
+		rotateAndPromote(retiredCa, "vault", replacement + "/roles/users");
+		drainOutgoing("user");
 		assertThat(caConfigs.findById(retiredCa.id()).block().rotationState()).isEqualTo("expired");
 		vault().writeRole(retired, "session", vault().sessionRole());
 
@@ -576,8 +598,7 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 
 		// Re-adopting the same mount and role pins the new key and keeps the old one
 		// trusted through the overlap.
-		CaConfig readopted = caConfigService
-				.rotate(adopted.id(), ACTOR, "vault", mount + "/roles/session", "ecdsa-p256").block();
+		CaConfig readopted = rotateAndPromote(adopted, "vault", mount + "/roles/session");
 		assertThat(readopted.id()).isNotEqualTo(adopted.id());
 		assertThat(signSessionCertificate(gateway, signingToken(gateway, UUID.randomUUID(), List.of("shell")),
 				innerKeyBlob(), null).getCertificateLine()).isNotBlank();
@@ -589,8 +610,7 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 		CaConfig firstCa = adopt("session", first + "/roles/session");
 		String second = sessionMount();
 
-		CaConfig secondCa = caConfigService
-				.rotate(firstCa.id(), ACTOR, "vault", second + "/roles/session", "ecdsa-p256").block();
+		CaConfig secondCa = rotateAndPromote(firstCa, "vault", second + "/roles/session");
 
 		assertThat(caConfigs.findById(firstCa.id()).block().rotationState()).isEqualTo("outgoing");
 		assertThat(secondCa.rotationState()).isEqualTo("active");
@@ -601,7 +621,7 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 		assertThat(caSigner.activeSigner("session").block().caPublicKeyBlob())
 				.isEqualTo(blobOf(vault().caPublicKeyLine(second)));
 
-		caRotation.drain("session").block();
+		drainOutgoing("session");
 		assertThat(caRotation.trustedCaKeys("session").block().stream().map(AbstractVaultCaBackendIT::blobOf))
 				.noneSatisfy(key -> assertThat(key).isEqualTo(blobOf(vault().caPublicKeyLine(first))));
 	}

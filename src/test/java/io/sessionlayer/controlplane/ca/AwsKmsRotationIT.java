@@ -9,11 +9,13 @@ import io.sessionlayer.controlplane.ca.backend.aws.LocalKms;
 import io.sessionlayer.controlplane.ca.cert.CertificateProfiles;
 import io.sessionlayer.controlplane.ca.key.SshEcdsaPublicKeys;
 import io.sessionlayer.controlplane.configapi.CaConfigService;
+import io.sessionlayer.controlplane.configapi.CaRotationStepService;
 import io.sessionlayer.controlplane.data.config.CaConfig;
 import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterial;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterialRepository;
 import io.sessionlayer.controlplane.support.AbstractAuthIT;
+import io.sessionlayer.controlplane.support.CaConfigCleanup;
 import io.sessionlayer.controlplane.web.ApiProblemException;
 import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
@@ -27,6 +29,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
@@ -47,9 +50,13 @@ class AwsKmsRotationIT extends AbstractAuthIT {
 	@Autowired
 	private CaConfigService caConfigService;
 	@Autowired
+	private CaRotationStepService rotationSteps;
+	@Autowired
 	private CaSignerService signerService;
 	@Autowired
 	private CaConfigRepository caConfigs;
+	@Autowired
+	private DatabaseClient db;
 	@Autowired
 	private CaKeyMaterialRepository caKeyMaterials;
 
@@ -58,12 +65,18 @@ class AwsKmsRotationIT extends AbstractAuthIT {
 		// runtime.ca_key_material has NO FK to config.ca_config (a snapshot ref
 		// across the runtime/config boundary), so its rows do not cascade - they are
 		// left behind and each test seeds its own ids.
-		caConfigs.deleteAll().block();
+		CaConfigCleanup.deleteAll(db);
 	}
 
 	private UUID seedActiveLocalCa() {
 		return caConfigService.create(ACTOR, "ca-" + UUID.randomUUID(), "session", "local",
 				"local:seed-" + UUID.randomUUID(), "ecdsa-p256").block().id();
+	}
+
+	/** Rotates the session kind onto {@code keyArn} and promotes it. */
+	private void rotateOntoKms(String keyArn) {
+		CaConfig incoming = caConfigService.rotate(seedActiveLocalCa(), ACTOR, "aws_kms", keyArn, "ecdsa-p256").block();
+		rotationSteps.promote(incoming.id(), ACTOR).block();
 	}
 
 	private static ECPublicKey kmsPublicKey(String keyArn) throws Exception {
@@ -82,7 +95,9 @@ class AwsKmsRotationIT extends AbstractAuthIT {
 		String keyArn = LocalKms.createSigningKey();
 		UUID seeded = seedActiveLocalCa();
 
-		CaConfig active = caConfigService.rotate(seeded, ACTOR, "aws_kms", keyArn, "ecdsa-p256").block();
+		CaConfig incoming = caConfigService.rotate(seeded, ACTOR, "aws_kms", keyArn, "ecdsa-p256").block();
+		assertThat(incoming.rotationState()).isEqualTo("incoming");
+		CaConfig active = rotationSteps.promote(incoming.id(), ACTOR).block();
 
 		assertThat(active.backend()).isEqualTo("aws_kms");
 		assertThat(active.keyReference()).isEqualTo(keyArn);
@@ -100,7 +115,7 @@ class AwsKmsRotationIT extends AbstractAuthIT {
 	@Test
 	void theRotatedCaIssuesCertificatesSignedByTheKmsHeldKey() throws Exception {
 		String keyArn = LocalKms.createSigningKey();
-		caConfigService.rotate(seedActiveLocalCa(), ACTOR, "aws_kms", keyArn, "ecdsa-p256").block();
+		rotateOntoKms(keyArn);
 
 		SshCertSigner signer = signerService.activeSigner("session").block(Duration.ofSeconds(10));
 		OpenSshCertificate certificate = signer.signCertificate(
@@ -120,7 +135,7 @@ class AwsKmsRotationIT extends AbstractAuthIT {
 	@Test
 	void aKmsKeyThatStopsSigningNeverDegradesToTheLocalBackend() throws Exception {
 		String keyArn = LocalKms.createSigningKey();
-		caConfigService.rotate(seedActiveLocalCa(), ACTOR, "aws_kms", keyArn, "ecdsa-p256").block();
+		rotateOntoKms(keyArn);
 		// Read before disabling: KMS refuses GetPublicKey on a disabled key too.
 		byte[] adoptedKey = kmsPublicKey(keyArn).getEncoded();
 		LocalKms.disable(keyArn);

@@ -16,12 +16,16 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 /**
- * CA rotation without fleet downtime: overlap-then-drain over
+ * CA rotation without fleet downtime, in three operator-driven steps over
  * {@code ca_config.rotation_state} ({@code incoming → active → outgoing →
- * expired}) with the partial-unique active-per-kind index as a backstop. During
- * an overlap the trusted set (what nodes trust via {@code TrustedUserCAKeys})
- * contains the incoming (pre-published), active and outgoing CA keys, so no
- * in-flight or new session is rejected; {@code expired} keys drop out of trust.
+ * expired}), with the partial-unique active-per-kind and incoming-per-kind
+ * indexes as backstops. A rotation stores the new key as {@code incoming},
+ * where it is trusted but signs nothing; {@link #promote} makes it
+ * {@code active} once the operator has distributed it; {@link #drain} retires
+ * the {@code outgoing} key once certificates it signed have expired. The
+ * trusted set (what nodes trust via {@code TrustedUserCAKeys}, and clients via
+ * {@code @cert-authority}) is every incoming, active and outgoing key;
+ * {@code expired} keys drop out of it.
  */
 @Service
 public class CaRotationService {
@@ -90,6 +94,13 @@ public class CaRotationService {
 	 * a key service that holds one CA key per mount (Vault), naming the same mount
 	 * for two kinds is exactly this.
 	 */
+	/** The kind has no {@code incoming} CA, so a promote has nothing to move. */
+	public static final class NothingToPromote extends RuntimeException {
+		public NothingToPromote(String kind) {
+			super("no incoming " + kind + " CA to promote");
+		}
+	}
+
 	public static final class KeyBacksAnotherKind extends RuntimeException {
 		public KeyBacksAnotherKind(String kind, String otherKind) {
 			super("the incoming key for the '" + kind + "' CA is, or was, the '" + otherKind + "' CA's key; a CA key"
@@ -227,10 +238,15 @@ public class CaRotationService {
 		return tx.transactional(body).then();
 	}
 
-	public Mono<Void> drain(String kind) {
-		Mono<Void> body = caConfigs.findByCaKind(kind).filter(c -> "outgoing".equals(c.rotationState()))
-				.concatMap(c -> caConfigs.save(withState(c, "expired"))).then();
-		return tx.transactional(body).then();
+	/**
+	 * Moves one {@code outgoing} CA to {@code expired}. The version check of the
+	 * save refuses a row that changed since {@code outgoing} was read.
+	 */
+	public Mono<CaConfig> drain(CaConfig outgoing) {
+		if (!"outgoing".equals(outgoing.rotationState())) {
+			return Mono.error(new IllegalStateException("CA " + outgoing.id() + " is not outgoing"));
+		}
+		return tx.transactional(caConfigs.save(withState(outgoing, "expired")));
 	}
 
 	private Mono<Void> demote(String kind, String from, String to) {
@@ -239,8 +255,8 @@ public class CaRotationService {
 
 	private Mono<Void> promoteFirst(String kind, String from, String to) {
 		return caConfigs.findByCaKind(kind).filter(c -> from.equals(c.rotationState())).next()
-				.switchIfEmpty(Mono.error(new IllegalStateException("no " + from + " " + kind + " CA to promote")))
-				.flatMap(c -> caConfigs.save(withState(c, to))).then();
+				.switchIfEmpty(Mono.error(new NothingToPromote(kind))).flatMap(c -> caConfigs.save(withState(c, to)))
+				.then();
 	}
 
 	private static CaConfig withState(CaConfig c, String state) {

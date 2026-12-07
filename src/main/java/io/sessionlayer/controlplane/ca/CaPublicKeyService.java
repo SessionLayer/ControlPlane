@@ -7,13 +7,15 @@ import java.security.KeyFactory;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
+import java.util.List;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
 /**
- * Exports the active SSH CA's PUBLIC key - the material a node installs into
- * {@code TrustedUserCAKeys}. Public material only.
+ * Exports an SSH CA kind's PUBLIC keys - the active key, and every key the kind
+ * trusts, which is the material a node installs into {@code TrustedUserCAKeys}.
+ * Public material only.
  *
  * <p>
  * Like the mTLS trust-anchor export, this deliberately does NOT go through the
@@ -31,12 +33,16 @@ public class CaPublicKeyService {
 	// diverge on any edit and labelling P-256 bytes with the config's later
 	// nistp521 emits a well-formed line for the wrong key type. Every node then
 	// rejects the certificate at session time with nothing pointing back here.
-	private static final String ACTIVE_PUBLIC_KEY_SQL = """
+	//
+	// Every trusted key of the kind, active first, then incoming, then outgoing.
+	private static final String TRUSTED_PUBLIC_KEYS_SQL = """
 			SELECT k.public_key AS public_key, k.key_type AS key_type, c.name AS name,
 			       c.rotation_state AS rotation_state
 			FROM runtime.ca_key_material k
 			JOIN config.ca_config c ON c.id = k.ca_config_id
-			WHERE c.ca_kind = :caKind AND c.rotation_state = 'active'""";
+			WHERE c.ca_kind = :caKind AND c.rotation_state IN ('active', 'incoming', 'outgoing')
+			ORDER BY CASE c.rotation_state WHEN 'active' THEN 0 WHEN 'incoming' THEN 1 ELSE 2 END,
+			         c.created_at, c.id""";
 
 	private final DatabaseClient db;
 
@@ -48,12 +54,29 @@ public class CaPublicKeyService {
 			String opensshPublicKey, String fingerprint) {
 	}
 
+	/**
+	 * The active key, and every key the kind trusts: what a node's
+	 * {@code TrustedUserCAKeys} or a client's {@code @cert-authority} entries must
+	 * hold through a rotation.
+	 */
+	public record ExportedCaPublicKeys(ExportedCaPublicKey active, List<ExportedCaPublicKey> trusted) {
+	}
+
 	public Mono<ExportedCaPublicKey> activePublicKey(String caKind) {
-		return db.sql(ACTIVE_PUBLIC_KEY_SQL).bind("caKind", caKind)
+		return publicKeys(caKind).map(ExportedCaPublicKeys::active);
+	}
+
+	public Mono<ExportedCaPublicKeys> publicKeys(String caKind) {
+		return db.sql(TRUSTED_PUBLIC_KEYS_SQL).bind("caKind", caKind)
 				.map(row -> describe(caKind, row.get("public_key", byte[].class), row.get("name", String.class),
 						row.get("key_type", String.class), row.get("rotation_state", String.class)))
-				.one().switchIfEmpty(Mono.error(
-						new ApiProblemException(ApiProblemType.NOT_FOUND, "no active CA of kind '" + caKind + "'")));
+				.all().collectList().flatMap(trusted -> {
+					if (trusted.isEmpty() || !"active".equals(trusted.getFirst().rotationState())) {
+						return Mono.error(new ApiProblemException(ApiProblemType.NOT_FOUND,
+								"no active CA of kind '" + caKind + "'"));
+					}
+					return Mono.just(new ExportedCaPublicKeys(trusted.getFirst(), List.copyOf(trusted)));
+				});
 	}
 
 	private static ExportedCaPublicKey describe(String caKind, byte[] spkiDer, String name, String storedKeyType,
@@ -75,8 +98,8 @@ public class CaPublicKeyService {
 		try {
 			return CaKeyType.fromKeyTypeName(storedKeyType);
 		} catch (IllegalArgumentException unassemblable) {
-			throw ApiProblemException.conflict("the active '" + caKind + "' CA's stored key is of type '"
-					+ storedKeyType + "', which this Control Plane cannot assemble, so no OpenSSH public key can be "
+			throw ApiProblemException.conflict("a trusted '" + caKind + "' CA's stored key is of type '" + storedKeyType
+					+ "', which this Control Plane cannot assemble, so no OpenSSH public key can be "
 					+ "exported for it");
 		}
 	}

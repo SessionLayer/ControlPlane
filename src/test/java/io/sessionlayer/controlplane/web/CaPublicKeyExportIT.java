@@ -5,17 +5,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.sessionlayer.controlplane.api.model.CaPublicKey;
 import io.sessionlayer.controlplane.ca.CaProvisioningService;
 import io.sessionlayer.controlplane.ca.key.SshEcdsaPublicKeys;
+import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.platform.PlatformPermissions;
 import io.sessionlayer.controlplane.support.AbstractConfigApiIT;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
 import org.springframework.r2dbc.core.DatabaseClient;
 
 class CaPublicKeyExportIT extends AbstractConfigApiIT {
@@ -24,6 +27,8 @@ class CaPublicKeyExportIT extends AbstractConfigApiIT {
 	private CaProvisioningService provisioning;
 	@Autowired
 	private DatabaseClient db;
+	@Autowired
+	private CaConfigRepository caConfigs;
 
 	@BeforeEach
 	void provisionCas() {
@@ -61,6 +66,55 @@ class CaPublicKeyExportIT extends AbstractConfigApiIT {
 						+ " WHERE c.ca_kind = :kind AND c.rotation_state = 'active'")
 				.bind("kind", caKind).map(row -> row.get("pk", byte[].class)).one().block();
 		assertThat(spki).isEqualTo(stored);
+	}
+
+	/**
+	 * The export lists every key the kind trusts, active first: the incoming key as
+	 * soon as a rotation begins, the outgoing key until it is drained.
+	 */
+	@Test
+	void theTrustedSetFollowsARotationWithTheActiveKeyFirst() {
+		String bearer = tokenWith("svc-cak-rot-" + UUID.randomUUID(), PlatformPermissions.NODE_ENROLL,
+				PlatformPermissions.CA_ROTATE);
+		CaPublicKey before = export(bearer, "user");
+		assertThat(before.getTrusted()).singleElement().satisfies(key -> {
+			assertThat(key.getRotationState().getValue()).isEqualTo("active");
+			assertThat(key.getOpensshPublicKey()).isEqualTo(before.getOpensshPublicKey());
+		});
+		String original = caConfigs.findByCaKindAndRotationState("user", "active").block().id().toString();
+
+		String incoming = (String) client.post().uri("/v1/cas/" + original + "/rotate")
+				.header("Authorization", "Bearer " + bearer).contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of())
+				.exchange().expectStatus().isOk().expectBody(Map.class).returnResult().getResponseBody().get("id");
+		CaPublicKey during = export(bearer, "user");
+		assertThat(during.getOpensshPublicKey()).isEqualTo(before.getOpensshPublicKey());
+		assertThat(during.getTrusted()).extracting(key -> key.getRotationState().getValue()).containsExactly("active",
+				"incoming");
+		assertThat(during.getTrusted().get(0).getOpensshPublicKey()).isEqualTo(before.getOpensshPublicKey());
+		String incomingLine = during.getTrusted().get(1).getOpensshPublicKey();
+		assertThat(incomingLine).isNotEqualTo(before.getOpensshPublicKey());
+		assertThat(during.getTrusted().get(1).getFingerprint())
+				.isEqualTo(SshEcdsaPublicKeys.fingerprint(Base64.getDecoder().decode(incomingLine.split("\\s+")[1])));
+
+		client.post().uri("/v1/cas/" + incoming + "/promote").header("Authorization", "Bearer " + bearer).exchange()
+				.expectStatus().isOk();
+		CaPublicKey promoted = export(bearer, "user");
+		assertThat(promoted.getOpensshPublicKey()).isEqualTo(incomingLine);
+		assertThat(promoted.getTrusted()).extracting(key -> key.getRotationState().getValue()).containsExactly("active",
+				"outgoing");
+		assertThat(promoted.getTrusted().get(1).getOpensshPublicKey()).isEqualTo(before.getOpensshPublicKey());
+
+		// The user-facing CA's certificates are issued elsewhere: its drain waits for
+		// nothing.
+		client.post().uri("/v1/cas/" + original + "/drain").header("Authorization", "Bearer " + bearer).exchange()
+				.expectStatus().isOk();
+		assertThat(export(bearer, "user").getTrusted()).singleElement()
+				.satisfies(key -> assertThat(key.getOpensshPublicKey()).isEqualTo(incomingLine));
+	}
+
+	private CaPublicKey export(String bearer, String caKind) {
+		return client.get().uri("/v1/cas/" + caKind + "/public-key").header("Authorization", "Bearer " + bearer)
+				.exchange().expectStatus().isOk().expectBody(CaPublicKey.class).returnResult().getResponseBody();
 	}
 
 	@Test

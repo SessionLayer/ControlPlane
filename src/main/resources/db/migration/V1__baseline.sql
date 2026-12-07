@@ -29,6 +29,20 @@ COMMENT ON ROLE cp_runtime IS 'SessionLayer CP restricted runtime role: CRUD on 
 -- FUNCTION below to apply to them.
 ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 
+CREATE FUNCTION config.ca_config_keep_active() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.rotation_state = 'active' THEN
+        RAISE EXCEPTION 'the active % CA cannot be deleted: a kind must keep a signer', OLD.ca_kind
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN OLD;
+END;
+$$;
+
+COMMENT ON FUNCTION config.ca_config_keep_active() IS 'Refuses deleting the active CA row of a kind, whatever the caller checked first.';
+
 CREATE FUNCTION config.enforce_policy_epoch_monotonic() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -1681,6 +1695,8 @@ CREATE TRIGGER audit_event_no_update_delete BEFORE DELETE OR UPDATE ON runtime.a
 
 CREATE TRIGGER ca_key_claim_no_truncate BEFORE TRUNCATE ON runtime.ca_key_claim FOR EACH STATEMENT EXECUTE FUNCTION runtime.ca_key_claim_immutable();
 
+CREATE TRIGGER ca_config_keep_active BEFORE DELETE ON config.ca_config FOR EACH ROW EXECUTE FUNCTION config.ca_config_keep_active();
+
 CREATE TRIGGER ca_key_claim_no_update_delete BEFORE DELETE OR UPDATE ON runtime.ca_key_claim FOR EACH ROW EXECUTE FUNCTION runtime.ca_key_claim_immutable();
 
 CREATE TRIGGER ca_key_material_write_once BEFORE UPDATE ON runtime.ca_key_material FOR EACH ROW EXECUTE FUNCTION runtime.enforce_ca_key_material_write_once();
@@ -1737,6 +1753,7 @@ GRANT USAGE ON SCHEMA config TO cp_runtime;
 
 GRANT USAGE ON SCHEMA runtime TO cp_runtime;
 
+REVOKE ALL ON FUNCTION config.ca_config_keep_active() FROM PUBLIC;
 REVOKE ALL ON FUNCTION config.enforce_policy_epoch_monotonic() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION runtime.audit_ensure_partition(month_start date) FROM PUBLIC;

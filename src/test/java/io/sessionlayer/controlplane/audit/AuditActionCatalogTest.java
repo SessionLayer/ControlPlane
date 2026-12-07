@@ -39,13 +39,11 @@ class AuditActionCatalogTest {
 	private static final Set<String> NOT_ACTIONS = Set.of("audit.forward", "cp.authorize", "cp.cert_sign",
 			"service.name", "io.sessionlayer.controlplane", "auth.token");
 	/**
-	 * Catalogued, and written by another work item: {@code ca.promote} and
-	 * {@code ca.drain} by staged CA rotation (W-48), {@code audit.verify} and
+	 * Catalogued, and written by another work item: {@code audit.verify} and
 	 * {@code audit.prune} by the audit chain verification (W-85). Remove an entry
 	 * once code writes it.
 	 */
-	private static final Set<String> CATALOGUED_AHEAD_OF_CODE = Set.of("ca.promote", "ca.drain", "audit.verify",
-			"audit.prune");
+	private static final Set<String> CATALOGUED_AHEAD_OF_CODE = Set.of("audit.verify", "audit.prune");
 	/** Configuration keys and meter names: this application's and Spring's. */
 	private static final List<String> NOT_ACTION_PREFIXES = List.of("sessionlayer.", "spring.");
 

@@ -149,9 +149,10 @@ carry `x-stability-level`. The values are oasdiff's; this contract uses two:
 | `alpha` | EXPERIMENTAL | Ships and works, but may change or disappear in any minor release. The gate does not check it. |
 
 A marker may only move towards `stable`: the gate reports a stable operation or
-property that gains `alpha` as a break. Surfaces that are not part of the
-contract at all, such as the HTML pages of the browser login, are left out of
-the spec rather than marked.
+property that gains `alpha` as a break. The OIDC sign-in pages (tag
+`oidc-sign-in`) are in the spec for their paths, parameters and statuses; the
+HTML they answer with is not part of the contract (`HtmlPage`), so changing a
+page's markup is not a change to the spec.
 
 **Problem types.** Errors are RFC 9457 problem documents. `type` is
 `about:blank` unless the status code alone is ambiguous; the custom types live
@@ -570,10 +571,15 @@ the connection. `AuthorizeRequest.pin_public_key_fingerprint` (field 11) and
 - **Possession.** The fingerprint is that of a key whose signature the
   Gateway verified in this connection; a merely offered key never qualifies.
 - **Who decides what.** On ALLOW the CP consumes the token, which is bound to
-  the calling Gateway, the identity and the source address, and creates or
-  reissues the pin. The CP, not the request, sets every term of the pin: the
-  source as a /32 (/64 for IPv6), an expiry no later than the grant, and the
-  decision's allowed logins as principals.
+  the calling Gateway, the identity and the source address. It reissues the
+  identity's unrevoked auto pin for the key, or creates a new pin if there is
+  none. The CP, not the request, sets every term of the pin: the source as a
+  /32 (/64 for IPv6), an expiry no later than the grant, and the decision's
+  allowed logins as principals.
+- **Revoked stays revoked.** No login reinstates a revoked pin. It stays
+  revoked, as history, and the next qualifying login creates a new pin with a
+  new id. An unrevoked admin pin for the same key and identity is left as it is,
+  and no auto pin is created.
 - **Who can mint one.** The token is what limits pinning to OTP and
   device-flow logins. A pin, certificate or break-glass login has none.
 - **What admins see.** `PinResource.origin` tells an admin pin from an auto

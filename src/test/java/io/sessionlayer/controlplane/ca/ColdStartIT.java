@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.sessionlayer.controlplane.data.config.CaConfigRepository;
 import io.sessionlayer.controlplane.data.config.OperatorSettingsRepository;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterialRepository;
+import io.sessionlayer.controlplane.support.CaConfigCleanup;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -85,6 +86,7 @@ class ColdStartIT {
 		// ca_key_material is INSERT/SELECT-only for the runtime role, so clean up as
 		// owner.
 		OwnerDb.of(POSTGRES).sql("DELETE FROM runtime.ca_key_material").then()
+				.then(OwnerDb.of(POSTGRES).sql(CaConfigCleanup.RETIRE_ALL).then())
 				.then(OwnerDb.of(POSTGRES).sql("DELETE FROM config.ca_config").then()).block();
 		assertThat(activeCount()).isZero();
 
