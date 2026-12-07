@@ -22,6 +22,21 @@ public class BreakglassSecurityAlerts {
 		this.metrics = metrics;
 	}
 
+	/**
+	 * A registered break-glass key whose signature lacked user verification or
+	 * presence. The login was refused; the audit row is the caller's. Counted, so
+	 * the SecurityAlertRaised rule pages.
+	 */
+	public Mono<Void> unverified(String identity, String reason) {
+		return Mono.fromRunnable(() -> {
+			metrics.alertRaised(SecurityAlertMetrics.BREAKGLASS_UNVERIFIED);
+			LOG.error(
+					"SECURITY: the break-glass key of {} was presented without its PIN or touch ({}) - refused; "
+							+ "treat the authenticator as stolen until its holder confirms otherwise",
+					identity, reason);
+		});
+	}
+
 	// Counted before any sink runs, so the page survives a sink that fails.
 	public Mono<Void> authenticated(String identity, UUID nodeId, String sourceIp, String method) {
 		return Mono.fromRunnable(() -> metrics.alertRaised(SecurityAlertMetrics.BREAKGLASS_AUTHENTICATED))

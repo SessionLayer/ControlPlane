@@ -33,7 +33,8 @@ class SecurityAlertMetricsTest {
 		String scrape = registry.scrape();
 
 		assertThat(scrape).contains("sessionlayer_security_alerts_total{kind=\"breakglass_authenticated\"} 0")
-				.contains("sessionlayer_security_alerts_total{kind=\"agent_clone_detected\"} 0");
+				.contains("sessionlayer_security_alerts_total{kind=\"agent_clone_detected\"} 0")
+				.contains("sessionlayer_security_alerts_total{kind=\"breakglass_unverified\"} 0");
 	}
 
 	@Test
@@ -63,7 +64,8 @@ class SecurityAlertMetricsTest {
 	@Test
 	void anUnknownKindIsRefusedRatherThanMintingASeries() {
 		assertThatThrownBy(() -> metrics.alertRaised("alice@corp")).isInstanceOf(IllegalArgumentException.class);
-		assertThat(registry.find(SecurityAlertMetrics.SECURITY_ALERTS).counters()).hasSize(2);
+		assertThat(registry.find(SecurityAlertMetrics.SECURITY_ALERTS).counters())
+				.hasSize(SecurityAlertMetrics.KINDS.size());
 	}
 
 	@Test

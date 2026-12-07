@@ -129,6 +129,22 @@ signing.
 - A Key Vault key's role no longer needs the `get` permission for signing; the
   adoption still reads the key once.
 
+### A break-glass key used without its PIN or touch is refused and alerted on
+
+The Control Plane mints a break-glass token only when the Gateway reports
+(`ResolveBreakglassKeyRequest.sk_flags`, Contracts v2.0.0-alpha.19) that the
+key's signature asserted both user presence and user verification. A
+registered key presented without them is refused, audited as
+`breakglass.resolve` `denied` with reason `user_verification_missing` or
+`user_presence_missing` (the detail names the credential and the flags), and
+raises the new `breakglass_unverified` security alert, which the shipped
+`SecurityAlertRaised` rule pages on: it is what a stolen authenticator looks
+like. An unknown key gets the same answer as before, and every break-glass
+resolution, refused or not, writes exactly one audit row. A Gateway that does
+not report the flags gets no break-glass token: that is audited with reason
+`flags_not_reported` and logged as a warning, not paged. Upgrade Gateways
+first.
+
 ### Break-glass takes `sk-ssh-ed25519` keys
 
 `POST /v1/breakglass/credentials` accepts an `sk-ssh-ed25519@openssh.com`

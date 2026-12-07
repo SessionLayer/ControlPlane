@@ -98,7 +98,7 @@ connect creates, and the one the mandatory review refers to.
 | `breakglass.credential.register` | A FIDO2 break-glass key was registered. |
 | `breakglass.credential.revoke` | A break-glass credential was revoked. |
 | `breakglass.offline_code.issue` | A batch of offline codes was issued. |
-| `breakglass.resolve` | A break-glass credential was presented at SSH authentication. |
+| `breakglass.resolve` | A break-glass credential was presented at SSH authentication. A refusal is `denied` with its reason in the detail. `user_verification_missing` and `user_presence_missing` mean a registered key signed without its PIN or its touch, what a stolen key looks like: those rows name the credential and its identity and raise a security alert. |
 | `breakglass.authenticated` | Break-glass authentication succeeded. |
 | `breakglass.activation` | The activation record was created on connect, with strict recording forced. The detail's `group_membership`, and `group_membership_unknown_ignored` when membership was unknown, tell the review that group locks were matched on last-known groups only. |
 | `breakglass.review` | The mandatory post-hoc review was recorded. |
