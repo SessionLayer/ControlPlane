@@ -31,6 +31,8 @@ public class WormProperties {
 
 	private Duration credentialTtl = Duration.ofSeconds(120);
 
+	private final Tls tls = new Tls();
+
 	public String getEndpoint() {
 		return endpoint;
 	}
@@ -85,5 +87,27 @@ public class WormProperties {
 
 	public void setCredentialTtl(Duration credentialTtl) {
 		this.credentialTtl = credentialTtl;
+	}
+
+	public Tls getTls() {
+		return tls;
+	}
+
+	public static class Tls {
+
+		/**
+		 * PEM bundle of the CA certificates that may issue the store's TLS certificate,
+		 * for a store behind a private CA. Set, the store is trusted by these
+		 * certificates alone; unset means the JVM's default trust store.
+		 */
+		private String caFile;
+
+		public String getCaFile() {
+			return caFile;
+		}
+
+		public void setCaFile(String caFile) {
+			this.caFile = caFile;
+		}
 	}
 }
