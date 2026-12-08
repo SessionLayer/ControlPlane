@@ -208,6 +208,30 @@ class GatewayHostCertificateIT extends AbstractMtlsIT {
 				.isEqualTo(Decision.DECISION_DENY);
 	}
 
+	/**
+	 * A hop names no login, so a Lock on any login the identity may use on the
+	 * node denies it: the hop would otherwise certify the node for a connect whose
+	 * every login is locked. The login is unique to this test, so the lock touches
+	 * nothing else in the shared database.
+	 */
+	@Test
+	void aLockOnALoginTheIdentityMayUseDeniesTheHop() {
+		String login = "deploy" + unique();
+		Fixture fixture = fixture(login);
+		assertThat(hop(fixture.gateway(), fixture.identity(), fixture.node().name()).getDecision())
+				.as("allowed before the lock").isEqualTo(Decision.DECISION_ALLOW);
+
+		accessLocks.save(AccessLock.create(JSON.objectNode().put("principal", login), "strict", null, null,
+				"incident", "admin")).block();
+
+		assertThat(hop(fixture.gateway(), fixture.identity(), fixture.node().name()).getDecision())
+				.isEqualTo(Decision.DECISION_DENY);
+		assertThat(db.sql("SELECT count(*) FROM runtime.audit_event WHERE action = 'authz.decision'"
+				+ " AND outcome = 'denied' AND subject = :identity AND detail->>'purpose' = 'proxy_jump_hop'"
+				+ " AND detail->>'reason' = 'LOCKED'").bind("identity", fixture.identity())
+				.map(row -> row.get(0, Long.class)).one().block()).isEqualTo(1L);
+	}
+
 	@Test
 	void anUnregisteredOrQuarantinedNodeIsNeverSigned() {
 		Fixture fixture = fixture();
@@ -365,13 +389,17 @@ class GatewayHostCertificateIT extends AbstractMtlsIT {
 
 	/** A fresh Gateway, and an identity allowed {@code deploy} on a fresh node. */
 	private Fixture fixture() {
+		return fixture("deploy");
+	}
+
+	private Fixture fixture(String login) {
 		String zone = unique();
 		Node node = seedNode(zone, "active");
 		String identity = "hop-" + unique() + "@corp.example";
 		ObjectNode identitySelector = JSON.objectNode();
 		identitySelector.set("identities", JSON.arrayNode().add(identity));
 		dpRules.save(DpRule.create("rule-hop-" + unique(), identitySelector, labelSelector("hopzone", zone), null,
-				List.of("deploy"), 3600, List.of("shell", "exec"), "allow", "api")).block();
+				List.of(login), 3600, List.of("shell", "exec"), "allow", "api")).block();
 		String gatewayName = "gw-hop-" + unique();
 		return new Fixture(enroll(gatewayName), gatewayName, identity, node, zone);
 	}
