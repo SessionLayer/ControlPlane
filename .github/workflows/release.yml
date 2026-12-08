@@ -137,8 +137,8 @@ jobs:
 
       # mvnw makes a single download attempt for the Maven distribution its wrapper
       # properties pin, so one failed fetch from Maven Central would fail the run.
-      # Install it here with retries, for the SBOM below. The release deliberately
-      # restores no cache.
+      # Install it here with retries, for the SBOM below and to seed the release
+      # build's containers. The release deliberately restores no cache.
       - name: Fetch the Maven distribution
         run: |
           for attempt in 1 2 3 4 5; do
@@ -164,6 +164,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "BUILD_IMAGE=$(sed -n 's/^BUILD_IMAGE=//p' scripts/release-build.sh)" >> "$GITHUB_ENV"
+          export MAVEN_WRAPPER_DISTS="$HOME/.m2/wrapper/dists"
           scripts/release-build.sh "$RUNNER_TEMP/build-1"
           scripts/release-build.sh "$RUNNER_TEMP/build-2"
           d1=$(sha256sum "$RUNNER_TEMP/build-1/controlplane.jar" | cut -d' ' -f1)

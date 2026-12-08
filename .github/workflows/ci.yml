@@ -136,9 +136,34 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Maven Central sometimes refuses the Maven distribution for minutes at a
+      # time, and mvnw makes one attempt. Restore it from the cache, keyed on the
+      # wrapper properties, or fetch it here with retries (mvnw checks it against
+      # distributionSha256Sum); the build containers are seeded with it.
+      - name: Cache the Maven distribution
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/wrapper/dists
+          key: maven-wrapper-dists-${{ runner.os }}-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
+
+      - name: Fetch the Maven distribution
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if ./mvnw -B -ntp --version >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              echo "::error::the Maven distribution could not be fetched after 5 attempts"
+              exit 1
+            fi
+            echo "::warning::fetching the Maven distribution failed (attempt $attempt of 5); retrying"
+            sleep $((attempt * 15))
+          done
+
       - name: Build twice in the pinned build image and compare
         run: |
           set -euo pipefail
+          export MAVEN_WRAPPER_DISTS="$HOME/.m2/wrapper/dists"
           scripts/release-build.sh "$RUNNER_TEMP/build-1"
           scripts/release-build.sh "$RUNNER_TEMP/build-2"
           d1=$(sha256sum "$RUNNER_TEMP/build-1/controlplane.jar" | cut -d' ' -f1)

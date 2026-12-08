@@ -32,6 +32,12 @@
 # Each call is a fresh container with an empty local Maven repository, so
 # calling this twice and comparing the digests is a real determinism check (CI
 # and the release workflow do that).
+#
+# MAVEN_WRAPPER_DISTS, when set, names a ~/.m2/wrapper/dists tree in which the
+# wrapper has already installed this distribution, after checking it against
+# distributionSha256Sum, to seed the container with. Maven Central sometimes
+# refuses the distribution for minutes at a time, so CI and the release job
+# fetch it on the runner, with retries, and pass it in.
 set -euo pipefail
 
 BUILD_IMAGE=amazoncorretto:25@sha256:10a3c794ac57ecfc386938283fba9da351c5f0bda3a155482a1193b9806f1854
@@ -53,8 +59,14 @@ mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 OUTPUT_TIMESTAMP=$(git log -1 --format=%cI)
 
+seed=()
+if [ -n "${MAVEN_WRAPPER_DISTS:-}" ]; then
+	[ -d "$MAVEN_WRAPPER_DISTS" ] || { echo "MAVEN_WRAPPER_DISTS is not a directory: $MAVEN_WRAPPER_DISTS" >&2; exit 2; }
+	seed=(-v "$(cd "$MAVEN_WRAPPER_DISTS" && pwd):/seed/wrapper-dists:ro")
+fi
+
 docker run --rm --platform linux/amd64 \
-	-v "$PWD:/src:ro" -v "$OUT:/out" \
+	-v "$PWD:/src:ro" -v "$OUT:/out" "${seed[@]}" \
 	-e OUTPUT_TIMESTAMP="$OUTPUT_TIMESTAMP" -e BUILD_IMAGE="$BUILD_IMAGE" -e JDK="$JDK" \
 	-e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
 	"$BUILD_IMAGE" bash -euo pipefail -c '
@@ -68,8 +80,12 @@ docker run --rm --platform linux/amd64 \
 		cd /build
 
 		# mvnw makes one download attempt for the Maven distribution, so a single
-		# failed fetch from Maven Central would fail the build: install it first,
-		# with retries.
+		# failed fetch from Maven Central would fail the build: seed it, or install
+		# it first, with retries. A seeded distribution makes the loop a no-op.
+		if [ -d /seed/wrapper-dists ]; then
+			mkdir -p /root/.m2/wrapper/dists
+			cp -R /seed/wrapper-dists/. /root/.m2/wrapper/dists/
+		fi
 		for attempt in 1 2 3 4 5; do
 			./mvnw -B -ntp --version >/dev/null && break
 			[ "$attempt" -lt 5 ] || { echo "the Maven distribution could not be fetched after $attempt attempts" >&2; exit 1; }
