@@ -196,6 +196,30 @@ class UserCertResolverTest {
 				eq(Map.of("reason", "identity_not_accepted", "source_ip", "10.0.0.1")));
 	}
 
+	/**
+	 * A permissive pattern can capture whatever the outside CA put in the key id. A
+	 * control, format, bidi or compatibility code point is refused in any mapped
+	 * identity, email-shaped or not, so it never reaches a decision or the audit
+	 * log; an operator's own CA is held to the sign-in rules at authorization.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = {"cert-ops\u0007bell", "cert-ops\u202Eevil", "cert-ops\u200Bzw", "cert-ops\u00ADshy",
+			"cert-ops team", "cert-\uFF4Fps"})
+	void aMappedIdentityWithACodePointNoIdentifierMayHoldIsRefused(String keyId) {
+		UserCertResolver permissive = resolver("^cert-(.+)$", "^cert-(.+)$");
+
+		assertThat(permissive.resolve(certificate(externalCa, keyId), "10.0.0.1").block()).as(keyId).isNull();
+		assertThat(permissive.resolve(certificate(vaultCa, keyId), "10.0.0.1").block()).as(keyId).isNull();
+		verify(audit, times(2)).record(eq("system"), any(), eq("usercert.resolve"), eq("denied"), any(), any(),
+				eq(Map.of("reason", "identity_not_accepted", "source_ip", "10.0.0.1")));
+	}
+
+	@Test
+	void aMappedPlainIdentifierStillResolves() {
+		assertThat(resolver("^cert-(.+)$", "^cert-(.+)$").resolve(certificate(externalCa, "cert-ops-team_2"), "10.0.0.1")
+				.block().identity()).isEqualTo("ops-team_2");
+	}
+
 	private static byte[] certificate(KeyPair ca, String keyId) {
 		CertificateParameters params = new CertificateParameters(1L, CertType.USER, keyId, List.of("deploy"),
 				Instant.now().minusSeconds(60), Instant.now().plusSeconds(600), null, null);

@@ -223,4 +223,18 @@ class IdentitiesTest {
 		assertThat(Selectors.identityMatches(selector, "mallory+x@corp.example", List.of(), EMAIL::names)).isFalse();
 		assertThat(Selectors.identityMatches(selector, "mallory@corp.example", List.of(), EXACT::names)).isFalse();
 	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"ops-team_2", "alice@corp.example", "sa:deploy", "jos\u00e9", "\u00e9quipe"})
+	void anIdentifierOfAllowedCodePointsIsAnIdentifierWhateverItsShape(String value) {
+		assertThat(Identities.isIdentifier(value)).isTrue();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"", "ops team", "ops\u0007", "ops\u202Eevil", "ops\u200B", "ops\u00AD", "\uFF4Fps",
+			"\u212Aelvin", "line\nbreak"})
+	void aSpaceControlFormatBidiOrCompatibilityCodePointIsNoIdentifier(String value) {
+		assertThat(Identities.isIdentifier(value)).isFalse();
+		assertThat(Identities.isIdentifier(null)).isFalse();
+	}
 }

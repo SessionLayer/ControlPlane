@@ -39,10 +39,11 @@ import java.util.List;
 public final class UserCertificateVerifier {
 
 	/**
-	 * Critical options this resolver understands. OpenSSH mandates rejecting a
-	 * certificate carrying an unrecognised critical option, so any other name fails
-	 * closed. {@code source-address} is enforced here (deny-only); {@code
-	 * force-command} is accepted and left for the node/session layer to enforce.
+	 * The one critical option this resolver enforces: {@code source-address},
+	 * deny-only. OpenSSH refuses a certificate carrying a critical option it will
+	 * not enforce, and so does this. {@code force-command} gets its own refusal
+	 * because nothing downstream would enforce it: a certificate its CA restricted
+	 * to one command would otherwise open a full shell and port forwards.
 	 */
 	private static final String OPT_SOURCE_ADDRESS = "source-address";
 	private static final String OPT_FORCE_COMMAND = "force-command";
@@ -225,7 +226,7 @@ public final class UserCertificateVerifier {
 					}
 				}
 				case OPT_FORCE_COMMAND -> {
-					// Accepted; command restriction is the node/session layer's concern.
+					return "force_command_not_supported";
 				}
 				default -> {
 					return "unknown_critical_option";

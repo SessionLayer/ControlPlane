@@ -68,6 +68,25 @@ public final class Identities {
 		return true;
 	}
 
+	/**
+	 * Whether every code point of a non-empty value is one an identifier may hold
+	 * (see the class comment): no space, control, format, bidi or compatibility
+	 * code point, whatever the value's shape.
+	 */
+	public static boolean isIdentifier(String value) {
+		if (value == null || value.isEmpty()) {
+			return false;
+		}
+		for (int i = 0; i < value.length();) {
+			int cp = value.codePointAt(i);
+			if (!isIdentifierCodePoint(cp)) {
+				return false;
+			}
+			i += Character.charCount(cp);
+		}
+		return true;
+	}
+
 	private static boolean isIdentifierCodePoint(int cp) {
 		if (cp < 0x80) {
 			return cp > 0x20 && cp < 0x7F;

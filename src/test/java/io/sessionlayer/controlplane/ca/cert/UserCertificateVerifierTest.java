@@ -96,6 +96,37 @@ class UserCertificateVerifierTest {
 				.isTrue();
 	}
 
+	/**
+	 * A CA that restricted a certificate to one command meant it: nothing
+	 * downstream enforces {@code force-command}, so the certificate is refused, as
+	 * OpenSSH refuses a critical option it will not enforce, rather than opening a
+	 * full shell.
+	 */
+	@Test
+	void forceCommandIsRefusedBecauseNothingEnforcesIt() {
+		TreeMap<String, String> critical = new TreeMap<>(CertificateParameters.BYTE_ORDER);
+		critical.put("force-command", "/usr/local/bin/backup");
+		byte[] cert = ecdsaCert(CertType.USER, "backup@corp", List.of("backup"), Instant.now().minusSeconds(60),
+				Instant.now().plusSeconds(600), critical);
+
+		Verdict verdict = UserCertificateVerifier.verify(cert, List.of(caLine), "10.0.0.5", Instant.now(), SKEW);
+
+		assertThat(verdict.resolved()).isFalse();
+		assertThat(verdict.reason()).isEqualTo("force_command_not_supported");
+	}
+
+	@Test
+	void forceCommandBesideAnEnforcedSourceAddressIsStillRefused() {
+		TreeMap<String, String> critical = new TreeMap<>(CertificateParameters.BYTE_ORDER);
+		critical.put("force-command", "/bin/true");
+		critical.put("source-address", "10.0.0.0/8");
+		byte[] cert = ecdsaCert(CertType.USER, "ci@corp", List.of("ci"), Instant.now().minusSeconds(60),
+				Instant.now().plusSeconds(600), critical);
+
+		assertThat(UserCertificateVerifier.verify(cert, List.of(caLine), "10.0.0.5", Instant.now(), SKEW).reason())
+				.isEqualTo("force_command_not_supported");
+	}
+
 	@Test
 	void ed25519CertifiedKeyIsParsedAndVerified() {
 		// A cert whose certified key is ed25519 (one type-specific field) but signed by

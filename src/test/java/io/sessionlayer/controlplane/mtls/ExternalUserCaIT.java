@@ -120,6 +120,29 @@ class ExternalUserCaIT extends AbstractMtlsIT {
 				.isFalse();
 	}
 
+	/**
+	 * An organisation's own CA may restrict a certificate to one command (a CI or
+	 * backup key). Nothing downstream enforces {@code force-command}, so such a
+	 * certificate is refused rather than given a full shell, and the decision log
+	 * says why.
+	 */
+	@Test
+	void aCertificateRestrictedToOneCommandIsRefused() {
+		KeyPair external = MtlsTestSupport.generateEcKeyPair();
+		adopt(external, "");
+		Map<String, Long> before = refusals();
+		byte[] forceCommand = new SshWriter().writeString("force-command")
+				.writeString(new SshWriter().writeString("/usr/local/bin/backup").toByteArray()).toByteArray();
+
+		assertThat(resolve(ecdsaUserCert(external, "cert-backup@corp.example", List.of("backup"), forceCommand))
+				.getResolved()).isFalse();
+		assertThat(refusals().getOrDefault("force_command_not_supported", 0L)
+				- before.getOrDefault("force_command_not_supported", 0L)).isEqualTo(1L);
+		// The same certificate without the option resolves: the refusal is the option's.
+		assertThat(resolve(ecdsaUserCert(external, "cert-backup@corp.example", List.of("backup"))).getResolved())
+				.isTrue();
+	}
+
 	@Test
 	void theControlPlaneNeverSignsWithAnExternalCa() {
 		adopt(MtlsTestSupport.generateEcKeyPair(), "");
@@ -249,10 +272,14 @@ class ExternalUserCaIT extends AbstractMtlsIT {
 	 * A user certificate for a fresh ECDSA P-256 key, as step-ca would issue it.
 	 */
 	private static byte[] ecdsaUserCert(KeyPair ca, String keyId, List<String> principals) {
+		return ecdsaUserCert(ca, keyId, principals, new byte[0]);
+	}
+
+	private static byte[] ecdsaUserCert(KeyPair ca, String keyId, List<String> principals, byte[] criticalOptions) {
 		ECPublicKey userKey = (ECPublicKey) MtlsTestSupport.generateEcKeyPair().getPublic();
 		SshWriter tbs = new SshWriter().writeString(CaKeyType.ECDSA_NISTP256.certTypeName()).writeString(nonce())
 				.writeBytes(SshEcdsaPublicKeys.encodeCurveAndPoint(userKey, CaKeyType.ECDSA_NISTP256));
-		return signed(ca, tbs, keyId, principals);
+		return signed(ca, tbs, keyId, principals, criticalOptions);
 	}
 
 	/**
@@ -264,17 +291,18 @@ class ExternalUserCaIT extends AbstractMtlsIT {
 		RANDOM.nextBytes(securityKey);
 		SshWriter tbs = new SshWriter().writeString("sk-ssh-ed25519-cert-v01@openssh.com").writeString(nonce())
 				.writeString(securityKey).writeString("ssh:");
-		return signed(ca, tbs, keyId, principals);
+		return signed(ca, tbs, keyId, principals, new byte[0]);
 	}
 
-	private static byte[] signed(KeyPair ca, SshWriter certifiedKey, String keyId, List<String> principals) {
+	private static byte[] signed(KeyPair ca, SshWriter certifiedKey, String keyId, List<String> principals,
+			byte[] criticalOptions) {
 		SshWriter packed = new SshWriter();
 		principals.forEach(packed::writeString);
 		Instant now = Instant.now();
 		byte[] toBeSigned = certifiedKey.writeUint64(RANDOM.nextLong() & Long.MAX_VALUE)
 				.writeUint32(CertType.USER.value()).writeString(keyId).writeString(packed.toByteArray())
 				.writeUint64(now.minusSeconds(60).getEpochSecond()).writeUint64(now.plusSeconds(600).getEpochSecond())
-				.writeString(new byte[0]).writeString(new byte[0]).writeString(new byte[0])
+				.writeString(criticalOptions).writeString(new byte[0]).writeString(new byte[0])
 				.writeString(SshEcdsaPublicKeys.encode((ECPublicKey) ca.getPublic(), CaKeyType.ECDSA_NISTP256))
 				.toByteArray();
 		try {

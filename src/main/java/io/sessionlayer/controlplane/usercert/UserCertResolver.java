@@ -1,6 +1,7 @@
 package io.sessionlayer.controlplane.usercert;
 
 import io.sessionlayer.controlplane.audit.AuditEventStore;
+import io.sessionlayer.controlplane.authz.Identities;
 import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.ca.CaRotationService;
 import io.sessionlayer.controlplane.ca.CaRotationService.TrustedCa;
@@ -55,6 +56,12 @@ public class UserCertResolver {
 					return audit("system", "denied", mapping.refusal(), sourceIp).then(Mono.empty());
 				}
 				identity = mapping.identity();
+				// Text an outside CA chose: a control, format, bidi or compatibility code
+				// point is refused whatever the identity's shape, so none ever reaches a
+				// decision or the audit log.
+				if (!Identities.isIdentifier(identity)) {
+					return audit("system", "denied", IdentityMatching.NOT_ACCEPTED, sourceIp).then(Mono.empty());
+				}
 			}
 			// A mapped key id names a person; a service-account principal comes only
 			// from a CA the Control Plane signs with itself. Either way, an identity that
