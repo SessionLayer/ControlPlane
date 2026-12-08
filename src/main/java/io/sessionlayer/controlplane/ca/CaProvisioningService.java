@@ -67,9 +67,11 @@ public class CaProvisioningService {
 
 	private Mono<Long> acquireLock() {
 		// lock_timeout: a wedged peer makes the advisory-lock wait FAIL rather than
-		// block
-		// the boot forever (LOCAL = this transaction only).
+		// block the boot forever (LOCAL = this transaction only). The statement
+		// timeout goes above it, so the pool's shorter one
+		// (sessionlayer.database.statement-timeout) does not cut the wait short.
 		return db.sql("SET LOCAL lock_timeout = '15s'").fetch().rowsUpdated()
+				.then(db.sql("SET LOCAL statement_timeout = '20s'").fetch().rowsUpdated())
 				.then(db.sql("SELECT pg_advisory_xact_lock(:k)").bind("k", COLD_START_LOCK).fetch().rowsUpdated());
 	}
 

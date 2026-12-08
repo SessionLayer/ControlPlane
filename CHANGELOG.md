@@ -5,6 +5,29 @@ Notable changes to the SessionLayer Control Plane, by release. Versions follow
 
 ## Unreleased
 
+### Database statements and lock waits are bounded
+
+Every pooled runtime connection now carries a Postgres `statement_timeout`
+(`sessionlayer.database.statement-timeout`, default 10 seconds) and
+`lock_timeout` (`sessionlayer.database.lock-timeout`, default 5 seconds).
+Before, a statement wedged on a lock or a stalled scan held its pooled
+connection until Postgres ended it, long after the request deadline had answered
+the caller, and enough of them exhausted the pool. A statement ended by either
+bound answers as the request deadline does, only sooner: gRPC
+`DEADLINE_EXCEEDED`, REST `504`.
+
+- The statement timeout must be shorter than `sessionlayer.mtls.rpc-timeout`
+  and `sessionlayer.web.request-timeout`, and the lock timeout at most the
+  statement timeout. The Control Plane refuses to start otherwise.
+- Flyway's connection has its own, longer bounds:
+  `sessionlayer.database.migration.statement-timeout` (default 30 minutes) and
+  `sessionlayer.database.migration.lock-timeout` (default 30 seconds). A
+  migration that cannot take its lock within that fails, and the next start
+  retries it.
+- `runtime.audit_prune_before` gives up any lock wait after 10 seconds. It
+  holds the audit chain lock while it waits for the partitions, so a longer
+  wait would hold up every audited action. Run it again if it fails.
+
 ### IdP groups now decide SSH access
 
 Group selectors in data-plane rules, locks and session-limit policies now match

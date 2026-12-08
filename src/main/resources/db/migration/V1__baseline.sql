@@ -209,6 +209,7 @@ COMMENT ON FUNCTION runtime.audit_instant_text(ts timestamp with time zone) IS '
 CREATE FUNCTION runtime.audit_prune_before(cutoff timestamp with time zone) RETURNS text[]
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'runtime'
+    SET lock_timeout TO '10s'
     AS $_$
 DECLARE
     -- PostgresAuditEventStore.CHAIN_LOCK: every chained append holds it.
@@ -245,6 +246,9 @@ BEGIN
             USING ERRCODE = 'object_not_in_prerequisite_state';
     END IF;
 
+    -- Every lock wait below, this one included, gives up after the function's
+    -- lock_timeout (10 s): from here on every chained append waits on the prune,
+    -- so a DETACH queued behind a long reader must fail rather than hold them up.
     PERFORM pg_advisory_xact_lock(chain_lock);
     SELECT e.record_hash, e.occurred_at INTO head_hash, head_at
         FROM runtime.audit_event e ORDER BY e.seq DESC LIMIT 1;
@@ -318,7 +322,7 @@ BEGIN
 END;
 $_$;
 
-COMMENT ON FUNCTION runtime.audit_prune_before(cutoff timestamp with time zone) IS 'Retention: DETACH+DROP audit_event monthly partitions entirely older than cutoff, never inside the configured audit retention window, and append a chained audit.prune event naming the oldest row left. Returns dropped partition names.';
+COMMENT ON FUNCTION runtime.audit_prune_before(cutoff timestamp with time zone) IS 'Retention: DETACH+DROP audit_event monthly partitions entirely older than cutoff, never inside the configured audit retention window, and append a chained audit.prune event naming the oldest row left. Returns dropped partition names. Every lock wait gives up after 10 s (the function''s lock_timeout): the prune holds the chain lock while it waits for the partitions, so a longer wait would hold up every audited action behind it.';
 
 CREATE FUNCTION runtime.ca_key_claim_immutable() RETURNS trigger
     LANGUAGE plpgsql

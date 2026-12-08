@@ -1,5 +1,6 @@
 package io.sessionlayer.controlplane.web;
 
+import io.sessionlayer.controlplane.data.DatabaseTimeouts;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -47,16 +48,25 @@ class ProblemWebExceptionHandler implements WebExceptionHandler {
 		}
 		HttpStatusCode status;
 		String detail = null;
+		boolean databaseTimeout = false;
 		if (failure instanceof ResponseStatusException rse) {
 			status = rse.getStatusCode();
 			response.getHeaders().putAll(rse.getHeaders());
 			if (status.is4xxClientError()) {
 				detail = rse.getReason();
 			}
+		} else if (DatabaseTimeouts.isTimeout(failure)) {
+			// Postgres ended a statement at sessionlayer.database.statement-timeout or
+			// lock-timeout: the 504 the request deadline would give, only sooner.
+			status = HttpStatus.GATEWAY_TIMEOUT;
+			databaseTimeout = true;
 		} else {
 			status = HttpStatus.INTERNAL_SERVER_ERROR;
 		}
-		if (status.is5xxServerError()) {
+		if (databaseTimeout) {
+			LOG.warn("request {} {} exceeded a database timeout: {}", exchange.getRequest().getMethod(),
+					exchange.getRequest().getPath(), failure.getMessage());
+		} else if (status.is5xxServerError()) {
 			LOG.error("request {} {} failed", exchange.getRequest().getMethod(), exchange.getRequest().getPath(),
 					failure);
 		}
