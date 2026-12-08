@@ -29,7 +29,8 @@ class SingleProcessCoLocationIT extends AbstractMtlsIT {
 		InProcessServerBuilder builder = InProcessServerBuilder.forName(name).directExecutor();
 		grpcServices.forEach(builder::addService);
 		Server server = builder.build().start();
-		ManagedChannel channel = InProcessChannelBuilder.forName(name).directExecutor().build();
+		ManagedChannel channel = InProcessChannelBuilder.forName(name).directExecutor()
+				.intercept(MtlsTestSupport.callDeadlines()).build();
 		try {
 			ServerHello reply = HandshakeGrpc.newBlockingStub(channel)
 					.negotiate(ClientHello.newBuilder()

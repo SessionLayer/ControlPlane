@@ -1,6 +1,11 @@
 package io.sessionlayer.controlplane.mtls;
 
+import io.grpc.CallOptions;
+import io.grpc.Channel;
+import io.grpc.ClientCall;
+import io.grpc.ClientInterceptor;
 import io.grpc.ManagedChannel;
+import io.grpc.MethodDescriptor;
 import io.grpc.netty.GrpcSslContexts;
 import io.grpc.netty.NettyChannelBuilder;
 import io.netty.handler.ssl.SslContext;
@@ -13,7 +18,9 @@ import java.security.PrivateKey;
 import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
 import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.ExtensionsGenerator;
@@ -25,7 +32,34 @@ import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequestBuilder;
 
 public final class MtlsTestSupport {
 
+	/**
+	 * The deadline a unary call on a test channel gets when it sets none of its
+	 * own. Past the server's own deadline ({@code sessionlayer.mtls.rpc-timeout},
+	 * 15 seconds), so a test still sees what the server answers; a call the server
+	 * never answers fails its test with {@code DEADLINE_EXCEEDED} instead of
+	 * hanging the build. Streaming calls get none: a stream outlives any one
+	 * deadline, and its tests bound each wait themselves ({@link LockFeedStream}).
+	 */
+	public static final Duration CALL_DEADLINE = Duration.ofSeconds(30);
+
+	private static final ClientInterceptor CALL_DEADLINES = new ClientInterceptor() {
+		@Override
+		public <Q, R> ClientCall<Q, R> interceptCall(MethodDescriptor<Q, R> method, CallOptions options, Channel next) {
+			if (method.getType() == MethodDescriptor.MethodType.UNARY && options.getDeadline() == null) {
+				return next.newCall(method, options.withDeadlineAfter(CALL_DEADLINE.toMillis(), TimeUnit.MILLISECONDS));
+			}
+			return next.newCall(method, options);
+		}
+	};
+
 	private MtlsTestSupport() {
+	}
+
+	/**
+	 * Gives every unary call without a deadline of its own {@link #CALL_DEADLINE}.
+	 */
+	public static ClientInterceptor callDeadlines() {
+		return CALL_DEADLINES;
 	}
 
 	public static KeyPair generateEcKeyPair() {
@@ -93,10 +127,10 @@ public final class MtlsTestSupport {
 
 	public static ManagedChannel channel(int port, SslContext sslContext) {
 		return NettyChannelBuilder.forAddress("localhost", port).sslContext(sslContext).overrideAuthority("localhost")
-				.build();
+				.intercept(CALL_DEADLINES).build();
 	}
 
 	public static ManagedChannel plaintextChannel(int port) {
-		return NettyChannelBuilder.forAddress("localhost", port).usePlaintext().build();
+		return NettyChannelBuilder.forAddress("localhost", port).usePlaintext().intercept(CALL_DEADLINES).build();
 	}
 }
