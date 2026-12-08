@@ -83,6 +83,11 @@ public class CaSignerService {
 				case "azure_keyvault" -> azureSigner(config).map(deadline::bound);
 				case "aws_kms" -> awsKmsSigner(config).map(deadline::bound);
 				case "vault" -> vaultSigner(config).map(deadline::bound);
+				// Trusted only: the key's private half is the external CA's, and nothing here
+				// signs with it. Only the user kind can hold one, and nothing asks the user
+				// CA to sign; refused all the same, never answered by another key.
+				case CaBackendCapabilities.EXTERNAL -> Mono.error(new NoSignerAvailable("CA '" + config.name()
+						+ "' is an external CA the Control Plane only trusts; it never signs with it"));
 				// Defensive only: CaBackendCapabilities.forBackend refuses an unknown
 				// backend above, so a backend added there with no case added here must
 				// still fail closed, never fall through to local.

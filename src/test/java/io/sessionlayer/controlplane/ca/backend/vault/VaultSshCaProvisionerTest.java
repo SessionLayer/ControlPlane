@@ -12,6 +12,8 @@ import io.sessionlayer.controlplane.ca.CaKeyProvisioner.KeyRefused;
 import io.sessionlayer.controlplane.ca.CaKeyType;
 import io.sessionlayer.controlplane.ca.key.SshEcdsaPublicKeys;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterial;
+import io.sessionlayer.controlplane.usercert.KeyIdMapping;
+import io.sessionlayer.controlplane.usercert.UserCertKeyIds;
 import java.security.KeyPairGenerator;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
@@ -48,7 +50,9 @@ class VaultSshCaProvisionerTest {
 		when(factory.namespace()).thenReturn(namespace);
 		VaultSshProperties.UserCert userCert = new VaultSshProperties.UserCert();
 		userCert.setKeyIdPattern(keyIdPattern);
-		return new VaultSshCaProvisioner(factory, VaultUserCertIdentity.from(userCert));
+		return new VaultSshCaProvisioner(factory,
+				new UserCertKeyIds(KeyIdMapping.of(KeyIdMapping.Source.VAULT, userCert.getKeyIdPattern(), ""),
+						KeyIdMapping.of(KeyIdMapping.Source.EXTERNAL, null, "")));
 	}
 
 	private CaKeyProvisioner.Provisioned provision(String kind, String reference, String algorithm) {

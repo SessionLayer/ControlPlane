@@ -1,5 +1,6 @@
 package io.sessionlayer.controlplane.ca.backend.vault;
 
+import io.sessionlayer.controlplane.usercert.KeyIdMapping;
 import jakarta.annotation.PostConstruct;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -111,7 +112,7 @@ public class VaultSshProperties {
 
 	/**
 	 * How a user certificate from a Vault-backed user-facing CA maps to a
-	 * SessionLayer identity: see {@link VaultUserCertIdentity}. Required before a
+	 * SessionLayer identity: see {@link KeyIdMapping}. Required before a
 	 * user-facing CA can be adopted onto Vault.
 	 */
 	public static class UserCert {
@@ -260,14 +261,7 @@ public class VaultSshProperties {
 	void validate() {
 		// Checked even when the backend is disabled: a Vault-backed user-facing CA
 		// adopted earlier is still trusted, and its certificates resolve through it.
-		if (present(userCert.keyIdPattern)) {
-			VaultUserCertIdentity.compile(userCert.keyIdPattern);
-		}
-		String prefix = userCert.identityPrefix == null ? "" : userCert.identityPrefix;
-		if (prefix.length() > 64 || prefix.chars().anyMatch(c -> c <= 0x20 || c == 0x7f)) {
-			throw new IllegalStateException(PREFIX + "user-cert.identity-prefix must be at most 64 characters with"
-					+ " no whitespace or control characters");
-		}
+		KeyIdMapping.validate(KeyIdMapping.Source.VAULT, userCert.keyIdPattern, userCert.identityPrefix);
 		if (!enabled) {
 			return;
 		}

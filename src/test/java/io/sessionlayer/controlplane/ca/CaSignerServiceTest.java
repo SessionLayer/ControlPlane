@@ -106,6 +106,26 @@ class CaSignerServiceTest {
 		return CaConfig.create("session-ca", "session", "vault", keyReference, algorithm, "active", "default");
 	}
 
+	/**
+	 * An external CA's private key is not the Control Plane's to use: whatever asks
+	 * it to sign is refused, and no other key answers instead.
+	 */
+	@Test
+	void anExternalCaNeverSignsAndNeverFallsBackToAnotherKey() {
+		CaKeyMaterialRepository keys = mock(CaKeyMaterialRepository.class);
+		LocalCaFactory localCaFactory = mock(LocalCaFactory.class);
+		CaSignerService service = service(mock(CaConfigRepository.class), keys, localCaFactory, noFactory(),
+				noFactory(), noFactory());
+
+		StepVerifier
+				.create(service.signerFor(CaConfig.create("user-external", "user", "external",
+						"ecdsa-sha2-nistp256 AAAA", "ecdsa-p256", "active", "default")))
+				.expectErrorSatisfies(error -> assertThat(error).isInstanceOf(NoSignerAvailable.class)
+						.hasMessageContaining("only trusts").hasMessageContaining("never signs"))
+				.verify();
+		verifyNoInteractions(localCaFactory, keys);
+	}
+
 	@Test
 	void vaultConfiguredCaWithNoVaultBeanFailsClosedAndNeverTouchesLocalCaFactoryOrKeyMaterial() {
 		CaKeyMaterialRepository keys = mock(CaKeyMaterialRepository.class);
