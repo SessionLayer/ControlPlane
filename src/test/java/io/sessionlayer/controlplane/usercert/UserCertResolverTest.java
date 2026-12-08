@@ -17,8 +17,6 @@ import io.sessionlayer.controlplane.ca.CertificateRequest;
 import io.sessionlayer.controlplane.ca.RawSignerCertSigner;
 import io.sessionlayer.controlplane.ca.SignerCapabilities;
 import io.sessionlayer.controlplane.ca.backend.SignerBackend;
-import io.sessionlayer.controlplane.ca.backend.vault.VaultSshProperties;
-import io.sessionlayer.controlplane.ca.backend.vault.VaultUserCertIdentity;
 import io.sessionlayer.controlplane.ca.cert.CertType;
 import io.sessionlayer.controlplane.ca.cert.CertificateParameters;
 import io.sessionlayer.controlplane.ca.key.SshEcdsaPublicKeys;
@@ -38,15 +36,17 @@ import org.junit.jupiter.params.provider.ValueSource;
 import reactor.core.publisher.Mono;
 
 /**
- * A certificate chaining to a Vault-backed user-facing CA resolves to the
- * identity the operator's key-id pattern captures, never to the key id itself;
- * a key id the pattern does not admit, or one that names no one, resolves to
- * nothing. Certificates from the other backends keep the key id as identity.
+ * A certificate chaining to a Vault-backed or external user-facing CA resolves
+ * to the identity that backend's key-id pattern captures, never to the key id
+ * itself; a key id the pattern does not admit, or one that names no one,
+ * resolves to nothing. Certificates from the backends the Control Plane signs
+ * with itself keep the key id as identity.
  */
 class UserCertResolverTest {
 
 	private final KeyPair vaultCa = p256();
 	private final KeyPair localCa = p256();
+	private final KeyPair externalCa = p256();
 	private final CaRotationService rotation = mock(CaRotationService.class);
 	private final AuditEventStore audit = mock(AuditEventStore.class);
 
@@ -56,14 +56,20 @@ class UserCertResolverTest {
 				new TrustedCa(SshEcdsaPublicKeys.toAuthorizedKey((ECPublicKey) vaultCa.getPublic(),
 						CaKeyType.ECDSA_NISTP256, "user-vault"), "vault"),
 				new TrustedCa(SshEcdsaPublicKeys.toAuthorizedKey((ECPublicKey) localCa.getPublic(),
-						CaKeyType.ECDSA_NISTP256, "user-local"), "local"))));
+						CaKeyType.ECDSA_NISTP256, "user-local"), "local"),
+				new TrustedCa(SshEcdsaPublicKeys.toAuthorizedKey((ECPublicKey) externalCa.getPublic(),
+						CaKeyType.ECDSA_NISTP256, "user-external"), "external"))));
 		when(audit.record(any(), any(), any(), any(), any(), any(), any())).thenReturn(Mono.empty());
 	}
 
 	private UserCertResolver resolver(String pattern) {
-		VaultSshProperties.UserCert settings = new VaultSshProperties.UserCert();
-		settings.setKeyIdPattern(pattern);
-		return new UserCertResolver(rotation, audit, VaultUserCertIdentity.from(settings), IdentityMatching.EMAIL);
+		return resolver(pattern, "^([^@\\s]+@corp\\.example)$");
+	}
+
+	private UserCertResolver resolver(String vaultPattern, String externalPattern) {
+		UserCertKeyIds keyIds = new UserCertKeyIds(KeyIdMapping.of(KeyIdMapping.Source.VAULT, vaultPattern, ""),
+				KeyIdMapping.of(KeyIdMapping.Source.EXTERNAL, externalPattern, ""));
+		return new UserCertResolver(rotation, audit, keyIds, IdentityMatching.EMAIL);
 	}
 
 	@Test
@@ -136,6 +142,83 @@ class UserCertResolverTest {
 				resolver("^oidc-(.+)$").resolve(certificate(localCa, "sa:deploy-bot"), "10.0.0.1").block().identity())
 				.isEqualTo("sa:deploy-bot");
 		assertThat(resolver("^oidc-(.+)$").resolve(certificate(localCa, "SA:deploy-bot"), "10.0.0.1").block()).isNull();
+	}
+
+	@Test
+	void anExternalCasCertificateResolvesToTheCaptureOfTheExternalPattern() {
+		UserCertResolver.Resolved resolved = resolver("^oidc-(.+)$")
+				.resolve(certificate(externalCa, "erin@corp.example"), "10.0.0.1").block();
+
+		assertThat(resolved).isNotNull();
+		assertThat(resolved.identity()).isEqualTo("erin@corp.example");
+		assertThat(resolved.principals()).containsExactly("deploy");
+	}
+
+	/**
+	 * Each backend's key ids go through its own pattern: the Vault pattern admits
+	 * nothing an external CA signed, and the reverse.
+	 */
+	@Test
+	void anExternalCasKeyIdIsNeverReadThroughTheVaultPattern() {
+		assertThat(resolver("^oidc-(.+)$").resolve(certificate(externalCa, "oidc-alice@corp"), "10.0.0.1").block())
+				.isNull();
+		verify(audit).record(eq("system"), any(), eq("usercert.resolve"), eq("denied"), any(), any(),
+				eq(Map.of("reason", "external_key_id_unmapped", "source_ip", "10.0.0.1")));
+
+		assertThat(resolver("^oidc-(.+)$").resolve(certificate(vaultCa, "erin@corp.example"), "10.0.0.1").block())
+				.isNull();
+	}
+
+	@Test
+	void withNoExternalPatternAnExternalCasCertificateResolvesToNothing() {
+		assertThat(
+				resolver("^oidc-(.+)$", null).resolve(certificate(externalCa, "erin@corp.example"), "10.0.0.1").block())
+				.isNull();
+		verify(audit).record(eq("system"), any(), eq("usercert.resolve"), eq("denied"), any(), any(),
+				eq(Map.of("reason", "external_key_id_pattern_unset", "source_ip", "10.0.0.1")));
+	}
+
+	/**
+	 * The operator does not run an external CA through the Control Plane, so its
+	 * certificates name people: a service-account capture or a look-alike address
+	 * resolves to nothing, as for Vault.
+	 */
+	@Test
+	void anExternalCaMayNotNameAServiceAccountOrALookAlikeAddress() {
+		UserCertResolver permissive = resolver("^oidc-(.+)$", "^cert-(.+)$");
+
+		assertThat(permissive.resolve(certificate(externalCa, "cert-sa:deploy-bot"), "10.0.0.1").block()).isNull();
+		verify(audit).record(eq("system"), any(), eq("usercert.resolve"), eq("denied"), any(), any(),
+				eq(Map.of("reason", "service_account_not_allowed", "source_ip", "10.0.0.1")));
+		assertThat(permissive.resolve(certificate(externalCa, "cert-\u212Aate@corp.example"), "10.0.0.1").block())
+				.isNull();
+		verify(audit).record(eq("system"), any(), eq("usercert.resolve"), eq("denied"), any(), any(),
+				eq(Map.of("reason", "identity_not_accepted", "source_ip", "10.0.0.1")));
+	}
+
+	/**
+	 * A permissive pattern can capture whatever the outside CA put in the key id. A
+	 * control, format, bidi or compatibility code point is refused in any mapped
+	 * identity, email-shaped or not, so it never reaches a decision or the audit
+	 * log; an operator's own CA is held to the sign-in rules at authorization.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = {"cert-ops\u0007bell", "cert-ops\u202Eevil", "cert-ops\u200Bzw", "cert-ops\u00ADshy",
+			"cert-ops team", "cert-\uFF4Fps"})
+	void aMappedIdentityWithACodePointNoIdentifierMayHoldIsRefused(String keyId) {
+		UserCertResolver permissive = resolver("^cert-(.+)$", "^cert-(.+)$");
+
+		assertThat(permissive.resolve(certificate(externalCa, keyId), "10.0.0.1").block()).as(keyId).isNull();
+		assertThat(permissive.resolve(certificate(vaultCa, keyId), "10.0.0.1").block()).as(keyId).isNull();
+		verify(audit, times(2)).record(eq("system"), any(), eq("usercert.resolve"), eq("denied"), any(), any(),
+				eq(Map.of("reason", "identity_not_accepted", "source_ip", "10.0.0.1")));
+	}
+
+	@Test
+	void aMappedPlainIdentifierStillResolves() {
+		assertThat(resolver("^cert-(.+)$", "^cert-(.+)$")
+				.resolve(certificate(externalCa, "cert-ops-team_2"), "10.0.0.1").block().identity())
+				.isEqualTo("ops-team_2");
 	}
 
 	private static byte[] certificate(KeyPair ca, String keyId) {

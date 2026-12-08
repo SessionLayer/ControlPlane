@@ -470,8 +470,9 @@ CREATE TABLE config.ca_config (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT ca_config_algorithm_check CHECK ((algorithm = ANY (ARRAY['ecdsa-p256'::text, 'ecdsa-p384'::text, 'ecdsa-p521'::text]))),
-    CONSTRAINT ca_config_backend_check CHECK ((backend = ANY (ARRAY['local'::text, 'aws_kms'::text, 'azure_keyvault'::text, 'vault'::text]))),
+    CONSTRAINT ca_config_backend_check CHECK ((backend = ANY (ARRAY['local'::text, 'aws_kms'::text, 'azure_keyvault'::text, 'vault'::text, 'external'::text]))),
     CONSTRAINT ca_config_ca_kind_check CHECK ((ca_kind = ANY (ARRAY['user'::text, 'session'::text, 'host'::text, 'mtls'::text]))),
+    CONSTRAINT ca_config_external_user_only CHECK (((backend <> 'external'::text) OR (ca_kind = 'user'::text))),
     CONSTRAINT ca_config_key_reference_check CHECK (((key_reference !~~ '%PRIVATE KEY%'::text) AND (key_reference !~~ '%BEGIN %'::text))),
     CONSTRAINT ca_config_origin_check CHECK ((origin = ANY (ARRAY['api'::text, 'ui'::text, 'default'::text]))),
     CONSTRAINT ca_config_rotation_state_check CHECK ((rotation_state = ANY (ARRAY['incoming'::text, 'active'::text, 'outgoing'::text, 'expired'::text])))
@@ -480,6 +481,10 @@ CREATE TABLE config.ca_config (
 COMMENT ON TABLE config.ca_config IS 'Per-CA (user|session|host) backend + key reference; multiple rows per kind support rotation overlap (one active). Default ECDSA P-256. Never stores private key material.';
 
 COMMENT ON COLUMN config.ca_config.ca_kind IS 'user|session|host (SSH CAs) or mtls (the internal CP<->Gateway X.509 CA).';
+
+COMMENT ON COLUMN config.ca_config.backend IS 'Where the CA key lives: local (KEK-wrapped here), aws_kms, azure_keyvault or vault (key services the CP signs through), or external (trust only: an outside CA whose public key key_reference holds; never signs).';
+
+COMMENT ON CONSTRAINT ca_config_external_user_only ON config.ca_config IS 'A trust-only external CA backs only the user kind: the session, host and mtls CAs sign.';
 
 CREATE TABLE config.capability_def (
     id uuid NOT NULL,

@@ -74,6 +74,14 @@ class DecisionContextGoldenTest {
 	}
 
 	@Test
+	void theVectorIsASessionDecision() {
+		// The byte comparison above is what holds the Control Plane to it; this names
+		// the field when a regenerated golden drops it.
+		assertThat(vector("jit_all_fields").get("context").get("purpose").stringValue())
+				.isEqualTo("AUTHORIZE_PURPOSE_SESSION");
+	}
+
+	@Test
 	void theVectorSetsTheSessionDeadline() {
 		// Guards against a regenerated golden that silently stops covering field 18.
 		assertThat(vector("jit_all_fields").get("context").get("session_deadline_epoch_seconds").longValue())

@@ -55,6 +55,17 @@ class CaBackendCapabilitiesTest {
 				.isInstanceOf(CaBackendCapabilities.AlgorithmNotSupported.class);
 	}
 
+	/**
+	 * An external CA signs nothing; its key may be on any curve the
+	 * user-certificate verifier checks.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = {"ecdsa-p256", "ecdsa-p384", "ecdsa-p521"})
+	void anExternalCaKeyMayBeOnAnyVerifiableCurve(String algorithm) {
+		assertThatCode(() -> CaBackendCapabilities.validate(CaBackendCapabilities.EXTERNAL, algorithm))
+				.doesNotThrowAnyException();
+	}
+
 	@Test
 	void unknownBackendIsRejected() {
 		assertThatThrownBy(() -> CaBackendCapabilities.validate("sqlite", "ecdsa-p256"))

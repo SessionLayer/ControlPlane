@@ -27,7 +27,7 @@ Rows are machine-read: the first cell of every table row below is one action.
 | `gateway.renew` | A Gateway renewed its identity certificate. A denial carries its reason in the detail; `fingerprint_mismatch` is the one to alert on. |
 | `gateway.renew.generation_mismatch` | A Gateway renewal presented a stale generation counter: a clone signal. |
 | `gateway.server_cert.issue` | A Gateway's agent-facing TLS server certificate was issued. |
-| `gateway.host_cert.sign` | A Gateway's outer SSH host certificate was signed (ProxyJump). |
+| `gateway.host_cert.sign` | A Gateway's outer SSH host certificate was signed (ProxyJump) against a hop decision, whose `hop_decision_id` and certified principals the detail carries. A refusal carries its `reason`. |
 | `gateway.remove` | An operator removed an enrolled Gateway that owned no node presence and had no open sessions, freeing its name. |
 | `gateway.remove_forced` | An operator removed a Gateway that still owned node presence or open sessions. Kept apart from `gateway.remove` so that "who took a live Gateway down" is one search. |
 | `gateway_enrollment_token.issue` | A Gateway enrollment token was issued. |
@@ -64,7 +64,7 @@ Rows are machine-read: the first cell of every table row below is one action.
 
 | Action | Emitted when |
 |---|---|
-| `authz.decision` | A connect-time data-plane decision was made: `success` on allow, `denied` on deny. An allow carries the full snapshot: node, labels, capabilities, access model, source IP and correlation id. A deny carries its `reason`; when the reason is `LOCKED`, the detail's `lock_id` is the id of the lock that denied it, its `id` in `GET /v1/locks`. The detail's `group_membership` says how current the identity's IdP groups were (`fresh`, `stale`, `missing` or `machine`), `group_membership_unknown_deny` is `true` on a deny that only unknown membership caused, `group_membership_unknown_limit` is `true` on an allow whose session limits applied only because membership was unknown, and `group_membership_unknown_ignored` is `true` on a break-glass decision made while membership was unknown. |
+| `authz.decision` | A connect-time data-plane decision was made: `success` on allow, `denied` on deny. An allow carries the full snapshot: node, labels, capabilities, access model, source IP and correlation id. A deny carries its `reason`; when the reason is `LOCKED`, the detail's `lock_id` is the id of the lock that denied it, its `id` in `GET /v1/locks`. The detail's `group_membership` says how current the identity's IdP groups were (`fresh`, `stale`, `missing` or `machine`), `group_membership_unknown_deny` is `true` on a deny that only unknown membership caused, `group_membership_unknown_limit` is `true` on an allow whose session limits applied only because membership was unknown, and `group_membership_unknown_ignored` is `true` on a break-glass decision made while membership was unknown. A ProxyJump hop decision carries `purpose: proxy_jump_hop` and, when allowed, its `hop_decision_id`; it opens no session. |
 | `platform.authz` | A platform-RBAC permission check ran; the permission is the subject. |
 | `session.sign` | A session certificate was signed for an allowed connection. |
 | `session.end` | A session ended; the end reason is in the detail. |

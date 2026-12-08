@@ -8,6 +8,7 @@ import io.sessionlayer.controlplane.ca.backend.aws.AwsKmsSignerFactory;
 import io.sessionlayer.controlplane.ca.backend.aws.KmsKeyArn;
 import io.sessionlayer.controlplane.ca.backend.azure.AzureKeyVaultSignerFactory;
 import io.sessionlayer.controlplane.ca.backend.azure.KeyVaultKeyReference;
+import io.sessionlayer.controlplane.ca.backend.external.ExternalCaKey;
 import io.sessionlayer.controlplane.ca.backend.vault.VaultSshKeyReference;
 import io.sessionlayer.controlplane.ca.backend.vault.VaultSshSignerFactory;
 import io.sessionlayer.controlplane.data.config.CaConfig;
@@ -82,14 +83,14 @@ public class CaConfigService {
 	 */
 	public Mono<CaConfig> create(String actor, String name, String caKind, String backend, String keyReference,
 			String algorithm) {
-		validate(backend, keyReference, algorithm);
+		String reference = validate(caKind, backend, keyReference, algorithm);
 		return caConfigs.findByCaKindAndRotationState(caKind, ACTIVE).hasElement().flatMap(hasActive -> {
 			if (hasActive) {
 				return Mono.<CaConfig>error(ApiProblemException.conflict("the '" + caKind
 						+ "' kind already has an active CA - POST /v1/cas/{caId}/rotate is how it moves onto a "
 						+ "different backend, not another create"));
 			}
-			CaConfig ca = CaConfig.create(name, caKind, backend, keyReference, algorithm, ACTIVE, ORIGIN_API);
+			CaConfig ca = CaConfig.create(name, caKind, backend, reference, algorithm, ACTIVE, ORIGIN_API);
 			return persist(null, ca, actor, "ca.create", name);
 		});
 	}
@@ -126,8 +127,8 @@ public class CaConfigService {
 						+ " CA's backend/keyReference/algorithm describe a trusted key and cannot be changed by "
 						+ "update - POST /v1/cas/{caId}/rotate is how a CA's key changes"));
 			}
-			validate(backend, keyReference, algorithm);
-			CaConfig updated = new CaConfig(existing.id(), existing.name(), existing.caKind(), backend, keyReference,
+			String reference = validate(existing.caKind(), backend, keyReference, algorithm);
+			CaConfig updated = new CaConfig(existing.id(), existing.name(), existing.caKind(), backend, reference,
 					algorithm, existing.rotationState(), ORIGIN_API, existing.version(), existing.createdAt(),
 					existing.updatedAt());
 			return persist(existing, updated, actor, "ca.update", existing.name());
@@ -209,9 +210,15 @@ public class CaConfigService {
 		return get(id).flatMap(existing -> {
 			String kind = existing.caKind();
 			String resolvedBackend = backend != null ? backend : existing.backend();
-			String resolvedAlgorithm = algorithm != null ? algorithm : existing.algorithm();
 			String resolvedKeyReference = keyReference != null ? keyReference : existing.keyReference();
-			validate(resolvedBackend, resolvedKeyReference, resolvedAlgorithm);
+			// An external CA's key says its own curve; any other backend inherits the
+			// active CA's algorithm when none is named.
+			String resolvedAlgorithm = algorithm != null
+					? algorithm
+					: CaBackendCapabilities.EXTERNAL.equals(resolvedBackend)
+							? externalKey(kind, resolvedKeyReference).algorithmId()
+							: existing.algorithm();
+			validate(kind, resolvedBackend, resolvedKeyReference, resolvedAlgorithm);
 			// Resolved BEFORE the transaction opens: provisioning does real network I/O
 			// for a key-service backend and writes nothing, so it has no atomicity need
 			// with the audit record below, and no R2DBC connection sits open across a
@@ -268,7 +275,22 @@ public class CaConfigService {
 						.conflict("a CA named '" + name + "' already exists, or its kind already has an active CA"));
 	}
 
-	private void validate(String backend, String keyReference, String algorithm) {
+	/**
+	 * Refuses a backend, key reference and algorithm that cannot describe a key for
+	 * {@code caKind}, and returns the key reference to store: an external CA's key
+	 * line without its comment, anything else as given.
+	 */
+	private String validate(String caKind, String backend, String keyReference, String algorithm) {
+		if (CaBackendCapabilities.EXTERNAL.equals(backend)) {
+			// Checked first: an external CA's key reference is a public key, and the
+			// generic private-material check below would describe it wrongly.
+			ExternalCaKey key = externalKey(caKind, keyReference);
+			if (algorithm != null && !key.algorithmId().equals(algorithm)) {
+				throw ApiProblemException.validation("the external CA key is " + key.keyType().keyTypeName() + " ("
+						+ key.algorithmId() + "), not " + algorithm);
+			}
+			return key.line();
+		}
 		if (keyReference == null || keyReference.contains("PRIVATE KEY") || keyReference.contains("BEGIN ")) {
 			throw ApiProblemException.validation("keyReference must be a backend key reference, not private material");
 		}
@@ -292,6 +314,24 @@ public class CaConfigService {
 		}
 		if (VAULT.equals(backend)) {
 			validateVaultKeyReference(keyReference);
+		}
+		return keyReference;
+	}
+
+	/**
+	 * An external CA backs only the user kind - the session and host CAs sign, and
+	 * the Control Plane never signs through an external CA - and its key reference
+	 * must be an ECDSA public-key line.
+	 */
+	private static ExternalCaKey externalKey(String caKind, String keyReference) {
+		if (!"user".equals(caKind)) {
+			throw ApiProblemException.validation("an external CA can back only the user CA: the " + caKind
+					+ " CA signs, and the Control Plane never signs through an external CA");
+		}
+		try {
+			return ExternalCaKey.parse(keyReference);
+		} catch (ExternalCaKey.InvalidKey invalid) {
+			throw ApiProblemException.validation(invalid.getMessage());
 		}
 	}
 

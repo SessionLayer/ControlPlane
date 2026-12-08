@@ -7,6 +7,7 @@ import io.sessionlayer.controlplane.ca.cert.CertificateProfiles;
 import io.sessionlayer.controlplane.ca.key.SshEcdsaPublicKeys;
 import io.sessionlayer.controlplane.data.config.CaConfig;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterial;
+import io.sessionlayer.controlplane.usercert.UserCertKeyIds;
 import java.security.interfaces.ECPublicKey;
 import java.time.Duration;
 import java.util.Optional;
@@ -44,11 +45,11 @@ public class VaultSshCaProvisioner implements CaKeyProvisioner {
 	private static final Pattern ISSUER_ID = Pattern.compile("[0-9a-fA-F-]{1,64}");
 
 	private final VaultSshSignerFactory factory;
-	private final VaultUserCertIdentity userCertIdentity;
+	private final UserCertKeyIds keyIds;
 
-	public VaultSshCaProvisioner(VaultSshSignerFactory factory, VaultUserCertIdentity userCertIdentity) {
+	public VaultSshCaProvisioner(VaultSshSignerFactory factory, UserCertKeyIds keyIds) {
 		this.factory = factory;
-		this.userCertIdentity = userCertIdentity;
+		this.keyIds = keyIds;
 	}
 
 	/**
@@ -93,7 +94,7 @@ public class VaultSshCaProvisioner implements CaKeyProvisioner {
 		VaultSshRole role = read(reference, "read the role " + reference.canonical(),
 				() -> engine.readRole(reference.mount(), reference.role()));
 		requireFit(role, request.caKind(), reference);
-		if ("user".equals(request.caKind()) && !userCertIdentity.configured()) {
+		if ("user".equals(request.caKind()) && !keyIds.vault().configured()) {
 			throw new KeyRefused("a user-facing CA on Vault needs sessionlayer.ca.vault.user-cert.key-id-pattern:"
 					+ " the key id of a certificate a user obtains from Vault is mapped to an identity through it,"
 					+ " never taken verbatim");
