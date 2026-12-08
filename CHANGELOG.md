@@ -24,6 +24,9 @@ bound answers as the request deadline does, only sooner: gRPC
   `sessionlayer.database.migration.lock-timeout` (default 30 seconds). A
   migration that cannot take its lock within that fails, and the next start
   retries it.
+- An audit chain verification page is one long read, so it runs under its
+  request deadline (`sessionlayer.web.request-timeout`) instead of the pool's
+  statement timeout.
 - `runtime.audit_prune_before` gives up any lock wait after 10 seconds. It
   holds the audit chain lock while it waits for the partitions, so a longer
   wait would hold up every audited action. Run it again if it fails.

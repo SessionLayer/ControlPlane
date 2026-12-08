@@ -8,6 +8,7 @@ import io.sessionlayer.controlplane.authz.IdentityMatching;
 import io.sessionlayer.controlplane.data.runtime.AuditEvent;
 import io.sessionlayer.controlplane.data.runtime.AuditEventRepository;
 import io.sessionlayer.controlplane.web.CursorPages;
+import io.sessionlayer.controlplane.web.RequestDeadlineProperties;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -85,19 +86,30 @@ public class PostgresAuditEventStore implements AuditEventStore {
 	private final AuditForwarder forwarder;
 	private final IdentityMatching identities;
 	private final Clock clock;
+	private final Duration walkStatementTimeout;
 	private final AtomicLong lastSkewWarning = new AtomicLong(System.nanoTime() - SKEW_WARNING_INTERVAL_NANOS);
 	private final Counter behindWithinThreshold;
 	private final Counter behindOverThreshold;
 
 	@Autowired
 	public PostgresAuditEventStore(AuditEventRepository events, ObjectMapper objectMapper, DatabaseClient db,
-			TransactionalOperator tx, AuditForwarder forwarder, IdentityMatching identities, MeterRegistry meters) {
-		this(events, objectMapper, db, tx, forwarder, identities, meters, Clock.systemUTC());
+			TransactionalOperator tx, AuditForwarder forwarder, IdentityMatching identities, MeterRegistry meters,
+			RequestDeadlineProperties deadline) {
+		this(events, objectMapper, db, tx, forwarder, identities, meters, Clock.systemUTC(),
+				deadline.getRequestTimeout());
 	}
 
 	PostgresAuditEventStore(AuditEventRepository events, ObjectMapper objectMapper, DatabaseClient db,
 			TransactionalOperator tx, AuditForwarder forwarder, IdentityMatching identities, MeterRegistry meters,
 			Clock clock) {
+		this(events, objectMapper, db, tx, forwarder, identities, meters, clock,
+				new RequestDeadlineProperties().getRequestTimeout());
+	}
+
+	private PostgresAuditEventStore(AuditEventRepository events, ObjectMapper objectMapper, DatabaseClient db,
+			TransactionalOperator tx, AuditForwarder forwarder, IdentityMatching identities, MeterRegistry meters,
+			Clock clock, Duration walkStatementTimeout) {
+		this.walkStatementTimeout = walkStatementTimeout;
 		this.events = events;
 		this.objectMapper = objectMapper;
 		this.db = db;
@@ -422,7 +434,7 @@ public class PostgresAuditEventStore implements AuditEventStore {
 						? new AuditChainVerifier.Walk()
 						: new AuditChainVerifier.Walk(fromSeq, checkpointHash));
 		long from = fromSeq == null ? Long.MIN_VALUE : fromSeq;
-		return start.flatMap(walk -> {
+		Mono<ChainPage> page = start.flatMap(walk -> {
 			// One row past the page says whether the walk reached the head.
 			AtomicLong seen = new AtomicLong();
 			return events.findChainFrom(from, maxRows + 1)
@@ -432,6 +444,13 @@ public class PostgresAuditEventStore implements AuditEventStore {
 						return new ChainPage(result, result.valid() && seen.get() <= maxRows);
 					}));
 		});
+		// The page is one SELECT of up to 50,001 rows, streamed while the walk
+		// rehashes them, so it can legitimately outrun the pool's statement timeout
+		// (sessionlayer.database.statement-timeout). Its own bound is the deadline of
+		// the request that asked for it (sessionlayer.web.request-timeout): the walk
+		// may use all of that, and never outlives it.
+		return tx.transactional(db.sql("SET LOCAL statement_timeout = " + Math.max(1, walkStatementTimeout.toMillis()))
+				.then().then(page));
 	}
 
 	/** A walk from the oldest row, anchored by the newest prune if there is one. */

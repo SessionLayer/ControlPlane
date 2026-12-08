@@ -3,6 +3,9 @@ package io.sessionlayer.controlplane.data;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
+import io.sessionlayer.controlplane.audit.AuditChainTestSupport;
+import io.sessionlayer.controlplane.audit.AuditEventStore;
+import io.sessionlayer.controlplane.audit.AuditEventStore.AuditRecord;
 import io.sessionlayer.controlplane.platform.PlatformPermissions;
 import io.sessionlayer.controlplane.support.AbstractConfigApiIT;
 import java.sql.Connection;
@@ -10,6 +13,8 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -26,7 +31,9 @@ import org.springframework.test.web.reactive.server.WebTestClient;
  * ends at one is told apart from a request the 15-second request deadline ends.
  */
 @TestPropertySource(properties = {"sessionlayer.database.statement-timeout=PT2S",
-		"sessionlayer.database.lock-timeout=PT1S"})
+		"sessionlayer.database.lock-timeout=PT1S",
+		// The forwarder logs every audit event; the chain walk test appends 20,000.
+		"logging.level.audit.forward=WARN"})
 class DatabaseTimeoutIT extends AbstractConfigApiIT {
 
 	/**
@@ -34,8 +41,13 @@ class DatabaseTimeoutIT extends AbstractConfigApiIT {
 	 */
 	private static final Duration BOUND = Duration.ofSeconds(6);
 
+	/** Rows the chain walk test appends and verifies in one page. */
+	private static final int WALK_ROWS = 20_000;
+
 	@Autowired
 	private DatabaseClient db;
+	@Autowired
+	private AuditEventStore store;
 
 	@Test
 	void pooledConnectionsCarryTheConfiguredBounds() {
@@ -91,6 +103,42 @@ class DatabaseTimeoutIT extends AbstractConfigApiIT {
 		patient.put().uri("/v1/service-accounts/" + id).header("Authorization", "Bearer " + token)
 				.contentType(MediaType.APPLICATION_JSON).bodyValue(Map.of("description", "unblocked", "version", 0))
 				.exchange().expectStatus().isOk().expectBody().jsonPath("$.description").isEqualTo("unblocked");
+	}
+
+	/**
+	 * A page of the chain walk is one SELECT, streamed while the walk rehashes
+	 * every row: 20,000 rows take several seconds here, past this context's
+	 * 2-second statement timeout, and still verify, because the walk runs under its
+	 * own bound, its request deadline (15 seconds). Without that bound the request
+	 * answers 504 at 2 seconds. (A full 50,000-row page took 8 to 10 seconds on a
+	 * developer host: too close to the deadline for a CI test.)
+	 */
+	@Test
+	void aLongChainWalkIsBoundByItsRequestDeadlineNotThePools() {
+		// A checkpoint needs a head: this test may be the first to append.
+		store.record("db-timeout-walk", null, "walk.start", "success", null, null, Map.of()).block();
+		AuditChainTestSupport.Checkpoint start = AuditChainTestSupport.checkpoint(auditEvents);
+		String padding = "p".repeat(256);
+		for (int batch = 0; batch < 10; batch++) {
+			List<AuditRecord> records = new ArrayList<>();
+			for (int i = 0; i < WALK_ROWS / 10; i++) {
+				records.add(AuditRecord.builder("db-timeout-walk", null, "walk.probe", "success")
+						.detail(Map.of("batch", Integer.toString(batch), "i", Integer.toString(i), "pad", padding))
+						.build());
+			}
+			store.recordAll(records).block();
+		}
+		String token = tokenWith("svc-db-walk-" + UUID.randomUUID(), PlatformPermissions.AUDIT_READ);
+
+		long begin = System.nanoTime();
+		client.mutate().responseTimeout(Duration.ofSeconds(20)).build().get()
+				.uri("/v1/audit-chain/verification?fromSeq=" + start.seq() + "&recordHash=" + start.recordHash()
+						+ "&maxRows=" + WALK_ROWS)
+				.header("Authorization", "Bearer " + token).exchange().expectStatus().isOk().expectBody()
+				.jsonPath("$.valid").isEqualTo(true).jsonPath("$.rowsVerified").isEqualTo(WALK_ROWS);
+		Duration took = Duration.ofNanos(System.nanoTime() - begin);
+
+		assertThat(took).as("the page fits its request deadline").isLessThan(Duration.ofSeconds(15));
 	}
 
 	@Test
