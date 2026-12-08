@@ -87,6 +87,25 @@ jobs:
       - name: Contract lint (buf + redocly)
         run: ./contracts/lint.sh
 
+      # mvnw makes a single download attempt for the Maven distribution its wrapper
+      # properties pin, so one failed fetch from Maven Central would fail the run.
+      # Install it here with retries. setup-java's maven cache restores
+      # ~/.m2/wrapper/dists keyed on the wrapper properties, so a hit makes this a
+      # no-op.
+      - name: Fetch the Maven distribution
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if ./mvnw -B -ntp --version >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              echo "::error::the Maven distribution could not be fetched after 5 attempts"
+              exit 1
+            fi
+            echo "::warning::fetching the Maven distribution failed (attempt $attempt of 5); retrying"
+            sleep $((attempt * 15))
+          done
+
       - name: mvnw verify
         run: ./mvnw -B -ntp verify
 
@@ -114,6 +133,34 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The image build seeds the wrapper from this runner's ~/.m2/wrapper/dists
+      # (the maven-wrapper-dists build context in deploy/Dockerfile), so a cache hit
+      # here means the build never fetches the distribution from Maven Central.
+      - name: Cache the Maven distribution
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/wrapper/dists
+          key: maven-wrapper-dists-${{ runner.os }}-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
+
+      # mvnw makes a single download attempt for the Maven distribution its wrapper
+      # properties pin, so one failed fetch from Maven Central would fail the run.
+      # Install it here with retries; a cached distribution makes this a no-op.
+      - name: Fetch the Maven distribution
+        id: maven-wrapper
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if ./mvnw -B -ntp --version >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              echo "::error::the Maven distribution could not be fetched after 5 attempts"
+              exit 1
+            fi
+            echo "::warning::fetching the Maven distribution failed (attempt $attempt of 5); retrying"
+            sleep $((attempt * 15))
+          done
+          echo "dists=$HOME/.m2/wrapper/dists" >> "$GITHUB_OUTPUT"
+
       # No QEMU: the jar is architecture-neutral and the runtime is copied from
       # the JRE image, which resolves per target platform, so neither stage
       # executes anything for the foreign architecture.
@@ -126,6 +173,8 @@ jobs:
           context: .
           file: deploy/Dockerfile
           platforms: linux/amd64
+          build-contexts: |
+            maven-wrapper-dists=${{ steps.maven-wrapper.outputs.dists }}
           load: true
           tags: sessionlayer/controlplane:ci
           build-args: |
@@ -138,6 +187,8 @@ jobs:
           context: .
           file: deploy/Dockerfile
           platforms: linux/arm64
+          build-contexts: |
+            maven-wrapper-dists=${{ steps.maven-wrapper.outputs.dists }}
           outputs: type=cacheonly
           build-args: |
             VERSION=${{ github.ref_name }}

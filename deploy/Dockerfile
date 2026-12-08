@@ -24,6 +24,14 @@
 # deploy/systemd/ establish is the whole defence here, not a second layer on
 # top of one.
 
+# Maven distributions the wrapper has already installed (a ~/.m2/wrapper/dists
+# tree), to seed the build with. Empty by default, so a plain build fetches the
+# distribution itself. CI restores the tree from its cache and passes it with
+# `--build-context maven-wrapper-dists=<dir>`, so the build does not depend on
+# Maven Central serving the distribution. The wrapper only uses a seeded entry
+# whose path matches the distributionUrl in .mvn/wrapper/maven-wrapper.properties.
+FROM scratch AS maven-wrapper-dists
+
 FROM --platform=$BUILDPLATFORM amazoncorretto:25@sha256:10a3c794ac57ecfc386938283fba9da351c5f0bda3a155482a1193b9806f1854 AS jar
 WORKDIR /src
 
@@ -34,8 +42,20 @@ RUN dnf install -y --setopt=install_weak_deps=False tar gzip && dnf clean all
 
 COPY . .
 
+# The wrapper makes one download attempt for the distribution, so `mvnw --version`
+# installs it first, with retries: a single failed fetch from Maven Central does
+# not fail the build. A seeded or cached distribution makes this a no-op.
 RUN --mount=type=cache,target=/root/.m2,sharing=locked \
-    ./mvnw -B -ntp -DskipTests package \
+    --mount=type=bind,from=maven-wrapper-dists,target=/tmp/maven-wrapper-dists \
+    mkdir -p /root/.m2/wrapper/dists \
+ && cp -R /tmp/maven-wrapper-dists/. /root/.m2/wrapper/dists/ \
+ && for attempt in 1 2 3 4 5; do \
+      ./mvnw -B -ntp --version >/dev/null && break; \
+      [ "$attempt" -lt 5 ] || { echo "the Maven distribution could not be fetched after $attempt attempts" >&2; exit 1; }; \
+      echo "fetching the Maven distribution failed (attempt $attempt of 5); retrying" >&2; \
+      sleep $((attempt * 15)); \
+    done \
+ && ./mvnw -B -ntp -DskipTests package \
  && cp target/controlplane-*.jar /controlplane.jar
 
 # ---- image ----
