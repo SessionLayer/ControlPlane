@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -79,6 +80,22 @@ public class PostgresAuditEventStore implements AuditEventStore {
 	// Rows per INSERT: 1000 x 19 parameters stays well under the protocol's 65535.
 	static final int BATCH_ROWS = 1000;
 
+	/**
+	 * The share of its request deadline a chain verification page may spend
+	 * walking. Past it the page stops where it has got to and answers
+	 * {@code complete: false} with its head, the anchor of the next page, so a big
+	 * page on a slow host pages instead of failing; the rest of the deadline is
+	 * left for the audit row and the response.
+	 */
+	static final double PAGE_TIME_SHARE = 0.8;
+
+	/**
+	 * Rows a page verifies however long they take: its first row and one more, so
+	 * that the next page, which starts at this one's head, always starts further
+	 * on.
+	 */
+	static final int MIN_PAGE_ROWS = 2;
+
 	private final AuditEventRepository events;
 	private final ObjectMapper objectMapper;
 	private final DatabaseClient db;
@@ -86,7 +103,8 @@ public class PostgresAuditEventStore implements AuditEventStore {
 	private final AuditForwarder forwarder;
 	private final IdentityMatching identities;
 	private final Clock clock;
-	private final Duration walkStatementTimeout;
+	private final Duration walkDeadline;
+	private final Duration pageBudget;
 	private final AtomicLong lastSkewWarning = new AtomicLong(System.nanoTime() - SKEW_WARNING_INTERVAL_NANOS);
 	private final Counter behindWithinThreshold;
 	private final Counter behindOverThreshold;
@@ -96,20 +114,27 @@ public class PostgresAuditEventStore implements AuditEventStore {
 			TransactionalOperator tx, AuditForwarder forwarder, IdentityMatching identities, MeterRegistry meters,
 			RequestDeadlineProperties deadline) {
 		this(events, objectMapper, db, tx, forwarder, identities, meters, Clock.systemUTC(),
-				deadline.getRequestTimeout());
+				deadline.getRequestTimeout(), pageBudget(deadline.getRequestTimeout()));
 	}
 
 	PostgresAuditEventStore(AuditEventRepository events, ObjectMapper objectMapper, DatabaseClient db,
 			TransactionalOperator tx, AuditForwarder forwarder, IdentityMatching identities, MeterRegistry meters,
 			Clock clock) {
 		this(events, objectMapper, db, tx, forwarder, identities, meters, clock,
-				new RequestDeadlineProperties().getRequestTimeout());
+				new RequestDeadlineProperties().getRequestTimeout(),
+				pageBudget(new RequestDeadlineProperties().getRequestTimeout()));
 	}
 
-	private PostgresAuditEventStore(AuditEventRepository events, ObjectMapper objectMapper, DatabaseClient db,
+	/**
+	 * With the walk's two bounds explicit: {@code walkDeadline}, past which
+	 * Postgres ends a page's read, and {@code pageBudget}, past which the walk
+	 * stops and answers what it has verified.
+	 */
+	PostgresAuditEventStore(AuditEventRepository events, ObjectMapper objectMapper, DatabaseClient db,
 			TransactionalOperator tx, AuditForwarder forwarder, IdentityMatching identities, MeterRegistry meters,
-			Clock clock, Duration walkStatementTimeout) {
-		this.walkStatementTimeout = walkStatementTimeout;
+			Clock clock, Duration walkDeadline, Duration pageBudget) {
+		this.walkDeadline = walkDeadline;
+		this.pageBudget = pageBudget;
 		this.events = events;
 		this.objectMapper = objectMapper;
 		this.db = db;
@@ -121,6 +146,10 @@ public class PostgresAuditEventStore implements AuditEventStore {
 		// a restart is an increase() the alert sees.
 		this.behindWithinThreshold = clockBehind(meters, false);
 		this.behindOverThreshold = clockBehind(meters, true);
+	}
+
+	static Duration pageBudget(Duration requestDeadline) {
+		return Duration.ofNanos((long) (requestDeadline.toNanos() * PAGE_TIME_SHARE));
 	}
 
 	private static Counter clockBehind(MeterRegistry meters, boolean overThreshold) {
@@ -434,28 +463,41 @@ public class PostgresAuditEventStore implements AuditEventStore {
 						? new AuditChainVerifier.Walk()
 						: new AuditChainVerifier.Walk(fromSeq, checkpointHash));
 		long from = fromSeq == null ? Long.MIN_VALUE : fromSeq;
-		Mono<ChainPage> page = start.flatMap(walk -> {
-			// One row past the page says whether the walk reached the head.
-			AtomicLong seen = new AtomicLong();
-			return events.findChainFrom(from, maxRows + 1)
-					.takeWhile(row -> seen.incrementAndGet() <= maxRows && walk.accept(row))
-					.then(Mono.fromSupplier(() -> {
-						AuditChainVerifier.Result result = walk.result();
-						return new ChainPage(result, result.valid() && seen.get() <= maxRows);
-					}));
+		Mono<ChainPage> page = Mono.defer(() -> {
+			long stopAt = System.nanoTime() + pageBudget.toNanos();
+			return start.flatMap(walk -> {
+				// One row past the page says whether the walk reached the head.
+				AtomicLong seen = new AtomicLong();
+				AtomicBoolean outOfTime = new AtomicBoolean();
+				return events.findChainFrom(from, maxRows + 1).takeWhile(row -> {
+					long n = seen.incrementAndGet();
+					if (n > maxRows) {
+						return false;
+					}
+					if (n > MIN_PAGE_ROWS && System.nanoTime() - stopAt >= 0) {
+						outOfTime.set(true);
+						return false;
+					}
+					return walk.accept(row);
+				}).then(Mono.fromSupplier(() -> {
+					AuditChainVerifier.Result result = walk.result();
+					return new ChainPage(result, result.valid() && !outOfTime.get() && seen.get() <= maxRows);
+				}));
+			});
 		});
 		// The page is one SELECT of up to 50,001 rows, streamed while the walk
 		// rehashes them, so it can legitimately outrun the pool's statement timeout
 		// (sessionlayer.database.statement-timeout). Its own bound is the deadline of
-		// the request that asked for it (sessionlayer.web.request-timeout): the walk
-		// may use all of that, and never outlives it.
-		return tx.transactional(db.sql("SET LOCAL statement_timeout = " + Math.max(1, walkStatementTimeout.toMillis()))
-				.then().then(page));
+		// the request that asked for it (sessionlayer.web.request-timeout), and the
+		// walk itself stops at PAGE_TIME_SHARE of that: a page answers incomplete,
+		// with its head as the next page's anchor, rather than run into the deadline.
+		return tx.transactional(
+				db.sql("SET LOCAL statement_timeout = " + Math.max(1, walkDeadline.toMillis())).then().then(page));
 	}
 
 	/** A walk from the oldest row, anchored by the newest prune if there is one. */
 	private Mono<AuditChainVerifier.Walk> startFromOldest() {
-		return events.findNewestByAction(AuditChainVerifier.PRUNE_ACTION).map(AuditChainVerifier::fromOldest)
+		return events.findNewestPrune().map(AuditChainVerifier::fromOldest)
 				.switchIfEmpty(Mono.fromSupplier(() -> AuditChainVerifier.fromOldest(null)));
 	}
 }

@@ -26,7 +26,9 @@ bound answers as the request deadline does, only sooner: gRPC
   retries it.
 - An audit chain verification page is one long read, so it runs under its
   request deadline (`sessionlayer.web.request-timeout`) instead of the pool's
-  statement timeout.
+  statement timeout. A page that has used 80% of that deadline stops where it
+  has got to and answers `complete: false`, with its `head` as the anchor of
+  the next page, so a big page on a slow host pages instead of failing.
 - `runtime.audit_prune_before` gives up any lock wait after 10 seconds. It
   holds the audit chain lock while it waits for the partitions, so a longer
   wait would hold up every audited action. Run it again if it fails.

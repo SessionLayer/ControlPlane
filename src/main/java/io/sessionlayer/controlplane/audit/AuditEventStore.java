@@ -42,6 +42,11 @@ public interface AuditEventStore {
 	/**
 	 * Walks the whole retained chain from its oldest row, recomputing every hash.
 	 * The oldest row must be the newest prune's boundary, or the genesis row.
+	 *
+	 * <p>
+	 * For tests only: it reads the whole chain in one statement, under no deadline
+	 * of its own. What the API serves is the paged walk,
+	 * {@link #verifyChain(Long, String, int)}.
 	 */
 	Mono<AuditChainVerifier.Result> verifyChain();
 
@@ -50,7 +55,9 @@ public interface AuditEventStore {
 	 * {@link #verifyChain()} is) when {@code fromSeq} is null; else from the first
 	 * row at or after {@code fromSeq}, which must have exactly that seq and
 	 * recompute to {@code checkpointHash} when one is given. At most
-	 * {@code maxRows} rows.
+	 * {@code maxRows} rows, and fewer when the page runs short of time: it then
+	 * stops where it has got to, not {@link ChainPage#complete() complete}, and its
+	 * result's head is the anchor of the next page.
 	 */
 	Mono<ChainPage> verifyChain(Long fromSeq, String checkpointHash, int maxRows);
 
