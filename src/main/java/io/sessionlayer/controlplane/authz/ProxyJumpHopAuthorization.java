@@ -110,7 +110,8 @@ public class ProxyJumpHopAuthorization {
 		String rawIdentity = request.identity();
 		String sourceIp = request.sourceIp();
 		if (caller == null || isBlank(rawIdentity) || isBlank(request.nodeName())) {
-			return deny(caller, rawIdentity, null, sourceIp, DataPlaneDecision.Reason.EVALUATION_ERROR, "missing_input");
+			return deny(caller, rawIdentity, null, sourceIp, DataPlaneDecision.Reason.EVALUATION_ERROR,
+					"missing_input");
 		}
 		if (request.carriesSessionInputs()) {
 			return deny(caller, rawIdentity, null, sourceIp, DataPlaneDecision.Reason.EVALUATION_ERROR,
@@ -138,17 +139,16 @@ public class ProxyJumpHopAuthorization {
 	}
 
 	/**
-	 * The calling Gateway must be active and present the certificate pinned for
-	 * it, as for a connect.
+	 * The calling Gateway must be active and present the certificate pinned for it,
+	 * as for a connect.
 	 */
 	private Mono<GatewayIdentity> requireActiveGateway(UUID callerGatewayId, String presentedFingerprint) {
 		if (presentedFingerprint == null) {
 			return Mono.empty();
 		}
-		return gatewayIdentities.findById(callerGatewayId)
-				.filter(gateway -> "active".equals(gateway.status())
-						&& (presentedFingerprint.equals(gateway.fingerprint())
-								|| presentedFingerprint.equals(gateway.prevFingerprint())));
+		return gatewayIdentities.findById(callerGatewayId).filter(
+				gateway -> "active".equals(gateway.status()) && (presentedFingerprint.equals(gateway.fingerprint())
+						|| presentedFingerprint.equals(gateway.prevFingerprint())));
 	}
 
 	private Mono<ConnectDecision> evaluate(GatewayIdentity gateway, Node node, String identity, String sourceIp,
@@ -201,9 +201,10 @@ public class ProxyJumpHopAuthorization {
 					detail.put("group_membership", request.membership().label());
 					// The decision row is written in the hop's transaction, so a hop that is
 					// not audited is not recorded either, and cannot be used.
-					return audit.record(AuditRecord.builder(caller.toString(), request.identity(), DECISION_ACTION,
-							"success").node(node.id()).detail(detail).sourceIp(auditableIp(request.sourceIp()))
-							.build())
+					return audit
+							.record(AuditRecord
+									.builder(caller.toString(), request.identity(), DECISION_ACTION, "success")
+									.node(node.id()).detail(detail).sourceIp(auditableIp(request.sourceIp())).build())
 							.thenReturn(ConnectDecision.allow(signed, null, null, null,
 									new ConnectDecision.TraceInfo(null, node.id(), hopDecisionId)));
 				});
@@ -218,8 +219,8 @@ public class ProxyJumpHopAuthorization {
 		ObjectNode identitySelector = objectMapper.createObjectNode();
 		identitySelector.putArray("identities").add(identity);
 		return DpRule.create("jit:" + (grant.jitPolicyName() == null ? "" : grant.jitPolicyName()), identitySelector,
-				null, null, List.of(grant.principal()), 0, grant.capabilities() == null ? List.of() : grant.capabilities(),
-				"allow", "jit");
+				null, null, List.of(grant.principal()), 0,
+				grant.capabilities() == null ? List.of() : grant.capabilities(), "allow", "jit");
 	}
 
 	private Mono<ConnectDecision> deny(UUID caller, String identity, UUID nodeId, String sourceIp,

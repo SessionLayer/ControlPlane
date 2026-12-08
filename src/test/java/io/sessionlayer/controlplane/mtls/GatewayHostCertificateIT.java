@@ -119,10 +119,12 @@ class GatewayHostCertificateIT extends AbstractMtlsIT {
 
 		assertThat(count("runtime.ssh_session")).as("no session row").isEqualTo(sessions);
 		assertThat(count("runtime.session_lease")).as("no concurrency lease").isEqualTo(leases);
-		assertThat(db.sql("SELECT count(*) FROM runtime.audit_event WHERE action = 'authz.decision'"
-				+ " AND outcome = 'success' AND detail->>'purpose' = 'proxy_jump_hop'"
-				+ " AND detail->>'hop_decision_id' = :hop").bind("hop", context.getHopDecisionId())
-				.map(row -> row.get(0, Long.class)).one().block()).isEqualTo(1L);
+		assertThat(db
+				.sql("SELECT count(*) FROM runtime.audit_event WHERE action = 'authz.decision'"
+						+ " AND outcome = 'success' AND detail->>'purpose' = 'proxy_jump_hop'"
+						+ " AND detail->>'hop_decision_id' = :hop")
+				.bind("hop", context.getHopDecisionId()).map(row -> row.get(0, Long.class)).one().block())
+				.isEqualTo(1L);
 	}
 
 	@Test
@@ -130,8 +132,8 @@ class GatewayHostCertificateIT extends AbstractMtlsIT {
 		Fixture fixture = fixture();
 		DecisionContext hop = allowedHop(fixture);
 
-		SignGatewayHostCertificateResponse response = sign(fixture.gateway(), hop.getHopDecisionId(),
-				hop.getNodeId(), List.of());
+		SignGatewayHostCertificateResponse response = sign(fixture.gateway(), hop.getHopDecisionId(), hop.getNodeId(),
+				List.of());
 
 		assertThat(response.getCertificateLine()).startsWith("ecdsa-sha2-nistp256-cert-v01@openssh.com");
 		HostCert cert = parseHostCert(response.getCertificateBlob().toByteArray());
@@ -186,20 +188,22 @@ class GatewayHostCertificateIT extends AbstractMtlsIT {
 		assertThat(denied.getSignedContext().isEmpty()).isTrue();
 		assertThat(db.sql("SELECT count(*) FROM runtime.proxy_jump_hop WHERE identity = :identity")
 				.bind("identity", stranger).map(row -> row.get(0, Long.class)).one().block()).isZero();
-		assertThat(db.sql("SELECT count(*) FROM runtime.audit_event WHERE action = 'authz.decision'"
-				+ " AND outcome = 'denied' AND subject = :identity AND detail->>'purpose' = 'proxy_jump_hop'")
+		assertThat(db
+				.sql("SELECT count(*) FROM runtime.audit_event WHERE action = 'authz.decision'"
+						+ " AND outcome = 'denied' AND subject = :identity AND detail->>'purpose' = 'proxy_jump_hop'")
 				.bind("identity", stranger).map(row -> row.get(0, Long.class)).one().block()).isEqualTo(1L);
-		assertRefused(() -> sign(fixture.gateway(), UUID.randomUUID().toString(), fixture.node().id().toString(),
-				List.of()), Status.Code.PERMISSION_DENIED);
+		assertRefused(
+				() -> sign(fixture.gateway(), UUID.randomUUID().toString(), fixture.node().id().toString(), List.of()),
+				Status.Code.PERMISSION_DENIED);
 	}
 
 	@Test
 	void aLockOnTheIdentityOrTheNodeDeniesTheHop() {
 		Fixture lockedIdentity = fixture();
-		accessLocks.save(AccessLock.create(JSON.objectNode().put("identity", lockedIdentity.identity()), "strict",
-				null, null, "incident", "admin")).block();
-		assertThat(hop(lockedIdentity.gateway(), lockedIdentity.identity(), lockedIdentity.node().name())
-				.getDecision()).isEqualTo(Decision.DECISION_DENY);
+		accessLocks.save(AccessLock.create(JSON.objectNode().put("identity", lockedIdentity.identity()), "strict", null,
+				null, "incident", "admin")).block();
+		assertThat(hop(lockedIdentity.gateway(), lockedIdentity.identity(), lockedIdentity.node().name()).getDecision())
+				.isEqualTo(Decision.DECISION_DENY);
 
 		Fixture lockedNode = fixture();
 		accessLocks.save(AccessLock.create(JSON.objectNode().put("node_id", lockedNode.node().id().toString()),
@@ -209,9 +213,9 @@ class GatewayHostCertificateIT extends AbstractMtlsIT {
 	}
 
 	/**
-	 * A hop names no login, so a Lock on any login the identity may use on the
-	 * node denies it: the hop would otherwise certify the node for a connect whose
-	 * every login is locked. The login is unique to this test, so the lock touches
+	 * A hop names no login, so a Lock on any login the identity may use on the node
+	 * denies it: the hop would otherwise certify the node for a connect whose every
+	 * login is locked. The login is unique to this test, so the lock touches
 	 * nothing else in the shared database.
 	 */
 	@Test
@@ -221,15 +225,17 @@ class GatewayHostCertificateIT extends AbstractMtlsIT {
 		assertThat(hop(fixture.gateway(), fixture.identity(), fixture.node().name()).getDecision())
 				.as("allowed before the lock").isEqualTo(Decision.DECISION_ALLOW);
 
-		accessLocks.save(AccessLock.create(JSON.objectNode().put("principal", login), "strict", null, null,
-				"incident", "admin")).block();
+		accessLocks.save(
+				AccessLock.create(JSON.objectNode().put("principal", login), "strict", null, null, "incident", "admin"))
+				.block();
 
 		assertThat(hop(fixture.gateway(), fixture.identity(), fixture.node().name()).getDecision())
 				.isEqualTo(Decision.DECISION_DENY);
-		assertThat(db.sql("SELECT count(*) FROM runtime.audit_event WHERE action = 'authz.decision'"
-				+ " AND outcome = 'denied' AND subject = :identity AND detail->>'purpose' = 'proxy_jump_hop'"
-				+ " AND detail->>'reason' = 'LOCKED'").bind("identity", fixture.identity())
-				.map(row -> row.get(0, Long.class)).one().block()).isEqualTo(1L);
+		assertThat(db
+				.sql("SELECT count(*) FROM runtime.audit_event WHERE action = 'authz.decision'"
+						+ " AND outcome = 'denied' AND subject = :identity AND detail->>'purpose' = 'proxy_jump_hop'"
+						+ " AND detail->>'reason' = 'LOCKED'")
+				.bind("identity", fixture.identity()).map(row -> row.get(0, Long.class)).one().block()).isEqualTo(1L);
 	}
 
 	@Test
@@ -247,8 +253,8 @@ class GatewayHostCertificateIT extends AbstractMtlsIT {
 	void aNodeQuarantinedAfterItsHopIsNotSigned() throws Exception {
 		Fixture fixture = fixture();
 		DecisionContext hop = allowedHop(fixture);
-		db.sql("UPDATE runtime.node SET status = 'quarantined' WHERE id = :id").bind("id", fixture.node().id())
-				.fetch().rowsUpdated().block();
+		db.sql("UPDATE runtime.node SET status = 'quarantined' WHERE id = :id").bind("id", fixture.node().id()).fetch()
+				.rowsUpdated().block();
 
 		assertRefused(() -> sign(fixture.gateway(), hop.getHopDecisionId(), hop.getNodeId(), List.of()),
 				Status.Code.PERMISSION_DENIED);
@@ -281,8 +287,8 @@ class GatewayHostCertificateIT extends AbstractMtlsIT {
 		Fixture fixture = fixture();
 		DecisionContext forOtherNode = allowedHop(fixture);
 		Node other = seedNode(fixture.zone(), "active");
-		assertRefused(() -> sign(fixture.gateway(), forOtherNode.getHopDecisionId(), other.id().toString(),
-				List.of()), Status.Code.PERMISSION_DENIED);
+		assertRefused(() -> sign(fixture.gateway(), forOtherNode.getHopDecisionId(), other.id().toString(), List.of()),
+				Status.Code.PERMISSION_DENIED);
 		assertThat(issuances(fixture.gatewayName(), "denied", "hop_node_mismatch")).isEqualTo(1L);
 
 		DecisionContext expired = allowedHop(fixture);
@@ -373,8 +379,9 @@ class GatewayHostCertificateIT extends AbstractMtlsIT {
 				MtlsTestSupport.clientSslContext(caCertificate(), null, null));
 		try {
 			StatusRuntimeException error = catchThrowableOfType(StatusRuntimeException.class,
-					() -> HostCertSigningGrpc.newBlockingStub(channel).signGatewayHostCertificate(
-							SignGatewayHostCertificateRequest.newBuilder().setHostPublicKey(ByteString.copyFrom(hostKey()))
+					() -> HostCertSigningGrpc.newBlockingStub(channel)
+							.signGatewayHostCertificate(SignGatewayHostCertificateRequest.newBuilder()
+									.setHostPublicKey(ByteString.copyFrom(hostKey()))
 									.setHopDecisionId(UUID.randomUUID().toString())
 									.setNodeId(UUID.randomUUID().toString()).build()));
 
@@ -405,8 +412,9 @@ class GatewayHostCertificateIT extends AbstractMtlsIT {
 	}
 
 	private Node seedNode(String zone, String status) {
-		return nodes.save(Node.create("node-" + unique(), null, JSON.objectNode().put("hopzone", zone), "agent", status,
-				null)).block();
+		return nodes.save(
+				Node.create("node-" + unique(), null, JSON.objectNode().put("hopzone", zone), "agent", status, null))
+				.block();
 	}
 
 	private static ObjectNode labelSelector(String label, String value) {
@@ -474,9 +482,10 @@ class GatewayHostCertificateIT extends AbstractMtlsIT {
 	}
 
 	private Long issuances(String gatewayName, String outcome, String reason) {
-		return db.sql("SELECT count(*) FROM runtime.audit_event WHERE action = 'gateway.host_cert.sign'"
-				+ " AND outcome = :outcome AND actor = :actor"
-				+ (reason == null ? "" : " AND detail->>'reason' = :reason"))
+		return db
+				.sql("SELECT count(*) FROM runtime.audit_event WHERE action = 'gateway.host_cert.sign'"
+						+ " AND outcome = :outcome AND actor = :actor"
+						+ (reason == null ? "" : " AND detail->>'reason' = :reason"))
 				.bind("outcome", outcome).bind("actor", gatewayName)
 				.bindValues(reason == null ? java.util.Map.of() : java.util.Map.of("reason", reason))
 				.map(row -> row.get(0, Long.class)).one().block();

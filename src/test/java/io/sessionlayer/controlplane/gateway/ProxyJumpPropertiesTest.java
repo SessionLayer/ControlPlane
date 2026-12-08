@@ -79,8 +79,7 @@ class ProxyJumpPropertiesTest {
 
 	@Test
 	void theCertificateNamesTheRegisteredNameFirstThenOneAliasPerSuffix() {
-		assertThat(GatewayHostCertificateService.principalsFor("web-01", List.of()))
-				.containsExactly("web-01");
+		assertThat(GatewayHostCertificateService.principalsFor("web-01", List.of())).containsExactly("web-01");
 		assertThat(GatewayHostCertificateService.principalsFor("web-01", List.of("ssh.corp.example", "nodes")))
 				.containsExactly("web-01", "web-01.ssh.corp.example", "web-01.nodes");
 	}

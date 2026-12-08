@@ -59,12 +59,12 @@ public class ProxyJumpProperties {
 	void validate() {
 		if (hopWindow == null || hopWindow.compareTo(Duration.ofSeconds(1)) < 0
 				|| hopWindow.compareTo(MAX_HOP_WINDOW) > 0) {
-			throw new IllegalStateException(PREFIX + "hop-window must be between 1s and " + MAX_HOP_WINDOW.toSeconds()
-					+ "s");
+			throw new IllegalStateException(
+					PREFIX + "hop-window must be between 1s and " + MAX_HOP_WINDOW.toSeconds() + "s");
 		}
 		if (hostCertDnsSuffixes.size() > MAX_SUFFIXES) {
-			throw new IllegalStateException(PREFIX + "host-cert-dns-suffixes may list at most " + MAX_SUFFIXES
-					+ " suffixes");
+			throw new IllegalStateException(
+					PREFIX + "host-cert-dns-suffixes may list at most " + MAX_SUFFIXES + " suffixes");
 		}
 		Set<String> seen = new HashSet<>();
 		for (String suffix : hostCertDnsSuffixes) {
@@ -81,8 +81,8 @@ public class ProxyJumpProperties {
 			throw new IllegalStateException(property + " entries must be DNS names of 1 to 200 characters");
 		}
 		if (!suffix.equals(suffix.toLowerCase(Locale.ROOT))) {
-			throw new IllegalStateException(property + " entries must be lowercase, as '"
-					+ printable(suffix.toLowerCase(Locale.ROOT)) + "'");
+			throw new IllegalStateException(
+					property + " entries must be lowercase, as '" + printable(suffix.toLowerCase(Locale.ROOT)) + "'");
 		}
 		for (String label : suffix.split("\\.", -1)) {
 			if (!LABEL.matcher(label).matches()) {

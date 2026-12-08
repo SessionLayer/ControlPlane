@@ -35,9 +35,9 @@ class DecisionContextCodecTest {
 	@Test
 	void aHopDecisionCarriesItsPurposeAndIdAndNothingASessionNeeds() {
 		UUID hopId = UUID.randomUUID();
-		io.sessionlayer.controlplane.grpc.v1.DecisionContext proto = DecisionContextCodec.toProto(DecisionContext.hop(hopId,
-				UUID.randomUUID(), "node-a", Instant.now().plusSeconds(10), 7L, UUID.randomUUID(), "10.0.0.5",
-				Instant.now(), "alice"));
+		io.sessionlayer.controlplane.grpc.v1.DecisionContext proto = DecisionContextCodec
+				.toProto(DecisionContext.hop(hopId, UUID.randomUUID(), "node-a", Instant.now().plusSeconds(10), 7L,
+						UUID.randomUUID(), "10.0.0.5", Instant.now(), "alice"));
 
 		assertThat(proto.getPurpose())
 				.isEqualTo(io.sessionlayer.controlplane.grpc.v1.AuthorizePurpose.AUTHORIZE_PURPOSE_PROXY_JUMP_HOP);

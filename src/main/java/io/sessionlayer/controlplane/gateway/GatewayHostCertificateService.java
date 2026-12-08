@@ -67,8 +67,8 @@ public class GatewayHostCertificateService {
 	 * @param requestedPrincipals
 	 *            the deprecated {@code host_principals}: must be empty
 	 */
-	public Mono<IssuedHostCertificate> sign(UUID callerGatewayId, String presentedFingerprint,
-			byte[] hostPublicKeyWire, String hopDecisionId, String nodeId, List<String> requestedPrincipals) {
+	public Mono<IssuedHostCertificate> sign(UUID callerGatewayId, String presentedFingerprint, byte[] hostPublicKeyWire,
+			String hopDecisionId, String nodeId, List<String> requestedPrincipals) {
 		if (callerGatewayId == null || presentedFingerprint == null) {
 			return Mono.error(unauthenticated());
 		}
@@ -112,9 +112,10 @@ public class GatewayHostCertificateService {
 			if (!hop.live()) {
 				return denied(identity, hopDecisionId, "hop_expired");
 			}
-			return nodes.findById(nodeId).flatMap(node -> "active".equals(node.status())
-					? sign(identity, hostKey, hopDecisionId, node)
-					: denied(identity, hopDecisionId, "node_" + node.status()))
+			return nodes.findById(nodeId)
+					.flatMap(node -> "active".equals(node.status())
+							? sign(identity, hostKey, hopDecisionId, node)
+							: denied(identity, hopDecisionId, "node_" + node.status()))
 					.switchIfEmpty(Mono.defer(() -> denied(identity, hopDecisionId, "node_unknown")));
 		}).switchIfEmpty(Mono.defer(() -> denied(identity, hopDecisionId, "hop_unknown_or_used")));
 	}
@@ -128,15 +129,15 @@ public class GatewayHostCertificateService {
 			Instant notAfter = now.plus(properties.getHostCertTtl());
 			return Mono.fromCallable(() -> mint(signer, identity.name(), hostKey, principals, notBefore, notAfter))
 					.subscribeOn(Schedulers.boundedElastic())
-					.flatMap(cert -> audit.record(identity.name(), identity.name(), ACTION, "success", null,
-							node.id(),
+					.flatMap(cert -> audit.record(identity.name(), identity.name(), ACTION, "success", null, node.id(),
 							Map.of("principals", String.join(",", principals), "hop_decision_id",
 									hopDecisionId.toString(), "not_after",
 									Long.toString(cert.validBeforeEpochSeconds())))
 							.thenReturn(cert));
 		}).onErrorResume(CaSignerService.NoSignerAvailable.class,
-				unavailable -> audit.record(identity.name(), identity.name(), ACTION, "denied", null, node.id(),
-						Map.of("reason", "ca_unavailable", "hop_decision_id", hopDecisionId.toString()))
+				unavailable -> audit
+						.record(identity.name(), identity.name(), ACTION, "denied", null, node.id(),
+								Map.of("reason", "ca_unavailable", "hop_decision_id", hopDecisionId.toString()))
 						.then(Mono.error(unavailable)))
 				// A key service that refused is neither an absent CA nor a client fault, so
 				// it needs its own audited branch; one that could not be reached is audited

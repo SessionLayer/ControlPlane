@@ -28,8 +28,8 @@ public record DecisionContext(UUID nodeId, String nodeName, List<String> allowed
 			String principal, Instant grantExpiry, long policyEpoch, Duration decisionTtl, UUID gatewayId,
 			UUID sessionId, String sourceAddress, Instant issuedAt, String identity, List<String> identityGroups,
 			List<String> nodeLabels, String accessModel, Integer idleTimeoutSeconds, Instant sessionDeadline) {
-		this(nodeId, nodeName, allowedLogins, capabilities, principal, grantExpiry, policyEpoch, decisionTtl,
-				gatewayId, sessionId, sourceAddress, issuedAt, identity, identityGroups, nodeLabels, accessModel,
+		this(nodeId, nodeName, allowedLogins, capabilities, principal, grantExpiry, policyEpoch, decisionTtl, gatewayId,
+				sessionId, sourceAddress, issuedAt, identity, identityGroups, nodeLabels, accessModel,
 				idleTimeoutSeconds, sessionDeadline, null);
 	}
 
@@ -39,9 +39,9 @@ public record DecisionContext(UUID nodeId, String nodeName, List<String> allowed
 	 */
 	public static DecisionContext hop(UUID hopDecisionId, UUID nodeId, String nodeName, Instant signBefore,
 			long policyEpoch, UUID gatewayId, String sourceAddress, Instant issuedAt, String identity) {
-		return new DecisionContext(nodeId, nodeName, List.of(), List.of(), null, signBefore, policyEpoch,
-				Duration.ZERO, gatewayId, null, sourceAddress, issuedAt, identity, List.of(), List.of(), null, null,
-				null, hopDecisionId);
+		return new DecisionContext(nodeId, nodeName, List.of(), List.of(), null, signBefore, policyEpoch, Duration.ZERO,
+				gatewayId, null, sourceAddress, issuedAt, identity, List.of(), List.of(), null, null, null,
+				hopDecisionId);
 	}
 
 	public boolean proxyJumpHop() {
