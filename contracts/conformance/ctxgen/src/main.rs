@@ -51,6 +51,8 @@ struct Context {
     access_model: &'static str,
     idle_timeout_seconds: i64,
     session_deadline_epoch_seconds: i64,
+    purpose: &'static str,
+    hop_decision_id: &'static str,
 }
 
 #[derive(Serialize)]
@@ -106,6 +108,10 @@ fn to_proto(c: &Context) -> cpb::DecisionContext {
             as i32,
         idle_timeout_seconds: c.idle_timeout_seconds,
         session_deadline_epoch_seconds: c.session_deadline_epoch_seconds,
+        purpose: cpb::AuthorizePurpose::from_str_name(c.purpose)
+            .unwrap_or_else(|| panic!("unknown purpose {}", c.purpose))
+            as i32,
+        hop_decision_id: c.hop_decision_id.into(),
     }
 }
 
@@ -160,10 +166,14 @@ fn main() {
         access_model: "ACCESS_MODEL_JIT",
         idle_timeout_seconds: 900,
         session_deadline_epoch_seconds: 1_767_254_400,
+        purpose: "AUTHORIZE_PURPOSE_SESSION",
+        // A session decision has no hop id; proxy_jump_hop sets it.
+        hop_decision_id: "",
     };
     let proto = to_proto(&context);
 
-    // Every field is set, so a field an encoder skipped would show up here.
+    // Every field a session decision carries is set, and proxy_jump_hop sets
+    // hop_decision_id, so a field an encoder skipped would show up in one of them.
     assert_eq!(
         proto.encoded_len(),
         proto.encode_to_vec().len(),
@@ -179,8 +189,9 @@ fn main() {
     let (input, signature) = sign(&canonical);
     let all_fields = Vector {
         name: "jit_all_fields",
-        note: "Every DecisionContext field set. A signer MUST produce exactly signed_context_hex \
-               from `context`; a verifier MUST accept the signature and decode `context`.",
+        note: "Every field of a session decision set (all but hop_decision_id). A signer MUST \
+               produce exactly signed_context_hex from `context`; a verifier MUST accept the \
+               signature and decode `context`.",
         expect: "valid",
         canonical: true,
         context: Some(context.clone()),
@@ -213,9 +224,16 @@ fn main() {
     };
 
     // Same signature, one bit changed in the session deadline's last byte: the
-    // signature must no longer verify.
+    // signature must no longer verify. Fields encode in field-number order, so
+    // that byte sits just before the purpose (field 19), the only later field set.
+    let after_deadline = cpb::DecisionContext {
+        purpose: proto.purpose,
+        ..Default::default()
+    }
+    .encoded_len();
+    assert_eq!(proto.hop_decision_id, "", "self-check: no field after the purpose");
     let mut tampered = canonical.clone();
-    let last = tampered.len() - 1;
+    let last = tampered.len() - 1 - after_deadline;
     tampered[last] ^= 0x01;
     let tampered_input = signing_input(&tampered);
     let sig = Signature::from_der(&signature).expect("self-check: DER");
@@ -225,8 +243,8 @@ fn main() {
     );
     let tampered_vector = Vector {
         name: "tampered_session_deadline",
-        note: "jit_all_fields with one bit flipped in the last byte (inside \
-               session_deadline_epoch_seconds) and the original signature. A verifier MUST \
+        note: "jit_all_fields with one bit flipped in the last byte of \
+               session_deadline_epoch_seconds and the original signature. A verifier MUST \
                reject it and MUST NOT act on any field of it.",
         expect: "bad_signature",
         canonical: false,
@@ -234,6 +252,54 @@ fn main() {
         signed_context_hex: hex(&tampered),
         signing_input_hex: hex(&tampered_input),
         signature_der_hex: hex(&signature),
+    };
+
+    // A ProxyJump hop decision: purpose, the hop id, the node, and the bindings
+    // a session also carries. Every session field is empty or zero.
+    let hop = Context {
+        node_id: "0190a6e5-7c1e-7d3a-9b2f-4c5d6e7f8a90",
+        node_name: "db-prod-1",
+        allowed_logins: vec![],
+        capabilities: vec![],
+        principal: "",
+        // issued 2026-01-01T00:00:00Z; signable for ten seconds.
+        grant_expiry_epoch_seconds: 1_767_225_610,
+        policy_epoch: 42,
+        decision_ttl_seconds: 0,
+        gateway_id: "0190a6e5-0000-7000-8000-00000000a001",
+        session_id: "",
+        source_address: "203.0.113.7",
+        issued_at_epoch_seconds: 1_767_225_600,
+        identity: "alice@example.com",
+        identity_groups: vec![],
+        node_labels: vec![],
+        access_model: "ACCESS_MODEL_UNSPECIFIED",
+        idle_timeout_seconds: 0,
+        session_deadline_epoch_seconds: 0,
+        purpose: "AUTHORIZE_PURPOSE_PROXY_JUMP_HOP",
+        hop_decision_id: "0190a6e5-0000-7000-8000-00000000d001",
+    };
+    let hop_proto = to_proto(&hop);
+    let hop_bytes = hop_proto.encode_to_vec();
+    assert_eq!(
+        cpb::DecisionContext::decode(hop_bytes.as_slice()).expect("self-check: decode"),
+        hop_proto,
+        "self-check: round trip"
+    );
+    let (hop_input, hop_signature) = sign(&hop_bytes);
+    let hop_vector = Vector {
+        name: "proxy_jump_hop",
+        note: "An allowed ProxyJump hop decision (authz.proto, AuthorizePurpose): purpose, \
+               hop_decision_id, the node and the caller's bindings, every session field empty. \
+               A signer MUST produce exactly signed_context_hex from `context`; a verifier MUST \
+               accept the signature, and accepts it as a hop decision only, never as a \
+               session decision.",
+        expect: "valid",
+        canonical: true,
+        context: Some(hop),
+        signed_context_hex: hex(&hop_bytes),
+        signing_input_hex: hex(&hop_input),
+        signature_der_hex: hex(&hop_signature),
     };
 
     let golden = Golden {
@@ -246,7 +312,7 @@ fn main() {
         domain_prefix_hex: hex(DOMAIN_PREFIX),
         signature_algorithm: "ECDSA P-256 with SHA-256, signature ASN.1 DER",
         signer_public_key_spki_der_hex: hex(spki.as_bytes()),
-        vectors: vec![all_fields, newer_field, tampered_vector],
+        vectors: vec![all_fields, newer_field, tampered_vector, hop_vector],
     };
 
     let json = serde_json::to_string_pretty(&golden).expect("serialize golden");

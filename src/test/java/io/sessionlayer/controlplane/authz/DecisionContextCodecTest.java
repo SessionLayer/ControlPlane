@@ -27,6 +27,9 @@ class DecisionContextCodecTest {
 		assertThat(proto.getPolicyEpoch()).isEqualTo(7L);
 		assertThat(proto.getAccessModel())
 				.isEqualTo(io.sessionlayer.controlplane.grpc.v1.AccessModel.ACCESS_MODEL_UNSPECIFIED);
+		assertThat(proto.getPurpose())
+				.isEqualTo(io.sessionlayer.controlplane.grpc.v1.AuthorizePurpose.AUTHORIZE_PURPOSE_SESSION);
+		assertThat(proto.getHopDecisionId()).isEmpty();
 	}
 
 	@Test

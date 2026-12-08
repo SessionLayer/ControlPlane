@@ -388,11 +388,13 @@ already in the schema.
    `node_id` UUID (unchanged behaviour), so the window holds.
 2. **`HostCertSigning`** (`signing.proto`) - `SignGatewayHostCertificate`
    issues the Gateway's OUTER SSH host certificate (host CA) for the
-   ProxyJump host-cert MITM path. Unlike `SessionSigning` it is NOT
-   session-bound: it is authorized purely by the caller's ACTIVE, UNLOCKED
-   gateway mTLS identity (the lock is the revocation). Key custody is
-   unchanged: the Gateway sends only the public key and gets back only a
-   certificate.
+   ProxyJump host-cert MITM path. Each certificate is signed against a
+   single-use ProxyJump hop decision (`Authorize` with purpose
+   `AUTHORIZE_PURPOSE_PROXY_JUMP_HOP`) that the same ACTIVE, UNLOCKED Gateway
+   obtained a few seconds earlier, and certifies only the node's registered
+   name and the CP's configured DNS aliases of it; the request chooses no
+   principal. Key custody is unchanged: the Gateway sends only the public key
+   and gets back only a certificate.
 3. **OpenAPI `/v1/nodes`** - the `nodes` resource (register agentless / list /
    get / quarantine=Lock / release / remove=deregister+revoke) plus
    join-token issuance, so provisioning is an API flow, not hand-SQL.
@@ -580,6 +582,10 @@ the connection. `AuthorizeRequest.pin_public_key_fingerprint` (field 11) and
   revoked, as history, and the next qualifying login creates a new pin with a
   new id. An unrevoked admin pin for the same key and identity is left as it is,
   and no auto pin is created.
+- **One key, one identity.** A key that was ever pinned to another identity,
+  live, expired or revoked, is never auto-pinned. A client that can sign with
+  someone else's key, through a forwarded agent for instance, cannot make it
+  its own by completing its own OTP. An admin can still pin such a key.
 - **Who can mint one.** The token is what limits pinning to OTP and
   device-flow logins. A pin, certificate or break-glass login has none.
 - **What admins see.** `PinResource.origin` tells an admin pin from an auto

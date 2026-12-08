@@ -61,6 +61,10 @@ public key pins the signature encoding (ASN.1 DER, not raw `r‖s`).
 
 - `valid` vectors verify, and decoding the same bytes yields `context`.
 - `bad_signature` vectors are refused.
+- For `proxy_jump_hop`, also assert that the context is accepted as a
+  ProxyJump hop decision and refused as a session decision, and that
+  `jit_all_fields` is refused as a hop decision (`authz.proto`,
+  `AuthorizePurpose`).
 - For `field_from_a_newer_control_plane`, also assert that re-encoding the
   decoded context does *not* reproduce the transmitted bytes. That is the
   reason `authz.proto` requires verification over the transmitted bytes: a
