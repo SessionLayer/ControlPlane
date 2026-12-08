@@ -17,8 +17,16 @@ import io.sessionlayer.controlplane.configapi.CaConfigService;
 import io.sessionlayer.controlplane.configapi.CaRotationStepService;
 import io.sessionlayer.controlplane.data.config.CaConfig;
 import io.sessionlayer.controlplane.data.config.CaConfigRepository;
+import io.sessionlayer.controlplane.data.config.DpRule;
+import io.sessionlayer.controlplane.data.config.DpRuleRepository;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterial;
 import io.sessionlayer.controlplane.data.runtime.CaKeyMaterialRepository;
+import io.sessionlayer.controlplane.data.runtime.Node;
+import io.sessionlayer.controlplane.data.runtime.NodeRepository;
+import io.sessionlayer.controlplane.grpc.v1.AuthorizationGrpc;
+import io.sessionlayer.controlplane.grpc.v1.AuthorizePurpose;
+import io.sessionlayer.controlplane.grpc.v1.AuthorizeRequest;
+import io.sessionlayer.controlplane.grpc.v1.DecisionContext;
 import io.sessionlayer.controlplane.grpc.v1.HostCertSigningGrpc;
 import io.sessionlayer.controlplane.grpc.v1.OuterLegAuthGrpc;
 import io.sessionlayer.controlplane.grpc.v1.ResolveUserCertRequest;
@@ -52,6 +60,7 @@ import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.testcontainers.containers.GenericContainer;
+import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -104,6 +113,10 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 	private CaSignerService caSigner;
 	@Autowired
 	private CaPublicKeyService caPublicKeys;
+	@Autowired
+	private NodeRepository nodes;
+	@Autowired
+	private DpRuleRepository dpRules;
 
 	private boolean sealed;
 
@@ -648,16 +661,20 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 		adopt("host", mount + "/roles/gateway-host");
 		String name = "gw-vault-host-" + unique();
 		EnrolledGateway gateway = enroll(name);
+		Node registeredNode = nodes
+				.save(Node.create("node-" + unique(), null,
+						JsonNodeFactory.instance.objectNode().put("vaultzone", unique()), "agent", "active", null))
+				.block();
 
-		SignGatewayHostCertificateResponse response = signHostCertificate(gateway,
-				List.of("web-01", "web-01.ssh.corp"));
+		SignGatewayHostCertificateResponse response = signHostCertificate(gateway, registeredNode);
 
 		try (GenericContainer<?> node = TestSshNode.start(vault().caPublicKeyLine(mount))) {
 			TestSshNode.installCertificate(node, "/tmp/host-cert.pub", response.getCertificateLine());
 			Listing listing = Listing.parse(TestSshNode.inspectCertificate(node, "/tmp/host-cert.pub"));
 			assertThat(listing.type()).isEqualTo("ecdsa-sha2-nistp256-cert-v01@openssh.com host certificate");
 			assertThat(listing.keyId()).isEqualTo("gateway-host:" + name);
-			assertThat(listing.principals()).containsExactlyInAnyOrder("web-01", "web-01.ssh.corp");
+			assertThat(listing.principals()).as("the registered name; no alias suffix is configured here")
+					.containsExactly(registeredNode.name());
 			assertThat(listing.criticalOptions()).isEmpty();
 			assertThat(listing.extensions()).isEmpty();
 			assertThat(listing.signingCa())
@@ -727,15 +744,36 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 		}
 	}
 
-	private SignGatewayHostCertificateResponse signHostCertificate(EnrolledGateway gateway, List<String> principals) {
+	/**
+	 * A host certificate for {@code node}, the way a Gateway gets one: a ProxyJump
+	 * hop decision for an identity allowed on the node, then the signature that
+	 * consumes it.
+	 */
+	private SignGatewayHostCertificateResponse signHostCertificate(EnrolledGateway gateway, Node node)
+			throws Exception {
+		String identity = "hop-" + unique() + "@corp.example";
+		JsonNodeFactory json = JsonNodeFactory.instance;
+		ObjectNode identitySelector = json.objectNode();
+		identitySelector.set("identities", json.arrayNode().add(identity));
+		ObjectNode labelSelector = json.objectNode();
+		labelSelector.set("vaultzone",
+				json.objectNode().put("op", "eq").put("value", node.resolvedLabels().get("vaultzone").asString()));
+		dpRules.save(DpRule.create("rule-vault-host-" + unique(), identitySelector, labelSelector, null,
+				List.of("deploy"), 3600, List.of("shell"), "allow", "api")).block();
 		SslContext ssl = MtlsTestSupport.clientSslContext(caCertificate(), gateway.certificate(),
 				gateway.keyPair().getPrivate());
 		ManagedChannel channel = MtlsTestSupport.channel(grpcPort(), ssl);
 		try {
+			DecisionContext hop = DecisionContext
+					.parseFrom(AuthorizationGrpc.newBlockingStub(channel)
+							.authorize(AuthorizeRequest.newBuilder()
+									.setPurpose(AuthorizePurpose.AUTHORIZE_PURPOSE_PROXY_JUMP_HOP).setIdentity(identity)
+									.setNodeName(node.name()).setSourceIp("10.70.0.1").build())
+							.getSignedContext());
 			return HostCertSigningGrpc.newBlockingStub(channel)
 					.signGatewayHostCertificate(SignGatewayHostCertificateRequest.newBuilder()
-							.setHostPublicKey(ByteString.copyFrom(innerKeyBlob())).addAllHostPrincipals(principals)
-							.build());
+							.setHostPublicKey(ByteString.copyFrom(innerKeyBlob()))
+							.setHopDecisionId(hop.getHopDecisionId()).setNodeId(hop.getNodeId()).build());
 		} finally {
 			shutdown(channel);
 		}

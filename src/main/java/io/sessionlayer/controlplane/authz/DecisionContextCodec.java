@@ -20,9 +20,12 @@ public final class DecisionContextCodec {
 				.setSessionId(str(ctx.sessionId())).setSourceAddress(nullToEmpty(ctx.sourceAddress()))
 				.setIssuedAtEpochSeconds(ctx.issuedAt().getEpochSecond()).setIdentity(nullToEmpty(ctx.identity()))
 				.addAllIdentityGroups(ctx.identityGroups()).addAllNodeLabels(ctx.nodeLabels())
-				// Signed, so a Gateway tells this session decision from a ProxyJump hop
+				// Signed, so a Gateway tells a session decision from a ProxyJump hop
 				// decision on trusted data (authz.proto, AuthorizePurpose).
-				.setPurpose(io.sessionlayer.controlplane.grpc.v1.AuthorizePurpose.AUTHORIZE_PURPOSE_SESSION);
+				.setPurpose(ctx.proxyJumpHop()
+						? io.sessionlayer.controlplane.grpc.v1.AuthorizePurpose.AUTHORIZE_PURPOSE_PROXY_JUMP_HOP
+						: io.sessionlayer.controlplane.grpc.v1.AuthorizePurpose.AUTHORIZE_PURPOSE_SESSION)
+				.setHopDecisionId(str(ctx.hopDecisionId()));
 		io.sessionlayer.controlplane.grpc.v1.AccessModel model = accessModel(ctx.accessModel());
 		if (model != io.sessionlayer.controlplane.grpc.v1.AccessModel.ACCESS_MODEL_UNSPECIFIED) {
 			builder.setAccessModel(model);

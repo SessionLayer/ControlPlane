@@ -44,13 +44,13 @@ class MigrationIntegrityIT extends AbstractDataIT {
 						+ "WHERE table_schema IN ('config','runtime') AND table_type = 'BASE TABLE' "
 						+ "AND NOT (table_schema = 'runtime' AND table_name LIKE 'audit\\_event\\_%')")
 				.map(row -> row.get("c", Long.class)).one().block();
-		assertThat(tables).isEqualTo(44L); // 12 config + 32 runtime
+		assertThat(tables).isEqualTo(45L); // 12 config + 33 runtime
 
 		for (String qualified : new String[]{"runtime.ssh_session", "runtime.access_lock", "runtime.audit_event",
 				"runtime.recording_ref", "runtime.recording_token", "runtime.presence", "config.dp_rule",
 				"config.ca_config", "runtime.breakglass_credential", "runtime.breakglass_offline_code",
 				"runtime.breakglass_token", "runtime.jit_request", "runtime.breakglass_activation",
-				"runtime.identity_group_snapshot", "runtime.ca_key_claim"}) {
+				"runtime.identity_group_snapshot", "runtime.ca_key_claim", "runtime.proxy_jump_hop"}) {
 			String[] parts = qualified.split("\\.");
 			Long found = db
 					.sql("SELECT count(*) AS c FROM information_schema.tables "

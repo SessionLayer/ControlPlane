@@ -1312,6 +1312,21 @@ CREATE TABLE runtime.presence (
 
 COMMENT ON TABLE runtime.presence IS 'Node -> owning_gateway,addr,monotonic nonce. Queried before routing.';
 
+CREATE TABLE runtime.proxy_jump_hop (
+    id uuid NOT NULL,
+    gateway_id uuid NOT NULL,
+    node_id uuid NOT NULL,
+    identity text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    consumed_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT proxy_jump_hop_window_check CHECK (((expires_at > created_at) AND (expires_at <= (created_at + '00:01:00'::interval))))
+);
+
+COMMENT ON TABLE runtime.proxy_jump_hop IS 'An allowed ProxyJump hop decision (W-95): the single-use authority for one Gateway host certificate, bound to {gateway,node,identity,exp} and usable for at most a minute. Consumed by the first SignGatewayHostCertificate that names it. It is no session: no ssh_session row, no lease, no tokens.';
+
+COMMENT ON COLUMN runtime.proxy_jump_hop.id IS 'The hop_decision_id signed into the hop decision context; random, never a session id.';
+
 CREATE TABLE runtime.recording_ref (
     id uuid NOT NULL,
     session_id uuid NOT NULL,
@@ -1681,6 +1696,9 @@ ALTER TABLE ONLY runtime.pin_token
 ALTER TABLE ONLY runtime.presence
     ADD CONSTRAINT presence_pkey PRIMARY KEY (node_id);
 
+ALTER TABLE ONLY runtime.proxy_jump_hop
+    ADD CONSTRAINT proxy_jump_hop_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY runtime.recording_ref
     ADD CONSTRAINT recording_ref_pkey PRIMARY KEY (id);
 
@@ -1821,6 +1839,8 @@ COMMENT ON INDEX runtime.pin_live_fingerprint_identity IS 'One unrevoked pin per
 
 CREATE INDEX idx_presence_owning_gateway ON runtime.presence USING btree (owning_gateway);
 
+CREATE INDEX idx_proxy_jump_hop_expires ON runtime.proxy_jump_hop USING btree (expires_at);
+
 CREATE INDEX idx_recording_retention ON runtime.recording_ref USING btree (retention_until) WHERE (legal_hold = false);
 
 CREATE INDEX idx_recording_token_gateway ON runtime.recording_token USING btree (gateway_id);
@@ -1934,6 +1954,12 @@ ALTER TABLE ONLY runtime.oidc_login
 
 ALTER TABLE ONLY runtime.presence
     ADD CONSTRAINT presence_node_id_fkey FOREIGN KEY (node_id) REFERENCES runtime.node(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY runtime.proxy_jump_hop
+    ADD CONSTRAINT proxy_jump_hop_gateway_id_fkey FOREIGN KEY (gateway_id) REFERENCES runtime.gateway_identity(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY runtime.proxy_jump_hop
+    ADD CONSTRAINT proxy_jump_hop_node_id_fkey FOREIGN KEY (node_id) REFERENCES runtime.node(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY runtime.recording_ref
     ADD CONSTRAINT recording_ref_session_id_fkey FOREIGN KEY (session_id) REFERENCES runtime.ssh_session(id) ON DELETE RESTRICT;
@@ -2073,6 +2099,8 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE runtime.pin TO cp_runtime;
 GRANT SELECT,INSERT,DELETE ON TABLE runtime.pin_token TO cp_runtime;
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE runtime.presence TO cp_runtime;
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE runtime.proxy_jump_hop TO cp_runtime;
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE runtime.recording_ref TO cp_runtime;
 

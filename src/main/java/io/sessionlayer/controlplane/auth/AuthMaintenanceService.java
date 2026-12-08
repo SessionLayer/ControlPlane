@@ -25,6 +25,8 @@ public class AuthMaintenanceService {
 			"DELETE FROM runtime.otp WHERE expires_at < now() - interval '1 hour'",
 			// A pin token is consumed by a DELETE; one never presented ends here.
 			"DELETE FROM runtime.pin_token WHERE expires_at < now()",
+			// A ProxyJump hop decision is usable for at most a minute, consumed or not.
+			"DELETE FROM runtime.proxy_jump_hop WHERE expires_at < now() - interval '1 hour'",
 			"DELETE FROM runtime.idempotency_key WHERE expires_at < now()"};
 
 	private final DatabaseClient db;
