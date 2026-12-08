@@ -661,11 +661,11 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 		adopt("host", mount + "/roles/gateway-host");
 		String name = "gw-vault-host-" + unique();
 		EnrolledGateway gateway = enroll(name);
-		Node node = nodes.save(Node.create("node-" + unique(), null,
+		Node registeredNode = nodes.save(Node.create("node-" + unique(), null,
 				JsonNodeFactory.instance.objectNode().put("vaultzone", unique()), "agent",
 				"active", null)).block();
 
-		SignGatewayHostCertificateResponse response = signHostCertificate(gateway, node);
+		SignGatewayHostCertificateResponse response = signHostCertificate(gateway, registeredNode);
 
 		try (GenericContainer<?> node = TestSshNode.start(vault().caPublicKeyLine(mount))) {
 			TestSshNode.installCertificate(node, "/tmp/host-cert.pub", response.getCertificateLine());
@@ -673,7 +673,7 @@ abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {
 			assertThat(listing.type()).isEqualTo("ecdsa-sha2-nistp256-cert-v01@openssh.com host certificate");
 			assertThat(listing.keyId()).isEqualTo("gateway-host:" + name);
 			assertThat(listing.principals()).as("the registered name; no alias suffix is configured here")
-					.containsExactly(node.name());
+					.containsExactly(registeredNode.name());
 			assertThat(listing.criticalOptions()).isEmpty();
 			assertThat(listing.extensions()).isEmpty();
 			assertThat(listing.signingCa())
