@@ -35,4 +35,13 @@ public interface AuditEventRepository extends ReactiveCrudRepository<AuditEvent,
 	/** The newest row with this action, by seq. */
 	@Query("SELECT * FROM runtime.audit_event WHERE action = :action ORDER BY seq DESC LIMIT 1")
 	Mono<AuditEvent> findNewestByAction(String action);
+
+	/**
+	 * The newest {@code audit.prune} row, through the partial index
+	 * {@code idx_audit_prune}. The action is a literal, not a parameter, so the
+	 * index serves every execution of the prepared statement, a generic plan's
+	 * included: a parameter would leave a generic plan to scan the chain.
+	 */
+	@Query("SELECT * FROM runtime.audit_event WHERE action = 'audit.prune' ORDER BY seq DESC LIMIT 1")
+	Mono<AuditEvent> findNewestPrune();
 }

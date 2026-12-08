@@ -1741,6 +1741,13 @@ CREATE INDEX idx_audit_chain_head ON ONLY runtime.audit_event USING btree (seq D
 
 CREATE INDEX audit_event_default_seq_idx ON runtime.audit_event_default USING btree (seq DESC) WHERE (record_hash IS NOT NULL);
 
+-- The newest audit.prune, which anchors a chain walk from the oldest row
+-- (AuditEventRepository.findNewestPrune): without it, a chain with no prune is
+-- scanned whole.
+CREATE INDEX idx_audit_prune ON ONLY runtime.audit_event USING btree (seq DESC) WHERE (action = 'audit.prune'::text);
+
+CREATE INDEX audit_event_default_prune_seq_idx ON runtime.audit_event_default USING btree (seq DESC) WHERE (action = 'audit.prune'::text);
+
 CREATE UNIQUE INDEX uq_audit_seq ON ONLY runtime.audit_event USING btree (seq, occurred_at);
 
 CREATE UNIQUE INDEX audit_event_default_seq_occurred_at_idx ON runtime.audit_event_default USING btree (seq, occurred_at);
@@ -1862,6 +1869,8 @@ ALTER INDEX runtime.idx_audit_occurred_at ATTACH PARTITION runtime.audit_event_d
 ALTER INDEX runtime.audit_event_pkey ATTACH PARTITION runtime.audit_event_default_pkey;
 
 ALTER INDEX runtime.idx_audit_chain_head ATTACH PARTITION runtime.audit_event_default_seq_idx;
+
+ALTER INDEX runtime.idx_audit_prune ATTACH PARTITION runtime.audit_event_default_prune_seq_idx;
 
 ALTER INDEX runtime.uq_audit_seq ATTACH PARTITION runtime.audit_event_default_seq_occurred_at_idx;
 

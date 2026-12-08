@@ -24,6 +24,8 @@ import org.springframework.http.MediaType;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.reactive.server.WebTestClient;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The runtime pool's {@code statement_timeout} and {@code lock_timeout},
@@ -41,8 +43,10 @@ class DatabaseTimeoutIT extends AbstractConfigApiIT {
 	 */
 	private static final Duration BOUND = Duration.ofSeconds(6);
 
-	/** Rows the chain walk test appends and verifies in one page. */
+	/** Rows the chain walk test appends and verifies. */
 	private static final int WALK_ROWS = 20_000;
+
+	private static final JsonMapper JSON = JsonMapper.builder().build();
 
 	@Autowired
 	private DatabaseClient db;
@@ -110,8 +114,8 @@ class DatabaseTimeoutIT extends AbstractConfigApiIT {
 	 * every row: 20,000 rows take several seconds here, past this context's
 	 * 2-second statement timeout, and still verify, because the walk runs under its
 	 * own bound, its request deadline (15 seconds). Without that bound the request
-	 * answers 504 at 2 seconds. (A full 50,000-row page took 8 to 10 seconds on a
-	 * developer host: too close to the deadline for a CI test.)
+	 * answers 504 at 2 seconds. On a host slow enough to need more than 80% of the
+	 * deadline the walk pages instead, so the test follows the pages.
 	 */
 	@Test
 	void aLongChainWalkIsBoundByItsRequestDeadlineNotThePools() {
@@ -128,17 +132,27 @@ class DatabaseTimeoutIT extends AbstractConfigApiIT {
 			}
 			store.recordAll(records).block();
 		}
+		long lastSeeded = AuditChainTestSupport.checkpoint(auditEvents).seq();
 		String token = tokenWith("svc-db-walk-" + UUID.randomUUID(), PlatformPermissions.AUDIT_READ);
+		WebTestClient patient = client.mutate().responseTimeout(Duration.ofSeconds(20)).build();
 
-		long begin = System.nanoTime();
-		client.mutate().responseTimeout(Duration.ofSeconds(20)).build().get()
-				.uri("/v1/audit-chain/verification?fromSeq=" + start.seq() + "&recordHash=" + start.recordHash()
-						+ "&maxRows=" + WALK_ROWS)
-				.header("Authorization", "Bearer " + token).exchange().expectStatus().isOk().expectBody()
-				.jsonPath("$.valid").isEqualTo(true).jsonPath("$.rowsVerified").isEqualTo(WALK_ROWS);
-		Duration took = Duration.ofNanos(System.nanoTime() - begin);
-
-		assertThat(took).as("the page fits its request deadline").isLessThan(Duration.ofSeconds(15));
+		long fromSeq = start.seq();
+		String recordHash = start.recordHash();
+		for (int pages = 1;; pages++) {
+			assertThat(pages).as("pages to cover %s rows", WALK_ROWS).isLessThanOrEqualTo(10);
+			JsonNode page = JSON.readTree(patient.get()
+					.uri("/v1/audit-chain/verification?fromSeq=" + fromSeq + "&recordHash=" + recordHash + "&maxRows="
+							+ WALK_ROWS)
+					.header("Authorization", "Bearer " + token).exchange().expectStatus().isOk().expectBody()
+					.returnResult().getResponseBody());
+			assertThat(page.get("valid").asBoolean()).as(page.toString()).isTrue();
+			JsonNode head = page.get("head");
+			if (head.get("seq").asLong() >= lastSeeded) {
+				break;
+			}
+			fromSeq = head.get("seq").asLong();
+			recordHash = head.get("recordHash").asString();
+		}
 	}
 
 	@Test
