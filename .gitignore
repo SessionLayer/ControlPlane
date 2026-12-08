@@ -33,3 +33,6 @@ bom.json
 
 # Python bytecode from the CI helper scripts
 __pycache__/
+
+# The jar scripts/release-build.sh builds, which deploy/Dockerfile copies
+/dist/

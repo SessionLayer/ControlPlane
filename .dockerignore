@@ -1,14 +1,4 @@
-# Keep the build context to what `mvnw package` reads. src/test deliberately
-# stays: the build runs -DskipTests, which skips test *execution* and still
-# compiles test sources, so excluding them would break the build rather than
-# trim it.
-.git
-.github
-target
-audit
-docs
-deploy
-scripts
-junit.xml
-*.md
-!README.md
+# The image copies the jar scripts/release-build.sh built (see
+# deploy/Dockerfile); nothing else from the checkout reaches the builder.
+*
+!dist/controlplane.jar
