@@ -313,6 +313,19 @@ public class JitLifecycleService {
 				.timeout(properties.getLookupTimeout(), Mono.empty());
 	}
 
+	/**
+	 * Every usable grant the requester holds on the node, whatever its login: what
+	 * a ProxyJump hop decision counts towards the identity's permitted logins. A
+	 * lookup that outlives the bound degrades to no grants, as for a connect.
+	 */
+	public Mono<List<JitRequest>> findUsableGrants(String requester, UUID nodeId, Instant now) {
+		if (blank(requester) || nodeId == null) {
+			return Mono.just(List.of());
+		}
+		return requests.findUsableGrants(requester, nodeId, now).collectList().timeout(properties.getLookupTimeout(),
+				Mono.just(List.of()));
+	}
+
 	public Mono<JitRequest> markActive(JitRequest request) {
 		if (JitRequest.ACTIVE.equals(request.state())) {
 			return Mono.just(request);

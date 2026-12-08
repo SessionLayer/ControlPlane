@@ -5,10 +5,12 @@ import io.grpc.stub.StreamObserver;
 import io.sessionlayer.controlplane.authz.ConnectAuthorizationService;
 import io.sessionlayer.controlplane.authz.ConnectDecision;
 import io.sessionlayer.controlplane.authz.NodeConnectionInfo;
+import io.sessionlayer.controlplane.authz.ProxyJumpHopAuthorization;
 import io.sessionlayer.controlplane.authz.SessionLifecycleService;
 import io.sessionlayer.controlplane.authz.SignedDecisionContext;
 import io.sessionlayer.controlplane.gateway.GatewayRequestException;
 import io.sessionlayer.controlplane.grpc.v1.AuthorizationGrpc;
+import io.sessionlayer.controlplane.grpc.v1.AuthorizePurpose;
 import io.sessionlayer.controlplane.grpc.v1.AuthorizeRequest;
 import io.sessionlayer.controlplane.grpc.v1.AuthorizeResponse;
 import io.sessionlayer.controlplane.grpc.v1.ConnectorKind;
@@ -35,15 +37,18 @@ import reactor.core.publisher.Mono;
 public class AuthorizationService extends AuthorizationGrpc.AuthorizationImplBase {
 
 	private final ConnectAuthorizationService authorization;
+	private final ProxyJumpHopAuthorization hops;
 	private final SessionLifecycleService lifecycle;
 	private final MtlsProperties properties;
 	private final CpTracing tracing;
 	private final SloMetrics metrics;
 	private final AutoPinService autoPins;
 
-	public AuthorizationService(ConnectAuthorizationService authorization, SessionLifecycleService lifecycle,
-			MtlsProperties properties, CpTracing tracing, SloMetrics metrics, AutoPinService autoPins) {
+	public AuthorizationService(ConnectAuthorizationService authorization, ProxyJumpHopAuthorization hops,
+			SessionLifecycleService lifecycle, MtlsProperties properties, CpTracing tracing, SloMetrics metrics,
+			AutoPinService autoPins) {
 		this.authorization = authorization;
+		this.hops = hops;
 		this.autoPins = autoPins;
 		this.lifecycle = lifecycle;
 		this.properties = properties;
@@ -78,6 +83,19 @@ public class AuthorizationService extends AuthorizationGrpc.AuthorizationImplBas
 		// decision log.
 		// identity_groups (field 2) is deliberately NOT read: group membership comes
 		// from the CP's own per-identity snapshot, so a Gateway cannot assert groups.
+		AuthorizePurpose purpose = request.getPurpose();
+		if (purpose == AuthorizePurpose.AUTHORIZE_PURPOSE_PROXY_JUMP_HOP) {
+			authorizeHop(request, caller, callerFingerprint, traceParent, observer);
+			return;
+		}
+		if (purpose != AuthorizePurpose.AUTHORIZE_PURPOSE_UNSPECIFIED
+				&& purpose != AuthorizePurpose.AUTHORIZE_PURPOSE_SESSION) {
+			// A purpose this Control Plane does not know decides nothing it could be
+			// mistaken for.
+			ReactiveBridge.forward(Mono.just(toResponse(ConnectDecision.denied())), observer,
+					properties.getRpcTimeout(), "Authorize");
+			return;
+		}
 		Mono<ConnectDecision> decision = authorization
 				.authorize(caller, callerFingerprint, request.getIdentity(), parseUuid(request.getNodeId()),
 						blankToNull(request.getNodeName()), blankToNull(request.getRequestedPrincipal()),
@@ -92,6 +110,24 @@ public class AuthorizationService extends AuthorizationGrpc.AuthorizationImplBas
 						.thenReturn(decided));
 		Mono<AuthorizeResponse> result = tracing.traceAuthorize(traceParent, blankToNull(request.getSessionId()),
 				blankToNull(request.getNodeId()), metrics.timeEstablishment(decision))
+				.map(AuthorizationService::toResponse);
+		ReactiveBridge.forward(result, observer, properties.getRpcTimeout(), "Authorize");
+	}
+
+	/**
+	 * A ProxyJump hop decision. It never reaches the auto-pin step - a hop carrying
+	 * a pin token is denied without consuming it - and it is not a session
+	 * establishment, so it is traced but not timed as one.
+	 */
+	private void authorizeHop(AuthorizeRequest request, UUID caller, String callerFingerprint,
+			io.opentelemetry.context.Context traceParent, StreamObserver<AuthorizeResponse> observer) {
+		boolean carriesSessionInputs = !request.getRequestedPrincipal().isEmpty()
+				|| !request.getBreakglassToken().isEmpty() || !request.getPinToken().isEmpty()
+				|| !request.getPinPublicKeyFingerprint().isEmpty();
+		Mono<ConnectDecision> decision = hops.decide(new ProxyJumpHopAuthorization.HopRequest(caller, callerFingerprint,
+				request.getIdentity(), blankToNull(request.getNodeName()), blankToNull(request.getSourceIp()),
+				request.getCredentialPrincipalsList(), carriesSessionInputs));
+		Mono<AuthorizeResponse> result = tracing.traceAuthorize(traceParent, null, null, decision)
 				.map(AuthorizationService::toResponse);
 		ReactiveBridge.forward(result, observer, properties.getRpcTimeout(), "Authorize");
 	}
@@ -146,8 +182,14 @@ public class AuthorizationService extends AuthorizationGrpc.AuthorizationImplBas
 		AuthorizeResponse.Builder builder = AuthorizeResponse.newBuilder().setDecision(Decision.DECISION_ALLOW)
 				.setContext(signed.context()).setSignedContext(ByteString.copyFrom(signed.signedContext()))
 				.setSignature(ByteString.copyFrom(signed.signature()))
-				.setSignerCertificate(ByteString.copyFrom(signed.signerCertificateDer()))
-				.setSessionToken(decision.sessionToken()).setRecordingToken(decision.recordingToken());
+				.setSignerCertificate(ByteString.copyFrom(signed.signerCertificateDer()));
+		// A ProxyJump hop decision carries no tokens and no node connection.
+		if (decision.sessionToken() != null) {
+			builder.setSessionToken(decision.sessionToken());
+		}
+		if (decision.recordingToken() != null) {
+			builder.setRecordingToken(decision.recordingToken());
+		}
 		signed.caChainDer().forEach(der -> builder.addSignerCaChain(ByteString.copyFrom(der)));
 		if (decision.nodeConnection() != null) {
 			builder.setNodeConnection(toNodeConnection(decision.nodeConnection()));

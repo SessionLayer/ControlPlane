@@ -18,4 +18,8 @@ public interface JitRequestRepository extends ReactiveCrudRepository<JitRequest,
 			+ "AND principal = :principal AND state IN ('APPROVED', 'ACTIVE') AND grant_expires_at > :now "
 			+ "ORDER BY grant_expires_at ASC LIMIT 1")
 	Mono<JitRequest> findUsableGrant(String requester, UUID nodeId, String principal, Instant now);
+
+	@Query("SELECT * FROM runtime.jit_request WHERE requester = :requester AND target_node_id = :nodeId "
+			+ "AND state IN ('APPROVED', 'ACTIVE') AND grant_expires_at > :now ORDER BY grant_expires_at ASC")
+	Flux<JitRequest> findUsableGrants(String requester, UUID nodeId, Instant now);
 }

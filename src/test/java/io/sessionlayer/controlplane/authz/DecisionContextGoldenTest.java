@@ -81,6 +81,28 @@ class DecisionContextGoldenTest {
 				.isEqualTo("AUTHORIZE_PURPOSE_SESSION");
 	}
 
+	/**
+	 * A hop decision built the way the hop path builds it - the
+	 * {@link DecisionContext#hop} factory, every session field left empty - is the
+	 * vector byte for byte, so a Gateway verifying against the golden accepts what
+	 * the Control Plane signs.
+	 */
+	@Test
+	void theControlPlaneSerializesTheHopVectorByteForByte() {
+		JsonNode c = vector("proxy_jump_hop").get("context");
+		assertThat(c.get("purpose").stringValue()).isEqualTo("AUTHORIZE_PURPOSE_PROXY_JUMP_HOP");
+		DecisionContext hop = DecisionContext.hop(UUID.fromString(c.get("hop_decision_id").stringValue()),
+				UUID.fromString(c.get("node_id").stringValue()), c.get("node_name").stringValue(),
+				Instant.ofEpochSecond(c.get("grant_expiry_epoch_seconds").longValue()),
+				c.get("policy_epoch").longValue(), UUID.fromString(c.get("gateway_id").stringValue()),
+				c.get("source_address").stringValue(),
+				Instant.ofEpochSecond(c.get("issued_at_epoch_seconds").longValue()), c.get("identity").stringValue());
+
+		byte[] signed = DecisionContextCodec.canonicalBytes(DecisionContextCodec.toProto(hop));
+
+		assertThat(HEX.formatHex(signed)).isEqualTo(vector("proxy_jump_hop").get("signed_context_hex").stringValue());
+	}
+
 	@Test
 	void theVectorSetsTheSessionDeadline() {
 		// Guards against a regenerated golden that silently stops covering field 18.
