@@ -73,7 +73,10 @@ public class InternalMtlsCaService {
 	}
 
 	private Mono<Void> provisionUnderLock(String backend) {
+		// The same bounded wait as CaProvisioningService's: 15 seconds for the peer,
+		// under a statement timeout above it.
 		Mono<Void> body = db.sql("SET LOCAL lock_timeout = '15s'").fetch().rowsUpdated()
+				.then(db.sql("SET LOCAL statement_timeout = '20s'").fetch().rowsUpdated())
 				.then(db.sql("SELECT pg_advisory_xact_lock(:k)").bind("k", COLD_START_LOCK).fetch().rowsUpdated())
 				.then(ensureProvisioned(backend));
 		return tx.transactional(body).then();

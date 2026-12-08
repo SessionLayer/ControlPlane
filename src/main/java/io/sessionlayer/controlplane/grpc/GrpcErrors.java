@@ -8,6 +8,7 @@ import io.sessionlayer.controlplane.agent.AgentJoinException;
 import io.sessionlayer.controlplane.ca.CaSignerService;
 import io.sessionlayer.controlplane.ca.backend.CaSigningFailedException;
 import io.sessionlayer.controlplane.ca.mtls.InternalMtlsCaService;
+import io.sessionlayer.controlplane.data.DatabaseTimeouts;
 import io.sessionlayer.controlplane.device.DeviceFlowService;
 import io.sessionlayer.controlplane.gateway.GatewayRequestException;
 import io.sessionlayer.controlplane.grpc.v1.AgentIdentityRefusal;
@@ -78,6 +79,13 @@ final class GrpcErrors {
 		}
 		if (error instanceof TimeoutException) {
 			LOG.warn("gRPC {} exceeded the server deadline", operation);
+			return Status.DEADLINE_EXCEEDED.withDescription("request deadline exceeded").asRuntimeException();
+		}
+		if (DatabaseTimeouts.isTimeout(error)) {
+			// Postgres ended a statement at sessionlayer.database.statement-timeout or
+			// lock-timeout: the same answer as the server deadline, only sooner, and
+			// the connection is already free again.
+			LOG.warn("gRPC {} exceeded a database timeout: {}", operation, error.getMessage());
 			return Status.DEADLINE_EXCEEDED.withDescription("request deadline exceeded").asRuntimeException();
 		}
 		LOG.warn("gRPC {} failed", operation, error);
