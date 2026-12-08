@@ -17,8 +17,12 @@ manager, no JDK tooling. It runs as uid 65532 and writes to one path, `/tmp`,
 for the JVM's `java.io.tmpdir`. Mount a tmpfs or an `emptyDir` there and the
 root filesystem can be read-only, as `kubernetes/control-plane.yaml` does.
 
-Build it yourself from the repo root:
+`Dockerfile` compiles nothing: it copies the jar `scripts/release-build.sh`
+builds inside a digest-pinned JDK image, so a release's image carries the
+release jar itself. Build it yourself from the repo root; the first command needs
+only Docker and writes `dist/controlplane.jar`:
 
 ```
+scripts/release-build.sh dist
 docker build -f deploy/Dockerfile -t sessionlayer/controlplane:dev .
 ```
