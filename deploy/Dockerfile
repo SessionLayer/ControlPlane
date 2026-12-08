@@ -25,6 +25,14 @@
 # deploy/systemd/ establish is the whole defence here, not a second layer on
 # top of one.
 
+# The jar at the path the image runs it from, readable by the runtime user
+# whatever mode it had in the build context. It is copied into an /app that
+# already exists: a COPY --chmod that has to create the directory gives the
+# directory the file's mode, which uid 65532 cannot enter.
+FROM scratch AS app
+WORKDIR /app
+COPY --chmod=0644 dist/controlplane.jar /app/controlplane.jar
+
 # ---- image ----
 # The runtime is Corretto's own, copied onto a distroless base. It is deliberately
 # not a jlink-derived set: `COPY --from` resolves per target platform and executes
@@ -56,7 +64,7 @@ COPY --from=amazoncorretto:25-headless@sha256:770e291fe5d1bc20254c49489a6762095f
 COPY --from=amazoncorretto:25-headless@sha256:770e291fe5d1bc20254c49489a6762095fa93937c11fa5e7408c3a3e4e04931e /usr/lib/jvm/java-25-amazon-corretto/release  /opt/java/release
 COPY --from=amazoncorretto:25-headless@sha256:770e291fe5d1bc20254c49489a6762095fa93937c11fa5e7408c3a3e4e04931e /usr/lib/jvm/java-25-amazon-corretto/legal    /opt/java/legal
 COPY --from=amazoncorretto:25-headless@sha256:770e291fe5d1bc20254c49489a6762095fa93937c11fa5e7408c3a3e4e04931e /usr/lib/jvm/java-25-amazon-corretto/bin/java  /opt/java/bin/java
-COPY --chmod=0644 dist/controlplane.jar /app/controlplane.jar
+COPY --from=app /app/ /app/
 
 # The JVM needs a writable java.io.tmpdir whatever the root filesystem is
 # (HotSpot's hsperfdata mappings, Netty unpacking its epoll .so) - mount a tmpfs

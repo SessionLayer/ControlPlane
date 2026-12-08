@@ -244,6 +244,19 @@ jobs:
           fi
           echo "no /bin/sh in the final layer"
 
+          # The runtime user must be able to read the jar: /app traversable, the
+          # jar readable, both root's. A COPY --chmod that creates /app itself
+          # gives the directory the file's mode, and java -version above would not
+          # notice.
+          cid=$(docker create "$IMG")
+          modes=$(docker export "$cid" | tar --numeric-owner -tvf - \
+            | awk '$6 == "app/" || $6 == "app/controlplane.jar" { print $1, $2, $6 }')
+          docker rm "$cid" >/dev/null
+          printf '%s\n' "$modes"
+          want=$(printf '%s\n' 'drwxr-xr-x 0/0 app/' '-rw-r--r-- 0/0 app/controlplane.jar')
+          [ "$modes" = "$want" ] \
+            || { echo "::error::expected a root-owned /app (0755) holding a root-owned, world-readable jar (0644)"; exit 1; }
+
           for label in title description source licenses version revision; do
             value=$(docker image inspect \
               -f "{{index .Config.Labels \"org.opencontainers.image.$label\"}}" "$IMG")
