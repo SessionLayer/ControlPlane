@@ -216,8 +216,9 @@ class UserCertResolverTest {
 
 	@Test
 	void aMappedPlainIdentifierStillResolves() {
-		assertThat(resolver("^cert-(.+)$", "^cert-(.+)$").resolve(certificate(externalCa, "cert-ops-team_2"), "10.0.0.1")
-				.block().identity()).isEqualTo("ops-team_2");
+		assertThat(resolver("^cert-(.+)$", "^cert-(.+)$")
+				.resolve(certificate(externalCa, "cert-ops-team_2"), "10.0.0.1").block().identity())
+				.isEqualTo("ops-team_2");
 	}
 
 	private static byte[] certificate(KeyPair ca, String keyId) {

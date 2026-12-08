@@ -138,7 +138,8 @@ class ExternalUserCaIT extends AbstractMtlsIT {
 				.getResolved()).isFalse();
 		assertThat(refusals().getOrDefault("force_command_not_supported", 0L)
 				- before.getOrDefault("force_command_not_supported", 0L)).isEqualTo(1L);
-		// The same certificate without the option resolves: the refusal is the option's.
+		// The same certificate without the option resolves: the refusal is the
+		// option's.
 		assertThat(resolve(ecdsaUserCert(external, "cert-backup@corp.example", List.of("backup"))).getResolved())
 				.isTrue();
 	}
