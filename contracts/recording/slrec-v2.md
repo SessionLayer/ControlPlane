@@ -1214,6 +1214,13 @@ Each label MUST name the record source it relied on (Section 13.3), for example
   - The flag MUST NOT change the outcome of any other combination.
   - When the flag changes an exit status, the tool MUST print
     `COMPLETE, NOT AUTHENTICATED` and the reason to standard error.
+- **Forensic flag.** A command-line reader MAY offer an explicit flag, for
+  example `--forensic`, that writes the verified prefix of an INCOMPLETE
+  object, as 10.5 allows: the plaintext of the frames that authenticated, in
+  order, up to the last complete record, labelled INCOMPLETE and, unless the
+  object is ANCHORED, **not authenticated**. When it writes that prefix, it
+  exits 9, never 0.
+  - The flag MUST NOT change the outcome of any other combination.
 - **Output.** A command-line reader MUST always print both verdicts. It SHOULD
   accept the Control Plane record as an argument (a file or individual values),
   and MUST say where the record came from.
@@ -1227,6 +1234,7 @@ matching row winning:
 | 6 | `unsupported_*` |
 | 7 | `unknown_key` |
 | 1 | any other INVALID |
+| 9 | INCOMPLETE, and the forensic flag wrote its verified prefix |
 | 4 | INCOMPLETE |
 | 8 | TRUNCATED, not authenticated |
 | 3 | TRUNCATED and ANCHORED |
