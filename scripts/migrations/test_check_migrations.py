@@ -89,6 +89,12 @@ class SchemaFreezeTest(unittest.TestCase):
         lock = self.lock(frozen=False)
         self.assertIn("the freeze is never lifted", " ".join(cm.problems(lock, self.dir, base)))
 
+    def test_the_freeze_pr_may_rewrite_an_unfrozen_base(self):
+        base = self.lock(frozen=False)
+        self.write("V1__baseline.sql", "CREATE TABLE a (id bigint);\n")
+        lock = self.lock()
+        self.assertEqual([], cm.problems(lock, self.dir, base))
+
     def test_before_the_freeze_problems_are_reported_but_pass(self):
         self.lock(frozen=False)
         self.write("V1__baseline.sql", "CREATE TABLE a (id bigint);\n")
