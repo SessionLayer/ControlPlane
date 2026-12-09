@@ -33,6 +33,14 @@
 # calling this twice and comparing the digests is a real determinism check (CI
 # and the release workflow do that).
 #
+# MAVEN_REPOSITORY, when set, names a host directory the container uses as its
+# local Maven repository, read-write, instead of an empty one. CI points it at a
+# cached ~/.m2/repository: a build from an empty repository fetches every plugin
+# and dependency from Maven Central, twice per run, and Central answers bursts
+# of requests with 429. The dependencies are the same files either way, so the
+# jar does not change. The release workflow leaves it unset and resolves
+# everything from Maven Central.
+#
 # MAVEN_WRAPPER_DISTS, when set, names a ~/.m2/wrapper/dists tree in which the
 # wrapper has already installed this distribution, after checking it against
 # distributionSha256Sum, to seed the container with. Maven Central sometimes
@@ -64,6 +72,10 @@ if [ -n "${MAVEN_WRAPPER_DISTS:-}" ]; then
 	[ -d "$MAVEN_WRAPPER_DISTS" ] || { echo "MAVEN_WRAPPER_DISTS is not a directory: $MAVEN_WRAPPER_DISTS" >&2; exit 2; }
 	seed=(-v "$(cd "$MAVEN_WRAPPER_DISTS" && pwd):/seed/wrapper-dists:ro")
 fi
+if [ -n "${MAVEN_REPOSITORY:-}" ]; then
+	mkdir -p "$MAVEN_REPOSITORY"
+	seed+=(-v "$(cd "$MAVEN_REPOSITORY" && pwd):/root/.m2/repository" -e MAVEN_REPOSITORY_MOUNTED=1)
+fi
 
 docker run --rm --platform linux/amd64 \
 	-v "$PWD:/src:ro" -v "$OUT:/out" "${seed[@]}" \
@@ -92,7 +104,13 @@ docker run --rm --platform linux/amd64 \
 			echo "fetching the Maven distribution failed (attempt $attempt of 5); retrying" >&2
 			sleep $((attempt * 15))
 		done
-		./mvnw -B -ntp -q -DskipTests -Dproject.build.outputTimestamp="$OUTPUT_TIMESTAMP" package
+		# Maven Central can answer bursts with 429 for longer than the resolver
+		# default of three retries five seconds apart covers, so back off for
+		# longer. The resolver honours Retry-After when Central sends one.
+		./mvnw -B -ntp -q -DskipTests -Dproject.build.outputTimestamp="$OUTPUT_TIMESTAMP" \
+			-Daether.connector.http.retryHandler.count=8 \
+			-Daether.connector.http.retryHandler.interval=10000 \
+			package
 
 		jars=()
 		for jar in target/controlplane-*.jar; do
@@ -111,5 +129,8 @@ docker run --rm --platform linux/amd64 \
 			echo "sha256: $(sha256sum /out/controlplane.jar | cut -d" " -f1)"
 		} >/out/build-env.txt
 		chown "$HOST_UID:$HOST_GID" /out/controlplane.jar /out/build-env.txt
+		if [ -n "${MAVEN_REPOSITORY_MOUNTED:-}" ]; then
+			chown -R "$HOST_UID:$HOST_GID" /root/.m2/repository
+		fi
 	'
 cat "$OUT/build-env.txt"

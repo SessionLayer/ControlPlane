@@ -160,10 +160,23 @@ jobs:
             sleep $((attempt * 15))
           done
 
+      # The two builds share one local Maven repository, restored from the cache,
+      # so a run fetches from Maven Central only what changed since the last one.
+      # From an empty repository each build fetched every plugin and dependency,
+      # and Central answered the burst with 429. The release workflow still
+      # resolves from an empty repository.
+      - name: Cache the local Maven repository
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: release-build-m2-${{ runner.os }}-${{ hashFiles('pom.xml') }}
+          restore-keys: release-build-m2-${{ runner.os }}-
+
       - name: Build twice in the pinned build image and compare
         run: |
           set -euo pipefail
           export MAVEN_WRAPPER_DISTS="$HOME/.m2/wrapper/dists"
+          export MAVEN_REPOSITORY="$HOME/.m2/repository"
           scripts/release-build.sh "$RUNNER_TEMP/build-1"
           scripts/release-build.sh "$RUNNER_TEMP/build-2"
           d1=$(sha256sum "$RUNNER_TEMP/build-1/controlplane.jar" | cut -d' ' -f1)
