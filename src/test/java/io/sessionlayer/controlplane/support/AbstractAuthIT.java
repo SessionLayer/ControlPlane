@@ -18,7 +18,7 @@ public abstract class AbstractAuthIT {
 	 * so the default 100 connections run out as the suite grows. The pools are
 	 * sized to fit: see {@link TestConnectionBudget}.
 	 */
-	protected static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(TestImages.POSTGRES)
+	protected static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(TestImages.postgres())
 			.withDatabaseName("sessionlayer").withUsername("sessionlayer").withPassword("sessionlayer").withCommand(
 					"postgres", "-c", "fsync=off", "-c", "max_connections=" + TestConnectionBudget.MAX_CONNECTIONS);
 
