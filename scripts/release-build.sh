@@ -104,13 +104,9 @@ docker run --rm --platform linux/amd64 \
 			echo "fetching the Maven distribution failed (attempt $attempt of 5); retrying" >&2
 			sleep $((attempt * 15))
 		done
-		# Maven Central can answer bursts with 429 for longer than the resolver
-		# default of three retries five seconds apart covers, so back off for
-		# longer. The resolver honours Retry-After when Central sends one.
-		./mvnw -B -ntp -q -DskipTests -Dproject.build.outputTimestamp="$OUTPUT_TIMESTAMP" \
-			-Daether.connector.http.retryHandler.count=8 \
-			-Daether.connector.http.retryHandler.interval=10000 \
-			package
+		# .mvn/maven.config, copied with the tree, sets the resolver to retry 429
+		# and 503 from Maven Central eight times, ten seconds apart.
+		./mvnw -B -ntp -q -DskipTests -Dproject.build.outputTimestamp="$OUTPUT_TIMESTAMP" package
 
 		jars=()
 		for jar in target/controlplane-*.jar; do
