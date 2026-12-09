@@ -115,6 +115,10 @@ jobs:
       # Maven Central and fails on any OSV advisory. It runs even when an earlier
       # step failed, so a red build still reports both verdicts. An accepted
       # finding belongs in osv-scanner.toml with a reason, never in a flag here.
+      # The scanner resolves the dependency graph by fetching POMs itself, with no
+      # cache and no retries. Maven Central answers runner IPs with 429 at times,
+      # which failed the gate, so it reads Google's mirror of Maven Central: the
+      # same files, served from Cloud Storage.
       - name: Dependency audit (OSV-Scanner)
         if: ${{ !cancelled() }}
         uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
@@ -124,6 +128,7 @@ jobs:
             source
             --lockfile=pom.xml
             --data-source=native
+            --maven-registry=https://maven-central.storage-download.googleapis.com/maven2
 
   # The release jar is built inside the digest-pinned JDK image of
   # scripts/release-build.sh, which the release workflow and every independent
