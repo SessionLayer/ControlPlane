@@ -40,7 +40,7 @@ class HealthProbesIT {
 	private static final Duration PROBE_WAIT = Duration.ofSeconds(30);
 
 	@Container
-	static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(TestImages.POSTGRES)
+	static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(TestImages.postgres())
 			.withDatabaseName("sessionlayer").withUsername("sessionlayer").withPassword("sessionlayer");
 
 	@DynamicPropertySource

@@ -30,7 +30,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 class ControlPlaneSmokeIT {
 
 	@Container
-	static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(TestImages.POSTGRES)
+	static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(TestImages.postgres())
 			.withDatabaseName("sessionlayer").withUsername("sessionlayer").withPassword("sessionlayer");
 
 	@DynamicPropertySource

@@ -43,7 +43,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 abstract class AbstractMtlsIT {
 
 	@SuppressWarnings("resource") // shared singleton; stopped by Ryuk at JVM exit
-	static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(TestImages.POSTGRES)
+	static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(TestImages.postgres())
 			.withDatabaseName("sessionlayer").withUsername("sessionlayer").withPassword("sessionlayer");
 
 	static {
