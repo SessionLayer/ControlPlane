@@ -71,9 +71,9 @@ class CaLifecycleIT {
 	@Test
 	void activeSignerFailsClosedWithNoCa() {
 		// ca_key_material is INSERT/SELECT-only for the runtime role, so clean up as
-		// owner.
-		OwnerDb.of(POSTGRES).sql("DELETE FROM runtime.ca_key_material").then()
-				.then(OwnerDb.of(POSTGRES).sql(CaConfigCleanup.RETIRE_ALL).then())
+		// owner. Retire first: the active CA's key cannot be deleted.
+		OwnerDb.of(POSTGRES).sql(CaConfigCleanup.RETIRE_ALL).then()
+				.then(OwnerDb.of(POSTGRES).sql("DELETE FROM runtime.ca_key_material").then())
 				.then(OwnerDb.of(POSTGRES).sql("DELETE FROM config.ca_config").then()).block(Duration.ofSeconds(10));
 		StepVerifier.create(signerService.activeSigner("session")).verifyError(CaSignerService.NoSignerAvailable.class);
 	}
