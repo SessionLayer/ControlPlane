@@ -107,6 +107,11 @@ spec:
               mountPath: /etc/sessionlayer/worm-ca
               readOnly: true
             {{- end }}
+            {{- if and .Values.oidc.enabled .Values.oidc.tls.caBundle.existingConfigMap }}
+            - name: oidc-ca
+              mountPath: /etc/sessionlayer/oidc-ca
+              readOnly: true
+            {{- end }}
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -120,6 +125,14 @@ spec:
             name: {{ . }}
             items:
               - key: {{ $.Values.recording.worm.tls.caBundle.key }}
+                path: ca.pem
+        {{- end }}
+        {{- if and .Values.oidc.enabled .Values.oidc.tls.caBundle.existingConfigMap }}
+        - name: oidc-ca
+          configMap:
+            name: {{ .Values.oidc.tls.caBundle.existingConfigMap }}
+            items:
+              - key: {{ .Values.oidc.tls.caBundle.key }}
                 path: ca.pem
         {{- end }}
         {{- with .Values.extraVolumes }}

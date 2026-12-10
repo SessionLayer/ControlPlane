@@ -19,11 +19,13 @@ public class IdpJwtDecoder implements ReactiveJwtDecoder {
 
 	private final OidcMetadataService metadata;
 	private final OidcProperties properties;
+	private final IdpWebClient idp;
 	private final AtomicReference<ReactiveJwtDecoder> delegate = new AtomicReference<>();
 
-	public IdpJwtDecoder(OidcMetadataService metadata, OidcProperties properties) {
+	public IdpJwtDecoder(OidcMetadataService metadata, OidcProperties properties, IdpWebClient idp) {
 		this.metadata = metadata;
 		this.properties = properties;
+		this.idp = idp;
 	}
 
 	@Override
@@ -45,7 +47,9 @@ public class IdpJwtDecoder implements ReactiveJwtDecoder {
 	}
 
 	private ReactiveJwtDecoder build(OidcDiscovery discovery) {
+		// The JWKS through the IdP's client: the same trust as discovery.
 		NimbusReactiveJwtDecoder decoder = NimbusReactiveJwtDecoder.withJwkSetUri(discovery.jwksUri())
+				.webClient(idp.webClient())
 				.jwsAlgorithms(algs -> properties.getAlgAllowList().forEach(a -> algs.add(SignatureAlgorithm.from(a))))
 				.build();
 		decoder.setJwtValidator(

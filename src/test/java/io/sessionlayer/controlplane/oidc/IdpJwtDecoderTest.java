@@ -17,7 +17,8 @@ class IdpJwtDecoderTest {
 	@Test
 	void withoutAnIssuerTheDecodeFailsItsMono() {
 		OidcProperties properties = new OidcProperties();
-		IdpJwtDecoder decoder = new IdpJwtDecoder(new OidcMetadataService(WebClient.builder(), properties), properties);
+		IdpWebClient idp = new IdpWebClient(WebClient.builder(), properties);
+		IdpJwtDecoder decoder = new IdpJwtDecoder(new OidcMetadataService(idp, properties), properties, idp);
 
 		StepVerifier.create(decoder.decode("not-a-jwt")).expectError(IllegalStateException.class).verify();
 	}
@@ -26,7 +27,9 @@ class IdpJwtDecoderTest {
 	void aDiscoveryThatThrowsFailsTheMono() {
 		OidcMetadataService metadata = mock(OidcMetadataService.class);
 		when(metadata.discovery()).thenThrow(new IllegalStateException("discovery failed"));
-		IdpJwtDecoder decoder = new IdpJwtDecoder(metadata, new OidcProperties());
+		OidcProperties properties = new OidcProperties();
+		IdpWebClient idp = new IdpWebClient(WebClient.builder(), properties);
+		IdpJwtDecoder decoder = new IdpJwtDecoder(metadata, properties, idp);
 
 		StepVerifier.create(decoder.decode("not-a-jwt")).expectError(IllegalStateException.class).verify();
 	}

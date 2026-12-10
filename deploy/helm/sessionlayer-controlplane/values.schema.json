@@ -106,7 +106,21 @@
         "enabled": { "type": "boolean" },
         "issuer": { "type": "string", "pattern": "^$|^https://" },
         "clientId": { "type": "string" },
-        "redirectUri": { "type": "string", "pattern": "^$|^https://" }
+        "redirectUri": { "type": "string", "pattern": "^$|^https://" },
+        "tls": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "caBundle": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "existingConfigMap": { "type": "string" },
+                "key": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        }
       }
     },
     "java": {
