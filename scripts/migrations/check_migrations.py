@@ -106,8 +106,10 @@ def problems(lock, directory, base=None):
     for name in files:
         if version(name) is not None and name not in locked:
             found.append("%s: not in the lock; append '%s  %s'" % (name, sha256(os.path.join(directory, name)), name))
-    if base is not None:
-        if base.frozen and not lock.frozen:
+    # Before the freeze the base lock is only a report, and the freeze PR rewrites
+    # its entries (--write); from the freeze on, a locked line is immutable.
+    if base is not None and base.frozen:
+        if not lock.frozen:
             found.append("lock: the base branch is frozen; the freeze is never lifted")
         if lock.entries[:len(base.entries)] != base.entries:
             found.append("lock: the base branch's entries changed; a locked line is never edited, "
