@@ -24,7 +24,9 @@
       <id>google-maven-central</id>
       <name>Google's mirror of Maven Central</name>
       <url>https://maven-central.storage-download.googleapis.com/maven2</url>
-      <mirrorOf>central</mirrorOf>
+      <!-- maven_central: com.nimbusds:oauth2-oidc-sdk's POM declares Maven Central
+           again under that id, which mirrorOf central alone would not cover. -->
+      <mirrorOf>central,maven_central</mirrorOf>
     </mirror>
   </mirrors>
 </settings>
