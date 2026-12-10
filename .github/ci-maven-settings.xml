@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  CI only. Every Maven build in .github/workflows/ci.yml reads this file
+  (MAVEN_ARGS, and MAVEN_SETTINGS for scripts/release-build.sh), and so do the
+  Gateway and Documentation workflows that build this repository. It sends
+  every request for Maven Central to Google's mirror of it, which serves the
+  same files from Cloud Storage. OSV-Scanner in the gate job reads the same
+  mirror.
+
+  Maven Central answers the shared addresses of GitHub-hosted runners with HTTP
+  429 for minutes at a time, longer than the retries in .mvn/maven.config
+  wait. The Maven caches are keyed on pom.xml, so the first runs after a
+  version bump start from an empty repository and fetch everything.
+
+  Releases do not use it: the release workflow leaves MAVEN_SETTINGS unset, so
+  scripts/release-build.sh resolves from Maven Central, as a build on a
+  developer's machine does.
+-->
+<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+  <mirrors>
+    <mirror>
+      <id>google-maven-central</id>
+      <name>Google's mirror of Maven Central</name>
+      <url>https://maven-central.storage-download.googleapis.com/maven2</url>
+      <!-- maven_central: com.nimbusds:oauth2-oidc-sdk's POM declares Maven Central
+           again under that id, which mirrorOf central alone would not cover. -->
+      <mirrorOf>central,maven_central</mirrorOf>
+    </mirror>
+  </mirrors>
+</settings>
