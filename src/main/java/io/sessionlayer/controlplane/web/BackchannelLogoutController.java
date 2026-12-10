@@ -32,7 +32,9 @@ import reactor.core.publisher.Mono;
  * {@code sub}, and an email only when the IdP vouches for it, since revoking
  * pins by an unverified address would let one IdP user revoke another's. A
  * token that names no one that way is answered 400, so the IdP records a failed
- * logout instead of a 200 that revoked nothing.
+ * logout instead of a 200 that revoked nothing. With OIDC off the route is not
+ * served (404), as the sign-in pages are not: there is no identity provider to
+ * send a logout and no issuer to validate one against.
  */
 @RestController
 public class BackchannelLogoutController {
@@ -74,6 +76,9 @@ public class BackchannelLogoutController {
 	 */
 	@PostMapping("/v1/auth/backchannel-logout")
 	public Mono<ResponseEntity<Object>> logout(ServerWebExchange exchange) {
+		if (!oidcProperties.isEnabled()) {
+			return Mono.just(notServed());
+		}
 		return exchange.getFormData().map(form -> Optional.ofNullable(form.getFirst("logout_token")))
 				.flatMap(token -> token.filter(t -> !t.isBlank()).map(logoutToken -> logout(logoutToken, exchange))
 						.orElseGet(() -> Mono.just(refused())));
@@ -86,7 +91,9 @@ public class BackchannelLogoutController {
 			if (!allowed) {
 				return Mono.just(ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).build());
 			}
-			return idpJwtDecoder.decode(logoutToken).flatMap(jwt -> {
+			// Deferred, so that a decoder which throws instead of signalling still ends
+			// in the refusal below rather than in a 500.
+			return Mono.defer(() -> idpJwtDecoder.decode(logoutToken)).flatMap(jwt -> {
 				if (!isLogoutToken(jwt)) {
 					return Mono.just(refused());
 				}
@@ -135,6 +142,15 @@ public class BackchannelLogoutController {
 		problem.put("status", HttpStatus.BAD_REQUEST.value());
 		problem.put("error", "invalid_request");
 		return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem);
+	}
+
+	private static ResponseEntity<Object> notServed() {
+		Map<String, Object> problem = new LinkedHashMap<>();
+		problem.put("type", ApiProblemType.NOT_FOUND.typeUri());
+		problem.put("title", ApiProblemType.NOT_FOUND.title());
+		problem.put("status", HttpStatus.NOT_FOUND.value());
+		return ResponseEntity.status(HttpStatus.NOT_FOUND).contentType(MediaType.APPLICATION_PROBLEM_JSON)
+				.body(problem);
 	}
 
 	// OIDC BCL 1.0 §2.6: an ID token carries a nonce; a logout token MUST NOT, MUST
