@@ -46,6 +46,14 @@
 # distributionSha256Sum, to seed the container with. Maven Central sometimes
 # refuses the distribution for minutes at a time, so CI and the release job
 # fetch it on the runner, with retries, and pass it in.
+#
+# MAVEN_SETTINGS, when set, names a host Maven settings file the container's
+# Maven reads (-s), mounted read-only. CI points it at
+# .github/ci-maven-settings.xml, which resolves through Google's mirror of Maven
+# Central: Central answers runners with 429 for minutes at a time, and a cold
+# MAVEN_REPOSITORY fetches everything. The mirror serves the same files, so the
+# jar does not change. The release workflow leaves it unset and resolves
+# everything from Maven Central.
 set -euo pipefail
 
 BUILD_IMAGE=amazoncorretto:25@sha256:10a3c794ac57ecfc386938283fba9da351c5f0bda3a155482a1193b9806f1854
@@ -75,6 +83,10 @@ fi
 if [ -n "${MAVEN_REPOSITORY:-}" ]; then
 	mkdir -p "$MAVEN_REPOSITORY"
 	seed+=(-v "$(cd "$MAVEN_REPOSITORY" && pwd):/root/.m2/repository" -e MAVEN_REPOSITORY_MOUNTED=1)
+fi
+if [ -n "${MAVEN_SETTINGS:-}" ]; then
+	[ -f "$MAVEN_SETTINGS" ] || { echo "MAVEN_SETTINGS is not a file: $MAVEN_SETTINGS" >&2; exit 2; }
+	seed+=(-v "$(cd "$(dirname "$MAVEN_SETTINGS")" && pwd)/$(basename "$MAVEN_SETTINGS"):/seed/settings.xml:ro")
 fi
 
 docker run --rm --platform linux/amd64 \
@@ -106,7 +118,11 @@ docker run --rm --platform linux/amd64 \
 		done
 		# .mvn/maven.config, copied with the tree, sets the resolver to retry 429
 		# and 503 from Maven Central eight times, ten seconds apart.
-		./mvnw -B -ntp -q -DskipTests -Dproject.build.outputTimestamp="$OUTPUT_TIMESTAMP" package
+		settings=()
+		if [ -f /seed/settings.xml ]; then
+			settings=(-s /seed/settings.xml)
+		fi
+		./mvnw -B -ntp -q "${settings[@]}" -DskipTests -Dproject.build.outputTimestamp="$OUTPUT_TIMESTAMP" package
 
 		jars=()
 		for jar in target/controlplane-*.jar; do

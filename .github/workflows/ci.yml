@@ -26,6 +26,15 @@ concurrency:
   group: ci-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'nightly-' || '' }}${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Every Maven run on a runner, in every job, resolves through Google's mirror of
+# Maven Central: Central answers runner IPs with 429 for minutes at a time.
+# .github/ci-maven-settings.xml says more. The release build in the
+# release-build job runs in a container and gets the same file through
+# MAVEN_SETTINGS. The release workflow uses neither, so releases resolve from
+# Maven Central.
+env:
+  MAVEN_ARGS: -s ${{ github.workspace }}/.github/ci-maven-settings.xml
+
 jobs:
   gate:
     runs-on: ubuntu-latest
@@ -167,10 +176,13 @@ jobs:
           done
 
       # The two builds share one local Maven repository, restored from the cache,
-      # so a run fetches from Maven Central only what changed since the last one.
-      # From an empty repository each build fetched every plugin and dependency,
-      # and Central answered the burst with 429. The release workflow still
-      # resolves from an empty repository.
+      # so a run fetches only what changed since the last one. From an empty
+      # repository each build fetched every plugin and dependency, and Central
+      # answered the burst with 429. Central refuses even the few files a pom.xml
+      # change adds at times, and an evicted cache starts empty, so the builds
+      # also resolve through Google's mirror of Maven Central (MAVEN_SETTINGS).
+      # The release workflow still resolves from an empty repository, from Maven
+      # Central.
       - name: Cache the local Maven repository
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -183,6 +195,7 @@ jobs:
           set -euo pipefail
           export MAVEN_WRAPPER_DISTS="$HOME/.m2/wrapper/dists"
           export MAVEN_REPOSITORY="$HOME/.m2/repository"
+          export MAVEN_SETTINGS="$GITHUB_WORKSPACE/.github/ci-maven-settings.xml"
           scripts/release-build.sh "$RUNNER_TEMP/build-1"
           scripts/release-build.sh "$RUNNER_TEMP/build-2"
           d1=$(sha256sum "$RUNNER_TEMP/build-1/controlplane.jar" | cut -d' ' -f1)
