@@ -3,3 +3,4 @@
 # After the freeze a line is never changed or removed; a new migration appends one.
 frozen: true
 9fc37f6014ebc08df7eb1848694e6e95b9232253190d7b1b1420624aaaf6d7fb  V1__baseline.sql
+4121b967bf8ff6784cc98ea97f61ff27cf8af17b4152e106cbb63b2bc9e042e3  V2__ca_key_material_keep_active.sql
