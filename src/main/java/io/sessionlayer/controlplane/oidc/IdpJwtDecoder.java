@@ -32,12 +32,16 @@ public class IdpJwtDecoder implements ReactiveJwtDecoder {
 				.error(new org.springframework.security.oauth2.jwt.BadJwtException("ID-token validation timed out")));
 	}
 
+	// Deferred, so that decode never throws: a discovery or build that fails is the
+	// returned Mono's error, which a caller's onErrorResume sees.
 	private Mono<ReactiveJwtDecoder> resolve() {
-		ReactiveJwtDecoder cached = delegate.get();
-		if (cached != null) {
-			return Mono.just(cached);
-		}
-		return metadata.discovery().map(this::build).doOnNext(delegate::set);
+		return Mono.defer(() -> {
+			ReactiveJwtDecoder cached = delegate.get();
+			if (cached != null) {
+				return Mono.just(cached);
+			}
+			return metadata.discovery().map(this::build).doOnNext(delegate::set);
+		});
 	}
 
 	private ReactiveJwtDecoder build(OidcDiscovery discovery) {

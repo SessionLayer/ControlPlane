@@ -31,7 +31,7 @@ public class OidcMetadataService {
 		if (cached != null && !stale(cached)) {
 			return Mono.just(cached.discovery());
 		}
-		return fetch().doOnNext(d -> cache.set(new Cached(d, System.currentTimeMillis())))
+		return Mono.defer(this::fetch).doOnNext(d -> cache.set(new Cached(d, System.currentTimeMillis())))
 				.onErrorResume(err -> cached != null ? Mono.just(cached.discovery()) : Mono.error(err));
 	}
 
@@ -40,6 +40,9 @@ public class OidcMetadataService {
 	}
 
 	private Mono<OidcDiscovery> fetch() {
+		if (properties.getIssuer() == null || properties.getIssuer().isBlank()) {
+			return Mono.error(new IllegalStateException("OIDC discovery needs sessionlayer.oidc.issuer"));
+		}
 		String url = properties.getIssuer().replaceAll("/+$", "") + "/.well-known/openid-configuration";
 		return http.get().uri(url).retrieve().bodyToMono(JsonNode.class).timeout(Duration.ofSeconds(10)).map(node -> {
 			String discoveredIssuer = text(node, "issuer");
