@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTestClient;
 import org.springframework.http.HttpHeaders;
@@ -153,6 +155,23 @@ class BackchannelLogoutIT extends AbstractAuthIT {
 					.isEqualTo("invalid_request").jsonPath("$.type").isEqualTo("about:blank").jsonPath("$.status")
 					.isEqualTo(400).jsonPath("$.detail").doesNotExist();
 		}
+	}
+
+	/**
+	 * However the token is malformed (rc.1 answered two of these shapes 500), the
+	 * refusal is the same 400 problem marked no-store, and nothing is revoked.
+	 */
+	@ParameterizedTest
+	@MethodSource("io.sessionlayer.controlplane.web.MalformedLogoutTokens#all")
+	void aMalformedTokenIsRefusedAndRevokesNothing(String token) {
+		String email = pinned();
+
+		WebTestClient.ResponseSpec refusal = post(token).expectStatus().isBadRequest();
+
+		expectNoStore(refusal);
+		refusal.expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON).expectBody()
+				.jsonPath("$.error").isEqualTo("invalid_request").jsonPath("$.detail").doesNotExist();
+		assertThat(pinService.listActive(email).collectList().block()).hasSize(1);
 	}
 
 	private String pinned() {
