@@ -1,10 +1,13 @@
 package io.sessionlayer.controlplane.agent;
 
 import io.sessionlayer.controlplane.agent.AgentJoinProperties.Oidc;
+import io.sessionlayer.controlplane.oidc.IdpWebClient;
+import io.sessionlayer.controlplane.oidc.OidcTlsTrust;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.net.ssl.TrustManagerFactory;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
@@ -18,6 +21,7 @@ import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.stereotype.Component;
+import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 
 @Component
@@ -25,11 +29,22 @@ public class OidcJoinVerifier {
 
 	private static final Duration DECODE_TIMEOUT = Duration.ofSeconds(15);
 
+	static final String CA_FILE = "sessionlayer.agent-join.oidc.tls.ca-file";
+
 	private final AgentJoinProperties properties;
+	private final WebClient jwks;
 	private final AtomicReference<ReactiveJwtDecoder> delegate = new AtomicReference<>();
 
-	public OidcJoinVerifier(AgentJoinProperties properties) {
+	/**
+	 * The JWKS is fetched through its own client. With {@code CA_FILE} set it
+	 * trusts that bundle alone, and nothing else in the process does.
+	 */
+	public OidcJoinVerifier(AgentJoinProperties properties, WebClient.Builder builder) {
 		this.properties = properties;
+		Oidc oidc = properties.getOidc();
+		TrustManagerFactory trust = OidcTlsTrust.forBundle(CA_FILE, oidc.getTls().getCaFile(),
+				"sessionlayer.agent-join.oidc.jwks-uri", oidc.getJwksUri());
+		this.jwks = IdpWebClient.build(builder, trust);
 	}
 
 	public Mono<Void> verify(String workloadToken, String nodeName) {
@@ -56,7 +71,7 @@ public class OidcJoinVerifier {
 		if (cached != null) {
 			return cached;
 		}
-		NimbusReactiveJwtDecoder decoder = NimbusReactiveJwtDecoder.withJwkSetUri(oidc.getJwksUri())
+		NimbusReactiveJwtDecoder decoder = NimbusReactiveJwtDecoder.withJwkSetUri(oidc.getJwksUri()).webClient(jwks)
 				.jwsAlgorithms(algs -> oidc.getAllowedAlgs().forEach(a -> algs.add(SignatureAlgorithm.from(a))))
 				.build();
 		decoder.setJwtValidator(jwtValidator(oidc));
