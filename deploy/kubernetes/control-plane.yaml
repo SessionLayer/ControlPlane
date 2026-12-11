@@ -121,7 +121,9 @@ spec:
           type: RuntimeDefault
       containers:
         - name: controlplane
-          image: ghcr.io/sessionlayer/controlplane:v0.0.2
+          # The release to run, the TAG the installation docs use. Replace it with
+          # the digest you verified (controlplane@sha256:...) before applying.
+          image: ghcr.io/sessionlayer/controlplane:v1.0.0-rc.1
           envFrom:
             - configMapRef: { name: sessionlayer-controlplane-config }
             - secretRef: { name: sessionlayer-controlplane-secrets }
