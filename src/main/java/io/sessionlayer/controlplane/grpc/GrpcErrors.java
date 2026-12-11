@@ -50,6 +50,7 @@ final class GrpcErrors {
 				case PERMISSION_DENIED -> Status.PERMISSION_DENIED;
 				case FAILED_PRECONDITION -> Status.FAILED_PRECONDITION;
 				case INVALID_ARGUMENT -> Status.INVALID_ARGUMENT;
+				case UNAVAILABLE -> Status.UNAVAILABLE;
 			};
 			return status.withDescription(request.getMessage()).asRuntimeException(refusalTrailers(request));
 		}

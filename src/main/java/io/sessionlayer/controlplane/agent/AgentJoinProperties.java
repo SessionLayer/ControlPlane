@@ -32,6 +32,7 @@ public class AgentJoinProperties {
 		private List<String> allowedAlgs = List.of("RS256", "ES256");
 		private Duration clockSkew = Duration.ofSeconds(60);
 		private String nodeClaim = "sub";
+		private final Tls tls = new Tls();
 
 		public boolean isEnabled() {
 			return enabled;
@@ -87,6 +88,30 @@ public class AgentJoinProperties {
 
 		public void setNodeClaim(String nodeClaim) {
 			this.nodeClaim = nodeClaim;
+		}
+
+		public Tls getTls() {
+			return tls;
+		}
+
+		public static class Tls {
+
+			/**
+			 * PEM bundle of the CA certificates that may issue the TLS certificate of the
+			 * JWKS endpoint ({@code jwks-uri}), for a workload issuer behind a private CA:
+			 * a self-managed Kubernetes API server serves it with the cluster CA. Set, the
+			 * JWKS is fetched trusting these certificates alone; unset means the JVM's
+			 * default trust store.
+			 */
+			private String caFile;
+
+			public String getCaFile() {
+				return caFile;
+			}
+
+			public void setCaFile(String caFile) {
+				this.caFile = caFile;
+			}
 		}
 	}
 

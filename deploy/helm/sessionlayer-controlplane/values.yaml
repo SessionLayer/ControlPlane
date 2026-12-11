@@ -44,9 +44,9 @@ recording:
     pathStyleAccess: false
     # A store behind a private CA: a ConfigMap holding the PEM bundle of the CA
     # certificates that may issue its TLS certificate. The store's S3 client then
-    # trusts these alone, and nothing else in the process does, so OIDC and the
-    # cloud key services keep the JVM's default trust. Empty uses that default
-    # trust for the store too.
+    # trusts these alone, and nothing else in the process does: the identity
+    # provider has its own bundle (oidc.tls.caBundle), and the cloud key services
+    # keep the JVM's default trust. Empty uses that default trust for the store too.
     tls:
       caBundle:
         existingConfigMap: ""

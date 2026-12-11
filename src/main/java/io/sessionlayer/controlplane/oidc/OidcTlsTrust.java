@@ -13,53 +13,62 @@ import java.util.Collection;
 import javax.net.ssl.TrustManagerFactory;
 
 /**
- * The trust the identity provider's client verifies the IdP's certificate with
- * when {@code sessionlayer.oidc.tls.ca-file} names a PEM bundle: the
- * certificates in that bundle and nothing else, the same rule as
+ * The trust an OIDC client verifies its issuer's certificate with when a PEM
+ * bundle is configured for it ({@code sessionlayer.oidc.tls.ca-file} for the
+ * sign-in identity provider, {@code sessionlayer.agent-join.oidc.tls.ca-file}
+ * for the workload issuer Agents join with): the certificates in that bundle
+ * and nothing else, the same rule as
  * {@code sessionlayer.recording.worm.tls.ca-file}. Scoped to that one client,
- * so a private CA for the IdP never widens what the rest of the process trusts.
+ * so a private CA for an issuer never widens what the rest of the process
+ * trusts.
  */
-final class OidcTlsTrust {
+public final class OidcTlsTrust {
 
 	static final String CA_FILE = "sessionlayer.oidc.tls.ca-file";
 
 	private OidcTlsTrust() {
 	}
 
-	/**
-	 * The trust for the configured bundle, or {@code null} when none is configured.
-	 * Refuses a bundle with an {@code http} issuer, where no TLS would ever be
-	 * negotiated and the setting would only look like protection.
-	 */
+	/** The sign-in identity provider's trust, as {@link #forBundle} gives it. */
 	static TrustManagerFactory forProperties(OidcProperties properties) {
-		String caFile = properties.getTls().getCaFile();
+		return forBundle(CA_FILE, properties.getTls().getCaFile(), "sessionlayer.oidc.issuer", properties.getIssuer());
+	}
+
+	/**
+	 * The trust for the PEM bundle {@code caFile}, configured as {@code setting},
+	 * or {@code null} when none is configured. Refuses a bundle when
+	 * {@code endpoint}, the URL it is for (configured as {@code endpointSetting}),
+	 * uses {@code http}, where no TLS would ever be negotiated and the setting
+	 * would only look like protection.
+	 */
+	public static TrustManagerFactory forBundle(String setting, String caFile, String endpointSetting,
+			String endpoint) {
 		if (caFile == null || caFile.isBlank()) {
 			return null;
 		}
-		String issuer = properties.getIssuer();
-		if (issuer != null && !issuer.isBlank() && "http".equalsIgnoreCase(URI.create(issuer).getScheme())) {
-			throw new IllegalStateException(CA_FILE + " is set but sessionlayer.oidc.issuer uses http, "
-					+ "so no TLS would be negotiated with the identity provider");
+		if (endpoint != null && !endpoint.isBlank() && "http".equalsIgnoreCase(URI.create(endpoint).getScheme())) {
+			throw new IllegalStateException(
+					setting + " is set but " + endpointSetting + " uses http, so no TLS would be negotiated with it");
 		}
 		try {
 			TrustManagerFactory trust = TrustManagerFactory.getInstance("PKIX");
-			trust.init(trustStore(Path.of(caFile.trim())));
+			trust.init(trustStore(setting, Path.of(caFile.trim())));
 			return trust;
 		} catch (GeneralSecurityException e) {
-			throw new IllegalStateException("could not build the identity provider's TLS trust from " + CA_FILE, e);
+			throw new IllegalStateException("could not build the TLS trust from " + setting, e);
 		}
 	}
 
-	private static KeyStore trustStore(Path caFile) throws GeneralSecurityException {
+	private static KeyStore trustStore(String setting, Path caFile) throws GeneralSecurityException {
 		Collection<? extends Certificate> certificates;
 		try (InputStream in = Files.newInputStream(caFile)) {
 			certificates = CertificateFactory.getInstance("X.509").generateCertificates(in);
 		} catch (IOException e) {
 			throw new IllegalStateException(
-					CA_FILE + " (" + caFile + ") could not be read (" + e.getClass().getSimpleName() + ")", e);
+					setting + " (" + caFile + ") could not be read (" + e.getClass().getSimpleName() + ")", e);
 		}
 		if (certificates.isEmpty()) {
-			throw new IllegalStateException(CA_FILE + " (" + caFile + ") contains no PEM certificate");
+			throw new IllegalStateException(setting + " (" + caFile + ") contains no PEM certificate");
 		}
 		KeyStore store = KeyStore.getInstance(KeyStore.getDefaultType());
 		try {

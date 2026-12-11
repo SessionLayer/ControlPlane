@@ -3,6 +3,10 @@ package io.sessionlayer.controlplane.oidc;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.sessionlayer.controlplane.ca.backend.vault.VaultTestTls;
 import io.sessionlayer.controlplane.support.StubIdp;
 import java.io.IOException;
@@ -18,6 +22,7 @@ import javax.net.ssl.SSLHandshakeException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.reactive.function.client.WebClient;
 
@@ -103,6 +108,37 @@ class IdpWebClientTest {
 		String discovery = idp.issuer() + "/.well-known/openid-configuration";
 		assertThatThrownBy(() -> WebClient.create().get().uri(discovery).retrieve().toBodilessEntity().block(WAIT))
 				.satisfies(e -> assertThat(causes(e)).anyMatch(SSLHandshakeException.class::isInstance));
+	}
+
+	/**
+	 * The sign-in page drops a failed read, so the discovery service says it: once
+	 * per interval, with the issuer and the exception classes, and no stack trace
+	 * that could carry a message.
+	 */
+	@Test
+	void anUnreadableDiscoveryIsLoggedOncePerInterval() throws Exception {
+		VaultTestTls.Identity identity = VaultTestTls.forLoopback();
+		idp = new StubIdp(CLIENT_ID, identity.serverContext());
+		OidcProperties properties = properties(idp.issuer(), null);
+		IdpWebClient client = new IdpWebClient(WebClient.builder(), properties);
+		OidcMetadataService metadata = new OidcMetadataService(client, properties);
+		ListAppender<ILoggingEvent> warnings = new ListAppender<>();
+		warnings.start();
+		Logger logger = (Logger) LoggerFactory.getLogger(OidcMetadataService.class);
+		logger.addAppender(warnings);
+		try {
+			for (int attempt = 0; attempt < 2; attempt++) {
+				assertThatThrownBy(() -> metadata.discovery().block(WAIT)).isInstanceOf(RuntimeException.class);
+			}
+		} finally {
+			logger.detachAppender(warnings);
+		}
+
+		assertThat(warnings.list).hasSize(1);
+		ILoggingEvent warning = warnings.list.get(0);
+		assertThat(warning.getLevel()).isEqualTo(Level.WARN);
+		assertThat(warning.getFormattedMessage()).contains(idp.issuer()).contains("SSLHandshakeException");
+		assertThat(warning.getThrowableProxy()).as("no stack trace").isNull();
 	}
 
 	@Test
