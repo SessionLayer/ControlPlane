@@ -34,10 +34,10 @@
 
 		<cyclonedx-maven-plugin.version>2.9.3</cyclonedx-maven-plugin.version>
 
-		<spotless-maven-plugin.version>3.10.0</spotless-maven-plugin.version>
+		<spotless-maven-plugin.version>3.12.0</spotless-maven-plugin.version>
 		<maven-checkstyle-plugin.version>3.6.0</maven-checkstyle-plugin.version>
-		<checkstyle.version>14.0.0</checkstyle.version>
-		<openapi-generator.version>7.24.0</openapi-generator.version>
+		<checkstyle.version>14.5.0</checkstyle.version>
+		<openapi-generator.version>7.28.0</openapi-generator.version>
 
 		<!--
 		  BouncyCastle (NOT managed by the Spring Boot BOM) for the internal mTLS CA:
@@ -48,7 +48,7 @@
 		  licence (MIT-style) is GPL-3.0-compatible. Pinned explicitly because the BOM
 		  does not manage it.
 		-->
-		<bouncycastle.version>1.85</bouncycastle.version>
+		<bouncycastle.version>1.87</bouncycastle.version>
 
 		<!--
 		  RE2/J is guaranteed to run in time linear in the input, so a
@@ -56,13 +56,13 @@
 		  RBAC label `regex` operator, which is on the decision hot path. We do
 		  NOT use java.util.regex for that operator.
 		-->
-		<re2j.version>1.8</re2j.version>
+		<re2j.version>1.9</re2j.version>
 
-		<jqwik.version>1.10.1</jqwik.version>
+		<jqwik.version>1.10.2</jqwik.version>
 
-		<awssdk.version>2.53.2</awssdk.version>
+		<awssdk.version>2.60.0</awssdk.version>
 
-		<azure.sdk.bom.version>1.3.8</azure.sdk.bom.version>
+		<azure.sdk.bom.version>1.3.10</azure.sdk.bom.version>
 
 		<!--
 		  Security overrides of versions the Boot BOM (or nothing) manages. Each
@@ -84,7 +84,7 @@
 		    3.4 also fixes a regression 3.3 introduced.
 		-->
 		<opentelemetry.version>1.67.0</opentelemetry.version>
-		<guava.version>33.7.2-android</guava.version>
+		<guava.version>33.8.0-android</guava.version>
 		<scram.version>3.4</scram.version>
 
 		<!--
