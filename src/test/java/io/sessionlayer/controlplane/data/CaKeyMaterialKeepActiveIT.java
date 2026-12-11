@@ -30,12 +30,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
- * {@code ca_key_material_keep_active} on a real Postgres, as the schema owner,
- * the one role that can delete key material: the key of a kind's active CA
- * cannot be deleted, nor the table truncated, while the key of an incoming,
- * outgoing, expired or deleted CA stays deletable. The disaster-recovery
- * rebuild of the internal mTLS CA, which retires the CA, then deletes its key,
- * then its row, in one transaction, still goes through.
+ * The guards that keep a signer for every kind, on a real Postgres, as the
+ * schema owner, the one role that can delete key material: the key of a kind's
+ * active CA cannot be deleted, nor either table truncated, and a CA without its
+ * key cannot be promoted to active, while the key of an incoming, outgoing,
+ * expired or deleted CA stays deletable. The disaster-recovery rebuild of the
+ * internal mTLS CA, which retires the CA, then deletes its key, then its row,
+ * in one transaction, still goes through.
  */
 class CaKeyMaterialKeepActiveIT extends AbstractDataIT {
 
@@ -51,6 +52,10 @@ class CaKeyMaterialKeepActiveIT extends AbstractDataIT {
 
 	private static final String ACTIVE_KEY_REFUSED = "the key material of the active mtls CA cannot be deleted:"
 			+ " a kind must keep a signer";
+	private static final String NO_KEY_REFUSED = "has no key material, so it cannot become active";
+
+	private static final String RESTRICT_VIOLATION = "23001";
+	private static final String FOREIGN_KEY_VIOLATION = "23503";
 
 	@Autowired
 	private InternalMtlsCaService mtls;
@@ -78,7 +83,8 @@ class CaKeyMaterialKeepActiveIT extends AbstractDataIT {
 		X509Certificate before = mtls.activeBackend().block(WAIT).caCertificate();
 
 		try (Connection owner = owner(); Statement sql = owner.createStatement()) {
-			assertRefused(catchThrowable(() -> sql.executeUpdate(DELETE_MTLS_KEY)), ACTIVE_KEY_REFUSED);
+			Throwable refused = catchThrowable(() -> sql.executeUpdate(DELETE_MTLS_KEY));
+			assertRefused(refused, RESTRICT_VIOLATION, ACTIVE_KEY_REFUSED);
 		}
 
 		assertThat(mtls.activeBackend().block(WAIT).caCertificate()).isEqualTo(before);
@@ -89,11 +95,9 @@ class CaKeyMaterialKeepActiveIT extends AbstractDataIT {
 	void theKeyTableCannotBeTruncatedEvenByTheOwner() throws SQLException {
 		X509Certificate before = mtls.activeBackend().block(WAIT).caCertificate();
 
-		try (Connection owner = owner(); Statement sql = owner.createStatement()) {
-			Throwable refused = catchThrowable(() -> sql.execute("TRUNCATE runtime.ca_key_material"));
-			assertRefused(refused, "runtime.ca_key_material cannot be truncated");
-		}
+		Throwable refused = truncateAndRollBack("runtime.ca_key_material");
 
+		assertRefused(refused, RESTRICT_VIOLATION, "runtime.ca_key_material cannot be truncated");
 		assertThat(mtls.activeBackend().block(WAIT).caCertificate()).isEqualTo(before);
 	}
 
@@ -168,13 +172,98 @@ class CaKeyMaterialKeepActiveIT extends AbstractDataIT {
 
 			Throwable outcome = catchThrowable(() -> delete.get(WAIT.toSeconds(), TimeUnit.SECONDS));
 			assertThat(outcome).isInstanceOf(ExecutionException.class);
-			assertRefused(outcome.getCause(), ACTIVE_KEY_REFUSED);
+			assertRefused(outcome.getCause(), RESTRICT_VIOLATION, ACTIVE_KEY_REFUSED);
 		}
 
 		CaKeyMaterial kept = caKeyMaterials.findByCaConfigId(incoming).block(WAIT);
 		assertThat(kept).as("the promoted CA keeps its key").isNotNull();
 		X509Certificate promoted = mtls.activeBackend().block(WAIT).caCertificate();
 		assertThat(promoted.getPublicKey().getEncoded()).isEqualTo(kept.publicKey());
+	}
+
+	/** The rows a TRUNCATE would remove include every kind's active CA. */
+	@Test
+	void theCaConfigTableCannotBeTruncatedEvenByTheOwner() throws SQLException {
+		X509Certificate before = mtls.activeBackend().block(WAIT).caCertificate();
+
+		Throwable refused = truncateAndRollBack("config.ca_config");
+
+		assertRefused(refused, RESTRICT_VIOLATION, "config.ca_config cannot be truncated");
+		assertThat(mtls.activeBackend().block(WAIT).caCertificate()).isEqualTo(before);
+	}
+
+	/** A rotation's incoming CA whose key was deleted is not promoted. */
+	@Test
+	void anIncomingCaWithoutItsKeyCannotBePromoted() throws SQLException {
+		UUID active = caConfigs.findByCaKindAndRotationState("mtls", "active").block(WAIT).id();
+		X509Certificate before = mtls.activeBackend().block(WAIT).caCertificate();
+		UUID incoming = saveMtlsCa("incoming");
+		assertThat(deleteKeyOf(incoming)).isEqualTo(1);
+
+		try (Connection owner = owner()) {
+			owner.setAutoCommit(false);
+			setState(owner, active, "outgoing");
+			Throwable refused = catchThrowable(() -> setState(owner, incoming, "active"));
+			owner.rollback();
+			assertRefused(refused, FOREIGN_KEY_VIOLATION, NO_KEY_REFUSED);
+		}
+
+		assertThat(mtls.activeBackend().block(WAIT).caCertificate()).isEqualTo(before);
+	}
+
+	/**
+	 * The other order of the race above: the delete of the incoming CA's key comes
+	 * first and holds its lock on the CA's row, so the promotion waits for it and,
+	 * once the delete commits, finds no key and is refused.
+	 */
+	@Test
+	void aPromotionRacingTheDeleteOfItsKeyWaitsForItAndIsRefused() throws Exception {
+		UUID active = caConfigs.findByCaKindAndRotationState("mtls", "active").block(WAIT).id();
+		X509Certificate before = mtls.activeBackend().block(WAIT).caCertificate();
+		UUID incoming = saveMtlsCa("incoming");
+
+		// Closed in reverse: the delete rolls back before the promoter is closed.
+		try (ExecutorService promotes = Executors.newSingleThreadExecutor();
+				Connection promoting = owner();
+				Connection deleting = owner()) {
+			deleting.setAutoCommit(false);
+			assertThat(deleteKeyOf(deleting, incoming)).isEqualTo(1);
+			promoting.setAutoCommit(false);
+			try (Statement sql = promoting.createStatement()) {
+				sql.execute("SET lock_timeout = '30s'");
+			}
+			setState(promoting, active, "outgoing");
+			// Read before the promotion starts: it holds its connection until it returns.
+			int promoter = backendPid(promoting);
+			int deleter = backendPid(deleting);
+
+			Future<?> promotion = promotes.submit(() -> {
+				setState(promoting, incoming, "active");
+				return null;
+			});
+			awaitBlocked(promoter, deleter, promotion);
+			deleting.commit();
+
+			Throwable outcome = catchThrowable(() -> promotion.get(WAIT.toSeconds(), TimeUnit.SECONDS));
+			promoting.rollback();
+			assertThat(outcome).isInstanceOf(ExecutionException.class);
+			assertRefused(outcome.getCause(), FOREIGN_KEY_VIOLATION, NO_KEY_REFUSED);
+		}
+
+		assertThat(mtls.activeBackend().block(WAIT).caCertificate()).isEqualTo(before);
+	}
+
+	/**
+	 * The TRUNCATE's failure, or {@code null}. Rolled back either way, so a build
+	 * without the guard does not empty a table other tests share.
+	 */
+	private static Throwable truncateAndRollBack(String table) throws SQLException {
+		try (Connection owner = owner(); Statement sql = owner.createStatement()) {
+			owner.setAutoCommit(false);
+			Throwable refused = catchThrowable(() -> sql.execute("TRUNCATE " + table));
+			owner.rollback();
+			return refused;
+		}
 	}
 
 	/** Retires, deletes the key, then the row; returns the three counts. */
@@ -225,7 +314,7 @@ class CaKeyMaterialKeepActiveIT extends AbstractDataIT {
 			blocked.setInt(1, holder);
 			blocked.setInt(2, waiter);
 			while (true) {
-				assertThat(statement).as("the delete waits for the uncommitted promotion").isNotDone();
+				assertThat(statement).as("the statement waits for the uncommitted one").isNotDone();
 				try (ResultSet row = blocked.executeQuery()) {
 					if (row.next() && row.getBoolean(1)) {
 						return;
@@ -245,9 +334,9 @@ class CaKeyMaterialKeepActiveIT extends AbstractDataIT {
 		}
 	}
 
-	private static void assertRefused(Throwable error, String message) {
+	private static void assertRefused(Throwable error, String sqlState, String message) {
 		assertThat(error).isInstanceOf(SQLException.class).hasMessageContaining(message);
-		assertThat(((SQLException) error).getSQLState()).as("restrict_violation").isEqualTo("23001");
+		assertThat(((SQLException) error).getSQLState()).as("SQLSTATE").isEqualTo(sqlState);
 	}
 
 	private static Connection owner() throws SQLException {
