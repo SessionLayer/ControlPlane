@@ -98,11 +98,14 @@ class OidcJoinVerifierTlsTest {
 
 	/**
 	 * Refused at the TLS handshake: no request reached the JWKS endpoint. A JWKS
-	 * the verifier cannot fetch fails the join as an error, not as a refused token.
+	 * the verifier cannot fetch makes the issuer unavailable, which the Agent
+	 * retries, not a refused token.
 	 */
 	private void assertRefusedAtTheHandshake(OidcJoinVerifier verifier) {
 		Throwable refused = catchThrowable(() -> verifier.verify(token(), NODE).block(WAIT));
 
+		assertThat(refused).isInstanceOf(AgentJoinException.class);
+		assertThat(((AgentJoinException) refused).reason()).isEqualTo(AgentJoinException.Reason.UNAVAILABLE);
 		assertThat(causes(refused)).anyMatch(SSLHandshakeException.class::isInstance);
 		assertThat(issuer.jwksRequests()).isZero();
 	}
