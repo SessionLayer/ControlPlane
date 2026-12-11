@@ -18,10 +18,10 @@ class MigrationIntegrityIT extends AbstractDataIT {
 	private Flyway flyway;
 
 	@Test
-	void theBaselineAppliedAndNothingFailed() {
+	void everyMigrationAppliedAndNothingFailed() {
 		Integer maxVersion = db.sql("SELECT max(version::int) AS v FROM flyway_schema_history WHERE success = true")
 				.map(row -> row.get("v", Integer.class)).one().block();
-		assertThat(maxVersion).isEqualTo(1);
+		assertThat(maxVersion).isEqualTo(2);
 
 		Long failed = db.sql("SELECT count(*) AS c FROM flyway_schema_history WHERE success = false")
 				.map(row -> row.get("c", Long.class)).one().block();

@@ -279,6 +279,28 @@ class CaCrudIT extends AbstractConfigApiIT {
 		assertThat(activeSessionCas()).containsExactly(active.id());
 	}
 
+	/**
+	 * A rotation's incoming CA whose key material was deleted behind the API: the
+	 * database refuses to make it active, and the promote says why, instead of
+	 * reporting a concurrent change that no retry gets past.
+	 */
+	@Test
+	void anIncomingCaWithoutItsKeyIsNotPromoted() {
+		String token = tokenWith("svc-ca-nokey-" + UUID.randomUUID(), PlatformPermissions.CA_MANAGE,
+				PlatformPermissions.CA_ROTATE);
+		Map<String, Object> body = caBody("ca-" + UUID.randomUUID(), "session", "local", "local:seed", "ecdsa-p256");
+		String original = create(token, body);
+		String incoming = (String) rotate(token, original).get("id");
+		Long deleted = ownerDb().sql("DELETE FROM runtime.ca_key_material WHERE ca_config_id = :id")
+				.bind("id", UUID.fromString(incoming)).fetch().rowsUpdated().block();
+		assertThat(deleted).isEqualTo(1L);
+
+		String abandon = "DELETE /v1/cas/" + incoming;
+		step(token, incoming, "promote", null).expectStatus().isEqualTo(409).expectBody().jsonPath("$.detail")
+				.value(detail -> assertThat((String) detail).contains("has no key material").contains(abandon));
+		assertThat(activeSessionCas()).containsExactly(UUID.fromString(original));
+	}
+
 	private List<UUID> activeSessionCas() {
 		return caConfigs.findByCaKind("session").filter(ca -> "active".equals(ca.rotationState())).map(CaConfig::id)
 				.collectList().block();

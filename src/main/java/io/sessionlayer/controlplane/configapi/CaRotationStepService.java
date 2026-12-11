@@ -1,5 +1,6 @@
 package io.sessionlayer.controlplane.configapi;
 
+import io.r2dbc.spi.R2dbcException;
 import io.sessionlayer.controlplane.audit.AuditEventStore;
 import io.sessionlayer.controlplane.ca.CaRotationService;
 import io.sessionlayer.controlplane.ca.SigningDeadline;
@@ -37,6 +38,13 @@ public class CaRotationStepService {
 	private static final String INCOMING = "incoming";
 	private static final String ACTIVE = "active";
 	private static final String OUTGOING = "outgoing";
+
+	/**
+	 * SQLSTATE {@code foreign_key_violation}: the database refusing to make a CA
+	 * without key material active (trigger {@code ca_config_active_has_key}).
+	 * Nothing else a promote writes raises it.
+	 */
+	private static final String NO_KEY_MATERIAL = "23503";
 
 	private final CaConfigService cas;
 	private final CaConfigRepository caConfigs;
@@ -83,6 +91,7 @@ public class CaRotationStepService {
 					});
 			return tx.transactional(body)
 					.onErrorMap(CaRotationService.NothingToPromote.class, e -> stoppedBeingIncoming(caId))
+					.onErrorMap(CaRotationStepService::refusedWithoutKey, e -> noKeyMaterial(caId))
 					.onErrorMap(OptimisticLockingFailureException.class, e -> concurrentRotation(kind))
 					.onErrorMap(DataIntegrityViolationException.class, e -> concurrentRotation(kind));
 		});
@@ -149,6 +158,22 @@ public class CaRotationStepService {
 
 	private static ApiProblemException stoppedBeingIncoming(UUID caId) {
 		return ApiProblemException.conflict("CA " + caId + " stopped being incoming while it was promoted");
+	}
+
+	/** Whether the error, or any of its causes, is that refusal. */
+	private static boolean refusedWithoutKey(Throwable error) {
+		for (Throwable cause = error; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
+			if (cause instanceof R2dbcException r2dbc && NO_KEY_MATERIAL.equals(r2dbc.getSqlState())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Not a concurrent change: a retry is refused the same way. */
+	private static ApiProblemException noKeyMaterial(UUID caId) {
+		return ApiProblemException.conflict("CA " + caId + " has no key material, so it cannot sign and was not "
+				+ "promoted: abandon it (DELETE /v1/cas/" + caId + ") and rotate again");
 	}
 
 	private static ApiProblemException concurrentRotation(String kind) {
