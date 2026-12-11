@@ -655,7 +655,9 @@ paths:
         identity providers put only `sub` and `sid` in a logout token, so under
         the default email identity claim a logout usually names no one, and is
         refused with `400` so the identity provider records a failed logout
-        rather than a `200` that revoked nothing. EXPERIMENTAL in 1.0.
+        rather than a `200` that revoked nothing. When OIDC sign-in is not
+        configured there is no identity provider to send a logout, and the
+        route answers `404` whatever is posted. EXPERIMENTAL in 1.0.
       x-stability-level: alpha
       tags:
         - oidc-sign-in
@@ -674,6 +676,8 @@ paths:
         '200':
           description: The token was valid and the identity's pins are revoked. No body.
         '400':
+          $ref: '#/components/responses/Problem'
+        '404':
           $ref: '#/components/responses/Problem'
         '429':
           $ref: '#/components/responses/Problem'

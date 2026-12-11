@@ -14,10 +14,13 @@ grn "    buf lint: OK"
 
 # The baseline `buf breaking` measures against: the last published release of
 # this repository, not `main`. Against `main`, a push to `main` compared main
-# with itself, and nothing measured a change against what was released. Move it
-# when a new final release is cut. It is fetched from GitHub, so consumers that
-# run this script on their vendored copy check against the same release.
-BREAKING_BASELINE="v0.3.1"
+# with itself, and nothing measured a change against what was released. From the
+# contract freeze (EC-6) until GA the baseline is the latest release candidate,
+# so every change is measured against the frozen contract; at GA it moves to
+# v2.0.0, and later to each new final release. It is fetched from GitHub, so
+# consumers that run this script on their vendored copy check against the same
+# tag.
+BREAKING_BASELINE="v2.0.0-rc.1"
 CONTRACTS_GIT="https://github.com/SessionLayer/Contracts.git"
 
 echo "==> [2/3] buf breaking (against ${BREAKING_BASELINE})"
