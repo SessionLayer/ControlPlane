@@ -127,7 +127,7 @@ the restricted `cp_runtime` role.
 | `recording.worm.region` | `us-east-1` | |
 | `recording.worm.bucket` | `sessionlayer-recordings` | |
 | `recording.worm.pathStyleAccess` | `false` | |
-| `recording.worm.tls.caBundle.existingConfigMap` | `""` | For a store behind a private CA: a ConfigMap holding the PEM bundle of the CA certificates that may issue the store's TLS certificate. It is mounted at `/etc/sessionlayer/worm-ca/ca.pem` and passed as `sessionlayer.recording.worm.tls.ca-file`. The store's S3 client then trusts these certificates alone, and nothing else in the process does, so OIDC and the cloud key services keep the JVM's default trust. The endpoint must be `https`. |
+| `recording.worm.tls.caBundle.existingConfigMap` | `""` | For a store behind a private CA: a ConfigMap holding the PEM bundle of the CA certificates that may issue the store's TLS certificate. It is mounted at `/etc/sessionlayer/worm-ca/ca.pem` and passed as `sessionlayer.recording.worm.tls.ca-file`. The store's S3 client then trusts these certificates alone, and nothing else in the process does: the identity provider has its own bundle (`oidc.tls.caBundle`), and the cloud key services keep the JVM's default trust. The endpoint must be `https`. |
 | `recording.worm.tls.caBundle.key` | `ca.pem` | The ConfigMap key holding the bundle. |
 | `oidc.enabled` | `true` | Set to `false` for an OTP, pins or machine-identity-only deployment. |
 | `oidc.issuer` | `""` | Required when `oidc.enabled`. |
