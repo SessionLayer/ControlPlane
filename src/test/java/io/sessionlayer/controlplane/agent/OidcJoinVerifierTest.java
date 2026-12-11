@@ -15,6 +15,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
+import org.springframework.web.reactive.function.client.WebClient;
 import reactor.test.StepVerifier;
 
 class OidcJoinVerifierTest {
@@ -77,7 +78,8 @@ class OidcJoinVerifierTest {
 	void verifyFailsClosedWhenDisabled() {
 		AgentJoinProperties props = new AgentJoinProperties();
 		props.getOidc().setEnabled(false);
-		StepVerifier.create(new OidcJoinVerifier(props).verify("any.jwt.here", "node-x")).verifyError();
+		StepVerifier.create(new OidcJoinVerifier(props, WebClient.builder()).verify("any.jwt.here", "node-x"))
+				.verifyError();
 	}
 
 	@Test
@@ -87,7 +89,7 @@ class OidcJoinVerifierTest {
 		props.getOidc().setIssuer(ISS);
 		props.getOidc().setJwksUri(ISS + "/jwks");
 		props.getOidc().setAudience(AUD);
-		StepVerifier.create(new OidcJoinVerifier(props).verify("  ", "node-x")).verifyError();
+		StepVerifier.create(new OidcJoinVerifier(props, WebClient.builder()).verify("  ", "node-x")).verifyError();
 	}
 
 	private static AgentJoinProperties.Oidc oidc() {

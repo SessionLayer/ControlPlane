@@ -4,8 +4,13 @@ import io.sessionlayer.controlplane.grpc.v1.AgentIdentityRefusalReason;
 
 public class AgentJoinException extends RuntimeException {
 
+	/**
+	 * {@code UNAVAILABLE} is not a refusal: the Control Plane could not check the
+	 * proof (the OIDC-join issuer's keys could not be fetched), and the Agent
+	 * retries.
+	 */
 	public enum Reason {
-		UNAUTHENTICATED, PERMISSION_DENIED, FAILED_PRECONDITION, INVALID_ARGUMENT
+		UNAUTHENTICATED, PERMISSION_DENIED, FAILED_PRECONDITION, INVALID_ARGUMENT, UNAVAILABLE
 	}
 
 	private final Reason reason;

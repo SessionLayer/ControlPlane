@@ -41,6 +41,20 @@ class GrpcErrorsAgentRefusalTest {
 		assertThat(status.getTrailers() == null || !status.getTrailers().containsKey(REFUSAL)).isTrue();
 	}
 
+	/**
+	 * A workload issuer the Control Plane could not reach: retryable, and not a
+	 * refusal, so no refusal trailer either.
+	 */
+	@Test
+	void anUnavailableWorkloadIssuerIsUnavailable() {
+		var unavailable = new AgentJoinException(AgentJoinException.Reason.UNAVAILABLE, "workload issuer unavailable");
+		StatusRuntimeException status = GrpcErrors.toStatus(unavailable, "EnrollAgent");
+
+		assertThat(status.getStatus().getCode()).isEqualTo(Status.Code.UNAVAILABLE);
+		assertThat(status.getStatus().getDescription()).isEqualTo("workload issuer unavailable");
+		assertThat(status.getTrailers() == null || !status.getTrailers().containsKey(REFUSAL)).isTrue();
+	}
+
 	@Test
 	void aCaThatRefusedToSignIsNotAGenerationMismatch() {
 		StatusRuntimeException status = GrpcErrors.toStatus(new CaSigningFailedException("the CA refused") {

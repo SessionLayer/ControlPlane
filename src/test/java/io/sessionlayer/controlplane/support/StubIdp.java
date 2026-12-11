@@ -21,6 +21,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.SSLContext;
 
 public final class StubIdp implements AutoCloseable {
@@ -31,6 +32,7 @@ public final class StubIdp implements AutoCloseable {
 	private final RSAKey jwk;
 	private final Map<String, JWTClaimsSet> codes = new ConcurrentHashMap<>();
 	private final Map<String, String> challenges = new ConcurrentHashMap<>();
+	private final AtomicInteger jwksRequests = new AtomicInteger();
 
 	public StubIdp(String clientId) throws Exception {
 		this(clientId, null);
@@ -54,7 +56,10 @@ public final class StubIdp implements AutoCloseable {
 						"{" + "\"issuer\":\"" + issuer + "\"," + "\"authorization_endpoint\":\"" + issuer
 								+ "/authorize\"," + "\"token_endpoint\":\"" + issuer + "/token\"," + "\"jwks_uri\":\""
 								+ issuer + "/jwks\"}"));
-		server.createContext("/jwks", ex -> json(ex, "{\"keys\":[" + jwk.toPublicJWK().toJSONString() + "]}"));
+		server.createContext("/jwks", ex -> {
+			jwksRequests.incrementAndGet();
+			json(ex, "{\"keys\":[" + jwk.toPublicJWK().toJSONString() + "]}");
+		});
 		server.createContext("/token", ex -> {
 			String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
 			String code = param(body, "code");
@@ -82,6 +87,11 @@ public final class StubIdp implements AutoCloseable {
 
 	public String issuer() {
 		return issuer;
+	}
+
+	/** How many requests reached the JWKS endpoint: none when TLS refused them. */
+	public int jwksRequests() {
+		return jwksRequests.get();
 	}
 
 	/**
