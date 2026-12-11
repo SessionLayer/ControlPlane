@@ -420,6 +420,22 @@ jobs:
             exit 1
           fi
 
+          # An identity provider behind a private CA: the same, for the OIDC
+          # client's bundle, which also needs OIDC switched on.
+          grep -q 'SESSIONLAYER_OIDC_TLS_CA_FILE: "/etc/sessionlayer/oidc-ca/ca.pem"' "$prod_out" \
+            || { echo "::error::oidc.tls.caBundle did not reach sessionlayer.oidc.tls.ca-file"; exit 1; }
+          grep -q '^            name: idp-ca$' "$prod_out" \
+            || { echo "::error::oidc.tls.caBundle did not mount the named ConfigMap"; exit 1; }
+          grep -q '^              mountPath: /etc/sessionlayer/oidc-ca$' "$prod_out" \
+            || { echo "::error::oidc.tls.caBundle is not mounted where sessionlayer.oidc.tls.ca-file points"; exit 1; }
+          for off in "oidc.tls.caBundle.existingConfigMap=" "oidc.enabled=false"; do
+            rendered=$(helm template chart-ci "$CHART" -f "$CHART"/ci/production-values.yaml --set "$off")
+            if grep -q -E 'OIDC_TLS_CA_FILE|oidc-ca' <<<"$rendered"; then
+              echo "::error::an OIDC CA bundle rendered with --set $off"
+              exit 1
+            fi
+          done
+
       # W-99: every container of every rendered workload runs as a numeric
       # non-root UID with a read-only root filesystem, a RuntimeDefault seccomp
       # profile and no capabilities, behind a NetworkPolicy. The self-test runs

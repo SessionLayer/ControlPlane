@@ -57,6 +57,15 @@ oidc:
   issuer: ""
   clientId: ""
   redirectUri: ""
+  # An identity provider behind a private CA: a ConfigMap holding the PEM bundle
+  # of the CA certificates that may issue its TLS certificate. OIDC discovery,
+  # the JWKS and the token endpoint then trust these alone, so the bundle must
+  # cover every host the discovery document names, and nothing else in the
+  # process does. Empty uses the JVM's default trust for the IdP too.
+  tls:
+    caBundle:
+      existingConfigMap: ""
+      key: "ca.pem"
 
 java:
   # Without this the JVM's default MaxRAMPercentage of 25% undersizes the heap

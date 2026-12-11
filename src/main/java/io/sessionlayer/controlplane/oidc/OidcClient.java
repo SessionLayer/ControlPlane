@@ -16,8 +16,8 @@ public class OidcClient {
 	private final WebClient http;
 	private final OidcProperties properties;
 
-	public OidcClient(WebClient.Builder httpBuilder, OidcProperties properties) {
-		this.http = httpBuilder.build();
+	public OidcClient(IdpWebClient idp, OidcProperties properties) {
+		this.http = idp.webClient();
 		this.properties = properties;
 	}
 

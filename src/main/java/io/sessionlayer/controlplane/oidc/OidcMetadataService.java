@@ -21,8 +21,8 @@ public class OidcMetadataService {
 	private record Cached(OidcDiscovery discovery, long fetchedAtMillis) {
 	}
 
-	public OidcMetadataService(WebClient.Builder httpBuilder, OidcProperties properties) {
-		this.http = httpBuilder.build();
+	public OidcMetadataService(IdpWebClient idp, OidcProperties properties) {
+		this.http = idp.webClient();
 		this.properties = properties;
 	}
 

@@ -7,6 +7,9 @@ import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.sun.net.httpserver.HttpServer;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsServer;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -18,6 +21,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import javax.net.ssl.SSLContext;
 
 public final class StubIdp implements AutoCloseable {
 
@@ -29,12 +33,21 @@ public final class StubIdp implements AutoCloseable {
 	private final Map<String, String> challenges = new ConcurrentHashMap<>();
 
 	public StubIdp(String clientId) throws Exception {
+		this(clientId, null);
+	}
+
+	/**
+	 * The same IdP over HTTPS, presenting the identity {@code tls} holds, as an IdP
+	 * behind a private CA does; {@code null} serves plain HTTP.
+	 */
+	public StubIdp(String clientId, SSLContext tls) throws Exception {
 		KeyPairGenerator gen = KeyPairGenerator.getInstance("RSA");
 		gen.initialize(2048);
 		this.keyPair = gen.generateKeyPair();
 		this.jwk = new RSAKey.Builder((RSAPublicKey) keyPair.getPublic()).keyID("stub-1").build();
-		this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-		this.issuer = "http://127.0.0.1:" + server.getAddress().getPort();
+		InetSocketAddress loopback = new InetSocketAddress("127.0.0.1", 0);
+		this.server = tls == null ? HttpServer.create(loopback, 0) : https(loopback, tls);
+		this.issuer = (tls == null ? "http" : "https") + "://127.0.0.1:" + server.getAddress().getPort();
 
 		server.createContext("/.well-known/openid-configuration",
 				ex -> json(ex,
@@ -59,6 +72,12 @@ public final class StubIdp implements AutoCloseable {
 			}
 		});
 		server.start();
+	}
+
+	private static HttpsServer https(InetSocketAddress address, SSLContext tls) throws IOException {
+		HttpsServer server = HttpsServer.create(address, 0);
+		server.setHttpsConfigurator(new HttpsConfigurator(tls));
+		return server;
 	}
 
 	public String issuer() {

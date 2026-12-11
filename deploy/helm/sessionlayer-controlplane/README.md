@@ -133,6 +133,8 @@ the restricted `cp_runtime` role.
 | `oidc.issuer` | `""` | Required when `oidc.enabled`. |
 | `oidc.clientId` | `""` | Required when `oidc.enabled`. |
 | `oidc.redirectUri` | `""` | Required when `oidc.enabled`. |
+| `oidc.tls.caBundle.existingConfigMap` | `""` | For an identity provider behind a private CA: a ConfigMap holding the PEM bundle of the CA certificates that may issue the IdP's TLS certificate. With `oidc.enabled`, it is mounted at `/etc/sessionlayer/oidc-ca/ca.pem` and passed as `sessionlayer.oidc.tls.ca-file`. OIDC discovery, the JWKS and the token endpoint then trust these certificates alone, so the bundle must cover every host the discovery document names, and nothing else in the process trusts them. Use this instead of replacing the JVM's trust store through `java.toolOptions`. |
+| `oidc.tls.caBundle.key` | `ca.pem` | The ConfigMap key holding the bundle. |
 
 ### Runtime
 

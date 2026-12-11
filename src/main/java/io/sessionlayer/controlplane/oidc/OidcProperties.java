@@ -23,6 +23,7 @@ public class OidcProperties {
 
 	private String stateHmacKey;
 	private final Device device = new Device();
+	private final Tls tls = new Tls();
 
 	public static class Device {
 		private Duration pollInterval = Duration.ofSeconds(5);
@@ -190,5 +191,28 @@ public class OidcProperties {
 
 	public Device getDevice() {
 		return device;
+	}
+
+	public Tls getTls() {
+		return tls;
+	}
+
+	public static class Tls {
+
+		/**
+		 * PEM bundle of the CA certificates that may issue the identity provider's TLS
+		 * certificate, for an IdP behind a private CA. Set, discovery, the JWKS and the
+		 * token endpoint are trusted by these certificates alone; unset means the JVM's
+		 * default trust store.
+		 */
+		private String caFile;
+
+		public String getCaFile() {
+			return caFile;
+		}
+
+		public void setCaFile(String caFile) {
+			this.caFile = caFile;
+		}
 	}
 }

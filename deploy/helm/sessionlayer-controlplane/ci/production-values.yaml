@@ -41,6 +41,9 @@ oidc:
   issuer: "https://idp.example.com"
   clientId: "sessionlayer-controlplane"
   redirectUri: "https://cp.example.com/v1/auth/callback"
+  tls:
+    caBundle:
+      existingConfigMap: "idp-ca"
 
 sessionLimits:
   defaultMaxConcurrent: "3"
