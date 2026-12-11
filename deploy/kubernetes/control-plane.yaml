@@ -21,7 +21,9 @@
 # restart mid-lock-wait. What this does NOT solve: forward-compatibility of
 # the schema across the two image versions coexisting during the rollout is
 # an application-level (expand/contract migration) concern, not a deploy-
-# manifest one.
+# manifest one. Old pods keep serving after the first new pod migrates, but
+# one that restarts then refuses to start, since the schema is newer than its
+# release, and stays down until the rollout replaces it.
 ---
 apiVersion: v1
 kind: ServiceAccount

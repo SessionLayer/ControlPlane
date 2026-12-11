@@ -259,6 +259,8 @@ class NewerSchemaRefusalIT extends AbstractDataIT {
 		try (BufferedReader output = process.inputReader(UTF_8)) {
 			String line;
 			while ((line = output.readLine()) != null) {
+				// Echoed as well, so the CI log shows what an operator sees.
+				System.out.println(line);
 				lines.add(line);
 				if (line.contains(STARTED)) {
 					started.set(true);

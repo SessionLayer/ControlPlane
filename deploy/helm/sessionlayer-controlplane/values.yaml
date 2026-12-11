@@ -155,6 +155,9 @@ updateStrategy:
     # nothing pending. Keeping a replica available throughout is therefore the
     # cheap half of the trade. Schema forward-compatibility across the two
     # image versions coexisting during a rollout stays an application concern.
+    # Old pods keep serving after the first new pod migrates, but one that
+    # restarts then refuses to start, since the schema is newer than its
+    # release, and stays down until the rollout replaces it.
     maxUnavailable: 0
 
 tmpVolume:
