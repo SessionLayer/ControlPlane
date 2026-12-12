@@ -20,7 +20,7 @@ grn "    buf lint: OK"
 # v2.0.0, and later to each new final release. It is fetched from GitHub, so
 # consumers that run this script on their vendored copy check against the same
 # tag.
-BREAKING_BASELINE="v2.0.0-rc.2"
+BREAKING_BASELINE="v2.0.0-rc.3"
 CONTRACTS_GIT="https://github.com/SessionLayer/Contracts.git"
 
 echo "==> [2/3] buf breaking (against ${BREAKING_BASELINE})"
