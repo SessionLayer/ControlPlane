@@ -5,6 +5,7 @@ Notable changes to the SessionLayer Control Plane, by release. Versions follow
 
 ## Unreleased
 
+- The first-boot bootstrap credential line, and the warning about a seeded admin role missing permissions, print their example JSON body and path with single braces (release#242). SLF4J needs no escaping for them.
 - CI checks the shipped Prometheus rules, `deploy/observability/prometheus-slo-rules.yaml`, with `promtool check rules` (W-90).
 
 ## 1.0.0 (2026-12-13)
