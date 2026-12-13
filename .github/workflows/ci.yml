@@ -71,6 +71,15 @@ jobs:
       - name: Image references are pinned by digest
         run: ./scripts/check-image-pins.sh
 
+      # The shipped alert and SLO rules load as Prometheus rules (W-90), with the
+      # same mirrored Prometheus the integration tests use.
+      - name: Prometheus rules (promtool)
+        run: |
+          docker run --rm --entrypoint /bin/promtool \
+            -v "$PWD/deploy/observability:/rules:ro" \
+            ghcr.io/sessionlayer/mirror@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06 \
+            check rules /rules/prometheus-slo-rules.yaml
+
       - name: Set up JDK 25 (Corretto)
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
