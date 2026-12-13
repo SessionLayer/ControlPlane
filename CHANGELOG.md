@@ -3,6 +3,10 @@
 Notable changes to the SessionLayer Control Plane, by release. Versions follow
 [Semantic Versioning](https://semver.org/); release tags are `vX.Y.Z`.
 
+## Unreleased
+
+- CI checks the shipped Prometheus rules, `deploy/observability/prometheus-slo-rules.yaml`, with `promtool check rules` (W-90).
+
 ## 1.0.0 (2026-12-13)
 
 1.0.0 is the first stable release of the Control Plane. It serves the REST API
