@@ -93,7 +93,7 @@ public class BootstrapService {
 			if (!missing.isEmpty()) {
 				LOG.warn("the seeded '{}' role is missing {} of the platform permissions: {}. It was created before "
 						+ "those verbs existed and is never rewritten, so every operation they gate is refused. "
-						+ "Grant them with PUT /v1/roles/{{id}}.", ADMIN_ROLE, missing.size(), missing);
+						+ "Grant them with PUT /v1/roles/{id}.", ADMIN_ROLE, missing.size(), missing);
 			}
 		}).then();
 	}
@@ -158,7 +158,7 @@ public class BootstrapService {
 		OperatorSettings armed = withCredentialHash(current, Secrets.sha256Hex(credential));
 		return settings.save(armed).doOnSuccess(s -> LOG
 				.warn("FIRST-ADMIN BOOTSTRAP CREDENTIAL (shown once): {} - claim it via POST /v1/bootstrap/claim "
-						+ "{{\"credential\":\"...\",\"subject\":\"<subject>\"}}; it self-disables after use. "
+						+ "{\"credential\":\"...\",\"subject\":\"<subject>\"}; it self-disables after use. "
 						+ "The subject MUST be exactly the identity you will authenticate as: your OIDC subject "
 						+ "when an IdP is configured, or the value of sessionlayer.rest-security.basic-auth.username "
 						+ "when you are using the HTTP Basic escape hatch. A mismatch claims the bootstrap "
