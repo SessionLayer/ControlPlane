@@ -130,8 +130,8 @@ public class CaRotationStepService {
 
 	/**
 	 * When the last certificate the outgoing CA's key signed has expired. The CA
-	 * became outgoing at its last update: once outgoing, a CA's row changes only by
-	 * an edit through {@code PUT}, which can only move this later.
+	 * became outgoing at its last update: {@link CaConfigService} refuses to edit
+	 * an outgoing CA.
 	 */
 	Instant drainableAt(CaConfig outgoing) {
 		return outgoing.updatedAt().plus(drainWait(outgoing.caKind()));
