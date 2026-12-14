@@ -17,8 +17,8 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * W-85: the walk recomputes every row's hash from its content, never skips a
- * row, refuses an occurred_at that runs backwards, checks where it starts (the
+ * The walk recomputes every row's hash from its content, never skips a row,
+ * refuses an occurred_at that runs backwards, checks where it starts (the
  * genesis row, the newest prune's boundary, or a checkpoint), and stops at the
  * first break, naming the row.
  */

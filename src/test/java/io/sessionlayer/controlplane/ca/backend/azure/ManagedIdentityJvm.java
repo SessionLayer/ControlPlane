@@ -87,7 +87,6 @@ final class ManagedIdentityJvm implements AutoCloseable {
 		return new ManagedIdentityJvm(builder.start());
 	}
 
-	/** Sends one command and waits for its reply. */
 	Reply call(String... fields) throws Exception {
 		for (String field : fields) {
 			if (!FIELD.matcher(field).matches()) {
@@ -142,7 +141,6 @@ final class ManagedIdentityJvm implements AutoCloseable {
 			return "ok".equals(fields.getFirst());
 		}
 
-		/** The {@code index}th value of a successful reply, counted from 1. */
 		String value(int index) {
 			if (!ok()) {
 				throw new AssertionError("expected success, got " + this);

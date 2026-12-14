@@ -17,8 +17,8 @@ import reactor.core.publisher.Sinks;
 import reactor.test.StepVerifier;
 
 /**
- * W-85: one verification at a time per replica, and every verification is
- * audited as audit.verify with its outcome.
+ * One verification at a time per replica, and every verification is audited as
+ * audit.verify with its outcome.
  */
 class AuditChainVerificationServiceTest {
 

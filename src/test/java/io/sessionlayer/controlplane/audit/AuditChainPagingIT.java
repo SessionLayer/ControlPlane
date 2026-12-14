@@ -126,7 +126,6 @@ class AuditChainPagingIT extends AbstractAuthIT {
 		} finally {
 			tamper(victim, victim.outcome());
 		}
-		// Restored, the same walk verifies through.
 		List<ChainPage> again = walkInPages(outOfTime(), chain.get(0));
 		assertThat(again.get(again.size() - 1).complete()).isTrue();
 		assertThat(again).allSatisfy(page -> assertThat(page.result().valid()).isTrue());

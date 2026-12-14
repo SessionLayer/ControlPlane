@@ -37,7 +37,6 @@ import software.amazon.awssdk.services.kms.model.KeyUsageType;
  */
 public final class LocalKms {
 
-	/** Every ARN this KMS issues is under this account. */
 	public static final String ACCOUNT_ID = "000000000000";
 
 	private static final String REGION = "us-east-1";

@@ -119,7 +119,7 @@ class AzureKeyVaultRotationIT extends AbstractAuthIT {
 	}
 
 	/**
-	 * {@code CaConfigService.validate} now calls {@code KeyVaultKeyReference.parse}
+	 * {@code CaConfigService.validate} calls {@code KeyVaultKeyReference.parse}
 	 * itself (pre-commit, before {@code rotation.provisionIncoming} is ever
 	 * reached), so this surfaces as {@link ApiProblemException} at the service
 	 * boundary rather than the raw {@code InvalidKeyReference}

@@ -15,7 +15,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 /**
- * W-46: the audit {@code action} vocabulary is a closed contract,
+ * The audit {@code action} vocabulary is a closed contract,
  * {@code contracts/audit/actions.md}. Every action this source can write is in
  * the catalog, and every catalogued action outside "Reserved" is still written,
  * so neither an undocumented action nor a stale catalog entry can ship.

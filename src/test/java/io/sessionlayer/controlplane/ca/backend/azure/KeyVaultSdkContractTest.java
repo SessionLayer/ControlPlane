@@ -70,14 +70,12 @@ class KeyVaultSdkContractTest {
 				.httpClient(httpClient)
 				// The double is addressed as an IP literal (127.0.0.1); Key Vault's own
 				// anti-phishing check (KeyVaultCredentialPolicy#isChallengeResourceValid) only
-				// ever
 				// matches a challenge "resource" that is a strict parent-domain suffix of the
 				// request host (e.g. "vault.azure.net" under "my-vault.vault.azure.net") - an
 				// IP-literal host can never satisfy that, by the check's own design. The SDK
 				// documents this exact flag as the escape hatch for a non-Azure-domain
-				// endpoint;
-				// it does not touch TLS/certificate validation, which stays fully enforced
-				// below.
+				// endpoint; it does not touch TLS/certificate validation, which stays fully
+				// enforced below.
 				.disableChallengeResourceVerification();
 	}
 

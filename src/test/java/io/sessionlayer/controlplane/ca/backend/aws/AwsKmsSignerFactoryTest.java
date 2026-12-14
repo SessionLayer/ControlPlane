@@ -67,11 +67,10 @@ class AwsKmsSignerFactoryTest {
 	}
 
 	/**
-	 * Constructing with an override used to be asserted only to "not throw", which
-	 * passes just as well if the override branch is deleted. What has to hold is
-	 * that the client is actually pointed at it - checked by attempting a call and
-	 * reading back where it went, since the SDK exposes no accessor for the
-	 * configured endpoint.
+	 * Asserting only that construction does not throw passes just as well if the
+	 * override branch is deleted. What has to hold is that the client is actually
+	 * pointed at it - checked by attempting a call and reading back where it went,
+	 * since the SDK exposes no accessor for the configured endpoint.
 	 */
 	@Test
 	void pointsTheClientAtAnApprovedEndpointOverride() throws Exception {

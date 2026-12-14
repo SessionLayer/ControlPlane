@@ -127,12 +127,11 @@ class KeyVaultKeyReferenceTest {
 	}
 
 	/**
-	 * A version-shaped-but-fake fourth segment used to satisfy the "is there a
-	 * fourth segment" check without ever being a real Key Vault version (32
-	 * lowercase hex characters) - low severity (a bogus version already fails
-	 * closed at adoption, since {@code fetchPublicKey} gets a real 404 and the
-	 * rotation aborts having written nothing), but it makes the exact-version
-	 * pinning rule actually true at parse time rather than merely documented.
+	 * A fourth segment that is not a real Key Vault version (32 lowercase hex
+	 * characters) is refused. Low severity (a bogus version already fails closed at
+	 * adoption, since {@code fetchPublicKey} gets a real 404 and the rotation
+	 * aborts having written nothing), but it makes the exact-version pinning rule
+	 * true at parse time rather than merely documented.
 	 */
 	@Test
 	void rejectsAMalformedKeyVersion() {
@@ -141,10 +140,10 @@ class KeyVaultKeyReferenceTest {
 	}
 
 	/**
-	 * A control character surviving {@code java.net.URI}'s percent-decoding used to
-	 * be accepted into {@code ref.keyVersion()} unfiltered: azure-core itself
-	 * percent-encodes the request path before it ever reaches the wire (so this was
-	 * never HTTP request splitting), but the raw value still persisted into
+	 * A control character surviving {@code java.net.URI}'s percent-decoding must
+	 * not reach {@code ref.keyVersion()}: azure-core itself percent-encodes the
+	 * request path before it reaches the wire (so this is not HTTP request
+	 * splitting), but the raw value would persist into
 	 * {@code ca_config.key_reference} and any audit diff of it, a defense-in-depth
 	 * gap for a future consumer that renders the raw string outside JSON. The same
 	 * allow-list that rejects {@code v1} rejects this for the same reason: neither

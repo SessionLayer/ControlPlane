@@ -39,8 +39,8 @@ import reactor.test.StepVerifier;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * W-85: the audit chain survives retention as a verifiable suffix, and what is
- * not the Control Plane's own writing is found.
+ * The audit chain survives retention as a verifiable suffix, and what is not
+ * the Control Plane's own writing is found.
  *
  * <p>
  * One scenario, in order, on a database of its own (a prune of chained rows and
@@ -132,7 +132,6 @@ class AuditRetentionChainIT {
 		assertThat(beforePrune.valid()).as(beforePrune.failure()).isTrue();
 		assertThat(beforePrune.anchor()).isEqualTo(Anchor.GENESIS);
 
-		// Retention drops the older month and records itself in the chain.
 		List<String> pruned = owner().sql("SELECT unnest(runtime.audit_prune_before($1)) AS name").bind(0, boundary)
 				.map(row -> row.get("name", String.class)).all().collectList().block();
 		assertThat(pruned).contains(partition(dropped)).doesNotContain(partition(retained));
@@ -205,8 +204,8 @@ class AuditRetentionChainIT {
 	}
 
 	/**
-	 * W-85: the prune's floor is audit_retention_days, so the database lets only
-	 * its owner shorten it; the runtime role may keep or lengthen it.
+	 * The prune's floor is audit_retention_days, so the database lets only its
+	 * owner shorten it; the runtime role may keep or lengthen it.
 	 */
 	@Test
 	void onlyTheDatabaseOwnerShortensAuditRetention() {
