@@ -49,9 +49,9 @@ class PinAndRuleDiagnosabilityIT extends AbstractAuthIT {
 		createPin(token, bob);
 
 		// The unfiltered form is what offboarding and incident review need: a pin
-		// authenticates on its own and outlives its session, so one nobody has
-		// accounted for is standing access. Asserting it spans MORE THAN ONE identity
-		// is the assertion - a single-identity result would also pass a weaker check.
+		// authenticates on its own and outlives its session, so an unaccounted-for one
+		// is standing access. It must span MORE THAN ONE identity; a single-identity
+		// result would pass a weaker check.
 		List<String> everyone = pinIdentities(token, "/v1/pins");
 		assertThat(everyone).contains(alice, bob);
 
@@ -105,10 +105,10 @@ class PinAndRuleDiagnosabilityIT extends AbstractAuthIT {
 				.expectStatus().isCreated().expectBody().jsonPath("$.ttlSeconds").doesNotExist().jsonPath("$.id")
 				.isNotEmpty();
 
-		// A value sent on a deny is stored and echoed back unchanged: "ignored" is what
-		// the evaluator does with it, not a licence to rewrite a caller's field - and
-		// nulling it would silently drop the value on the next update of every deny
-		// rule that carries one today, because the column used to demand one.
+		// A value sent on a deny is stored and echoed unchanged: "ignored" describes
+		// the evaluator, not a licence to rewrite the caller's field, and nulling it
+		// would silently drop the value on the next update of every deny rule that
+		// carries one.
 		client.post().uri("/v1/rules").header("Authorization", "Bearer " + token)
 				.contentType(MediaType.APPLICATION_JSON).bodyValue(rule("deny2-" + unique(), "deny", 3600)).exchange()
 				.expectStatus().isCreated().expectBody().jsonPath("$.ttlSeconds").isEqualTo(3600);

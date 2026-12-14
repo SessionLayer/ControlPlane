@@ -17,7 +17,7 @@ class SftpAuditPolicyTest {
 		assertThat(SftpAuditPolicy.normalize(entry("opendir", "up")).operation()).isEqualTo("opendir");
 	}
 
-	// W-46: the Gateway's "my decoder lost sync" marker must survive as itself,
+	// The Gateway's "my decoder lost sync" marker must survive as itself,
 	// not collapse into sftp.unknown and lose the signal that the audit is partial.
 	@Test
 	void auditIncompleteSurvivesNormalization() {

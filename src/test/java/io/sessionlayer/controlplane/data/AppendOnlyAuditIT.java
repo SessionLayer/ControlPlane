@@ -61,8 +61,8 @@ class AppendOnlyAuditIT extends AbstractDataIT {
 	}
 
 	/**
-	 * W-85: a row without a hash is not one the verifier could skip; the schema
-	 * refuses it, so search can never show a row that verification does not see.
+	 * A row without a hash is not one the verifier could skip; the schema refuses
+	 * it, so search can never show a row that verification does not see.
 	 */
 	@Test
 	void aRowWithoutAHashIsRefused() {

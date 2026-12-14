@@ -30,13 +30,12 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
- * The guards that keep a signer for every kind, on a real Postgres, as the
- * schema owner, the one role that can delete key material: the key of a kind's
- * active CA cannot be deleted, nor either table truncated, and a CA without its
- * key cannot be promoted to active, while the key of an incoming, outgoing,
- * expired or deleted CA stays deletable. The disaster-recovery rebuild of the
- * internal mTLS CA, which retires the CA, then deletes its key, then its row,
- * in one transaction, still goes through.
+ * The guards that keep a signer for every kind, run as the schema owner, the
+ * one role that can delete key material: the key of a kind's active CA cannot
+ * be deleted, neither table truncated, and a CA without its key cannot be
+ * promoted, while the key of an incoming, outgoing, expired or deleted CA stays
+ * deletable. The disaster-recovery rebuild of the internal mTLS CA (retire the
+ * CA, delete its key, then its row, in one transaction) still goes through.
  */
 class CaKeyMaterialKeepActiveIT extends AbstractDataIT {
 
@@ -66,7 +65,6 @@ class CaKeyMaterialKeepActiveIT extends AbstractDataIT {
 	@Autowired
 	private CaKeyMaterialRepository caKeyMaterials;
 
-	/** Every test starts from one active mtls CA, as a first start leaves it. */
 	@BeforeEach
 	void oneActiveMtlsCa() throws SQLException {
 		try (Connection owner = owner()) {
@@ -77,7 +75,7 @@ class CaKeyMaterialKeepActiveIT extends AbstractDataIT {
 		mtls.loadOrProvision("local").block(WAIT);
 	}
 
-	/** DW-006: the statement the rebuild used to run on its own. */
+	/** The statement the rebuild used to run on its own. */
 	@Test
 	void theActiveCasKeyCannotBeDeletedEvenByTheOwner() throws SQLException {
 		X509Certificate before = mtls.activeBackend().block(WAIT).caCertificate();
@@ -192,7 +190,6 @@ class CaKeyMaterialKeepActiveIT extends AbstractDataIT {
 		assertThat(mtls.activeBackend().block(WAIT).caCertificate()).isEqualTo(before);
 	}
 
-	/** A rotation's incoming CA whose key was deleted is not promoted. */
 	@Test
 	void anIncomingCaWithoutItsKeyCannotBePromoted() throws SQLException {
 		UUID active = caConfigs.findByCaKindAndRotationState("mtls", "active").block(WAIT).id();

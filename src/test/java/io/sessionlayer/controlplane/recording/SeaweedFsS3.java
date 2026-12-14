@@ -8,25 +8,20 @@ import org.testcontainers.images.builder.Transferable;
 import org.testcontainers.utility.DockerImageName;
 
 /**
- * The WORM object store the recording integration tests run against: SeaweedFS
- * behind its S3 gateway. It implements the S3 Object Lock behaviour
- * {@link WormObjectStore} depends on - a bucket created with object lock (and
- * so with versioning), a presigned PUT whose {@code x-amz-object-lock-*}
- * headers are part of the signature, a GOVERNANCE version that only a delete
- * carrying {@code BypassGovernanceRetention} removes, and a COMPLIANCE version
- * that nothing removes before its retain-until date.
- *
+ * The WORM object store for the recording integration tests: SeaweedFS behind
+ * its S3 gateway, which implements the Object Lock behaviour WormObjectStore
+ * depends on: a bucket created with object lock (hence versioning), a presigned
+ * PUT whose x-amz-object-lock-* headers are part of the signature, a GOVERNANCE
+ * version only a delete carrying BypassGovernanceRetention removes, and a
+ * COMPLIANCE version nothing removes before its retain-until date.
  * <p>
- * One identity is configured, and both the Control Plane and the tests' own
- * admin client use it, as both used the store's root credential before. Its
- * {@code Admin} action grants {@code s3:BypassGovernanceRetention}, which the
- * Control Plane's erase path sends on every version delete. No test relies on a
- * weaker identity: the COMPLIANCE refusals they assert hold for an
- * administrator too.
- *
+ * One identity is configured, used by both the Control Plane and the tests'
+ * admin client. Its Admin action grants s3:BypassGovernanceRetention, which the
+ * erase path sends on every version delete. No test relies on a weaker
+ * identity: the COMPLIANCE refusals they assert hold for an administrator too.
  * <p>
- * One container serves every recording test class in the JVM, each class in a
- * bucket of its own.
+ * One container serves every recording test class in the JVM, each in its own
+ * bucket.
  */
 public final class SeaweedFsS3 {
 

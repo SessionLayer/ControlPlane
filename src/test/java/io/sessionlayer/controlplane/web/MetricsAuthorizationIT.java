@@ -22,11 +22,10 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
 /**
- * The metrics endpoints were authenticated but not authorized: a token minted
- * for a service account with no role binding at all read the whole meter set -
- * fleet-wide live-session counts, authorization error rates, CA-signer
- * activity, session-limit denials. Every machine identity the platform had ever
- * issued could read it.
+ * The metrics endpoints were authenticated but not authorized: a token for a
+ * service account with no role binding read the whole meter set (fleet-wide
+ * live-session counts, authorization error rates, CA-signer activity,
+ * session-limit denials), so every machine identity ever issued could read it.
  */
 @AutoConfigureWebTestClient
 class MetricsAuthorizationIT extends AbstractAuthIT {

@@ -35,11 +35,10 @@ import reactor.core.publisher.Mono;
 /**
  * The API drift gate: every route the application serves is an operation of the
  * vendored OpenAPI document, and every operation is answered by code written
- * for it. A generated interface's default method answers 501, so a route only
- * it serves is not implemented. The routes come from the running application's
- * handler mappings, annotated controllers and router functions alike, so a
- * route added either way is seen. Actuator endpoints are another mapping and
- * another surface, and are not compared.
+ * for it (a generated interface's default method answers 501, so a route only
+ * that serves is not implemented). Routes come from the running application's
+ * handler mappings, annotated controllers and router functions alike. Actuator
+ * endpoints are another surface and are not compared.
  */
 class ApiDriftIT extends AbstractAuthIT {
 

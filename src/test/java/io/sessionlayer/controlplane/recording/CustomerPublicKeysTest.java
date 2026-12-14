@@ -22,8 +22,8 @@ class CustomerPublicKeysTest {
 		assertThat(CustomerPublicKeys.isValid(der, "ecies_p256")).isTrue();
 	}
 
-	// The data plane never implemented RSA-OAEP sealing; the value is gone from the
-	// contract, and neither the algorithm nor an RSA key is valid any more.
+	// RSA-OAEP sealing was never implemented and left the contract: neither the
+	// algorithm nor an RSA key is valid.
 	@Test
 	void rsaIsNeitherASealAlgorithmNorAValidKey() throws Exception {
 		byte[] rsaKey = rsa().getPublic().getEncoded();
@@ -107,11 +107,9 @@ class CustomerPublicKeysTest {
 		return namedCurve("secp256r1");
 	}
 
-	// BouncyCastle explicitly, because SunEC cannot GENERATE these curves. It
-	// parses them happily -- a secp256k1 or brainpoolP256r1 SPKI comes back from
-	// SunEC's KeyFactory as an ECPublicKey with a 256-bit field, which is exactly
-	// why a field-size check accepted them and why the named-curve OID check is
-	// not redundant.
+	// BouncyCastle, because SunEC cannot GENERATE these curves. SunEC does parse
+	// them (a 256-bit field), which is why a field-size check accepted them and the
+	// named-curve OID check is not redundant.
 	private static KeyPair namedCurve(String curve) throws Exception {
 		KeyPairGenerator generator = KeyPairGenerator.getInstance("EC", new BouncyCastleProvider());
 		generator.initialize(new ECGenParameterSpec(curve));

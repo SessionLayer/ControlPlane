@@ -22,9 +22,9 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 /**
- * {@link AuditEventStore#recordAll} appends a run of the hash chain in one
- * lock, one head read and set-based inserts. It must be indistinguishable from
- * the same records written one {@code record()} at a time.
+ * recordAll appends a run of the hash chain under one lock with one head read
+ * and set-based inserts, and must be indistinguishable from writing the same
+ * records one record() at a time.
  */
 class AuditBatchAppendIT extends AbstractDataIT {
 

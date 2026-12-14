@@ -250,13 +250,12 @@ class ConcurrentSessionLimitIT extends AbstractMtlsIT {
 	}
 
 	// The Gateway re-Authorizes a live connection with the SAME session_id once
-	// decision_ttl elapses. Before the fix, the ssh_session write was a blind
-	// INSERT, so the second call's duplicate-key violation rolled back the whole
-	// allow tx and surfaced as a policy DENY - breaking every multiplexed channel
-	// (second shell, scp/sftp, ControlMaster reuse) past the TTL window. The
-	// re-auth must be ALLOWed, its decision must land in the ssh_session row (an
-	// UPDATE, not a second row), and its lease must refresh the SAME slot rather
-	// than acquiring a second one.
+	// decision_ttl elapses. A blind INSERT on ssh_session would hit a duplicate
+	// key, roll back the whole allow transaction and surface as a policy DENY,
+	// breaking every multiplexed channel (second shell, scp/sftp, ControlMaster
+	// reuse) past the TTL. The re-auth must be ALLOWed, its decision must land in
+	// the ssh_session row (an UPDATE, not a second row), and its lease must refresh
+	// the SAME slot.
 	@Test
 	void aReAuthorizeWithTheSameSessionIdIsAllowedAndRefreshesTheSameLease() {
 		String identity = "reauth-" + unique();

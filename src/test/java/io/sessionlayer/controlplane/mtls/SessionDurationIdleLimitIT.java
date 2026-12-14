@@ -160,7 +160,7 @@ class SessionDurationIdleLimitIT extends AbstractMtlsIT {
 		assertThat(signed.getGrantExpiryEpochSeconds()).isLessThan(signed.getSessionDeadlineEpochSeconds());
 	}
 
-	// W-40: the deadline is the first allow plus the resolved maximum, stored with
+	// The deadline is the first allow plus the resolved maximum, stored with
 	// the session and signed as field 18.
 	@Test
 	void theFirstAuthorizeAnchorsTheDeadlineAtSessionStart() {

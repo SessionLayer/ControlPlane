@@ -96,7 +96,6 @@ class WormTlsTrustTest {
 				.isInstanceOf(IllegalStateException.class).hasMessageContaining("contains no PEM certificate");
 	}
 
-	/** The exception, its causes, and what was suppressed along the way. */
 	private static Stream<Throwable> causes(Throwable failure) {
 		return Stream.iterate(failure, Objects::nonNull, Throwable::getCause)
 				.flatMap(t -> Stream.concat(Stream.of(t), Arrays.stream(t.getSuppressed())));

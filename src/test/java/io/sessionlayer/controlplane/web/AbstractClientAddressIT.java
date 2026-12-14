@@ -34,14 +34,13 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 /**
  * Over a real socket, because the TCP peer is the input under test and a mock
- * exchange has none. Every request comes from 127.0.0.1; whether that peer is a
- * trusted proxy is what the two subclasses vary.
- *
+ * exchange has none. Every request comes from 127.0.0.1; the two subclasses
+ * vary whether that peer is a trusted proxy.
  * <p>
- * The limits are tiny and their window is an hour. Not longer: the auth
- * maintenance prune (run at every context's startup, fire-and-forget, and
- * hourly) deletes any counter whose window started over an hour ago, so a
- * longer window's counter could vanish between two requests of a test.
+ * The limits are tiny with an hour-long window, and no longer: the hourly auth
+ * maintenance prune (also fired at every context's startup) deletes counters
+ * whose window started over an hour ago, so a longer window's counter could
+ * vanish between two requests of a test.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
 		"sessionlayer.mtls.server.port=0", "management.health.worm.enabled=false",
@@ -136,7 +135,6 @@ abstract class AbstractClientAddressIT extends AbstractAuthIT {
 		}).body(BodyInserters.fromFormData("user_code", userCode)).exchange();
 	}
 
-	/** Enters a user code; returns the IdP authorize URL and the binding cookie. */
 	SignIn enterCode(String userCode, String forwardedFor) {
 		EntityExchangeResult<Void> result = submitCode(userCode, forwardedFor, null).expectStatus()
 				.isEqualTo(HttpStatus.SEE_OTHER).expectBody().isEmpty();

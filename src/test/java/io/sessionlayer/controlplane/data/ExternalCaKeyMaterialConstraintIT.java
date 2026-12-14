@@ -10,11 +10,10 @@ import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.test.StepVerifier;
 
 /**
- * {@code key_location} ties {@code wrapped_key}/{@code iv}/
- * {@code kek_reference} together as one shape instead of three independent
- * CHECKs. Proves both shapes at the database itself - the app-level factories
- * ({@code CaKeyMaterial.create}/{@code .createExternal}) can only ever build a
- * valid one, so they cannot demonstrate that an invalid one is refused.
+ * key_location ties wrapped_key, iv and kek_reference together as one shape
+ * instead of three independent CHECKs. Proven at the database itself: the
+ * app-level factories (CaKeyMaterial.create and .createExternal) only build
+ * valid shapes, so they cannot show an invalid one is refused.
  */
 class ExternalCaKeyMaterialConstraintIT extends AbstractDataIT {
 

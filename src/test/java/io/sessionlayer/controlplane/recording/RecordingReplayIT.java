@@ -40,8 +40,8 @@ class RecordingReplayIT extends AbstractRecordingIT {
 	}
 
 	/**
-	 * W-27: a reader with recording:replay, not only audit:read, gets what it needs
-	 * to select the customer key and anchor a downloaded SLREC2 object.
+	 * A reader with recording:replay, not only audit:read, gets what it needs to
+	 * select the customer key and anchor a downloaded SLREC2 object.
 	 */
 	@Test
 	void getExposesTheAnchorsAReaderChecksAnObjectAgainst() {

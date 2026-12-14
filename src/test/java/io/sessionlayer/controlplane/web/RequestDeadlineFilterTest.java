@@ -28,7 +28,7 @@ class RequestDeadlineFilterTest {
 		assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.GATEWAY_TIMEOUT);
 	}
 
-	// W-30: the 504 reaches the client as an RFC 9457 problem, not an empty body.
+	// The 504 reaches the client as an RFC 9457 problem, not an empty body.
 	@Test
 	void theDeadline504IsAProblemDocumentBehindTheProblemFilter() {
 		RequestDeadlineProperties properties = new RequestDeadlineProperties();

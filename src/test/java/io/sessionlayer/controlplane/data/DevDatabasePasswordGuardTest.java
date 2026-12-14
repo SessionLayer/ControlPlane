@@ -34,7 +34,6 @@ class DevDatabasePasswordGuardTest {
 
 	private static final String REAL = "Zq8vT1mKp4Lr7Wx2";
 
-	/** The constants the guard compares with are the values this jar ships. */
 	@Test
 	void theGuardedValuesAreTheShippedDefaults() throws IOException {
 		Properties shipped = new Properties();
@@ -97,8 +96,8 @@ class DevDatabasePasswordGuardTest {
 	}
 
 	/**
-	 * The owner role can disable the audit trigger; its shipped password is refused
-	 * too.
+	 * The owner role can disable the audit trigger, so its shipped password is
+	 * refused too.
 	 */
 	@Test
 	void theOwnerRolesShippedPasswordIsRefused() {

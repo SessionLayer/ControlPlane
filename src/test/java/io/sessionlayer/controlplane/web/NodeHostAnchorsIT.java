@@ -112,10 +112,10 @@ class NodeHostAnchorsIT extends AbstractAuthIT {
 				// what the node reports.
 				assertThat(anchor).doesNotContainKey("fingerprint");
 			});
-			// A certificate-only node is anchored, so it is not the unusable one. Asserted
-			// as the exact value rather than "not unhealthy", which would also pass for
-			// healthy, unreachable, or any nonsense a bug produced: neither node here has
-			// a presence claim, so unknown is the one right answer.
+			// A certificate-only node is anchored, so not the unusable one. Asserted as the
+			// exact value, not "not unhealthy", which would also pass for healthy,
+			// unreachable or any bug's nonsense: neither node has a presence claim, so
+			// unknown is the one right answer.
 			assertThat(health(token, id)).isEqualTo("unknown");
 		}
 	}
@@ -138,10 +138,10 @@ class NodeHostAnchorsIT extends AbstractAuthIT {
 	}
 
 	// sshd generates an RSA host key by default and the admin guide names
-	// /etc/ssh/ssh_host_rsa_key.pub, so this is the line an operator is most likely
-	// to paste. The original key_type CHECK listed rsa-sha2-256/512 - signature
-	// algorithm names - and not ssh-rsa, so pasting it produced the same unhandled
-	// insert failure as the certificate path.
+	// /etc/ssh/ssh_host_rsa_key.pub, so this is the line an operator most likely
+	// pastes. The original key_type CHECK listed rsa-sha2-256/512 (signature
+	// algorithm names), not ssh-rsa, so it hit the same unhandled insert failure as
+	// the certificate path.
 	@Test
 	void anRsaHostKeyAndAnRsaCertificateAreBothStorable() {
 		String token = tokenWith("svc-anchor-rsa-" + unique(), PlatformPermissions.NODE_ENROLL);
@@ -159,10 +159,9 @@ class NodeHostAnchorsIT extends AbstractAuthIT {
 				.isOk();
 	}
 
-	// The line SHAPE is all badHostLine can check, so a well-formed line naming a
-	// type the schema does not accept reaches the insert. That used to surface as a
-	// 500 quoting the column and constraint; it is now the endpoint's own declared
-	// refusal, and no input to either route produces a 500.
+	// badHostLine only checks the line SHAPE, so a well-formed line naming a type
+	// the schema rejects reaches the insert. That must be the endpoint's own
+	// declared refusal, never a 500 quoting the column and constraint.
 	@Test
 	void anUnacceptableKeyTypeIsRefusedRatherThanFailingTheRequest() {
 		String token = tokenWith("svc-anchor-type-" + unique(), PlatformPermissions.NODE_ENROLL);

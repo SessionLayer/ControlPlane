@@ -18,10 +18,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Runs the vendored gRPC negotiation vectors
- * ({@code contracts/conformance/grpc-negotiation-vectors.json}) through this
- * repo's own negotiation code, so a drift between the Control Plane and the
- * contract every other component asserts fails here.
+ * Runs the vendored negotiation vectors
+ * (contracts/conformance/grpc-negotiation-vectors.json) through our own
+ * negotiation code, so drift from the shared contract fails here.
  */
 class GrpcNegotiationVectorsTest {
 

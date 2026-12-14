@@ -132,12 +132,11 @@ class CaStagedRotationSshdIT extends AbstractConfigApiIT {
 	}
 
 	/**
-	 * The host CA, as ProxyJump clients see it: an {@code ssh} client that trusts
-	 * the host CA only through {@code @cert-authority} lines taken from the export
-	 * verifies the host certificates the old and the new key sign, from the moment
-	 * it installs the export until the old key is drained. A Gateway presents a
-	 * host certificate the old key signed for up to the host-certificate lifetime,
-	 * which is why the drain waits that long.
+	 * The host CA as ProxyJump clients see it: an ssh client trusting the host CA
+	 * only through @cert-authority lines from the export verifies host certificates
+	 * signed by the old and the new key, from installing the export until the old
+	 * key is drained. A Gateway presents a host certificate the old key signed for
+	 * up to the host-certificate lifetime, which is why the drain waits that long.
 	 */
 	@Test
 	void aClientThatInstallsTheHostExportBeforeThePromoteVerifiesBothKeysUntilTheDrain() throws Exception {

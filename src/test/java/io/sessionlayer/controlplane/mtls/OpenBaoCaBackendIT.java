@@ -42,12 +42,12 @@ class OpenBaoCaBackendIT extends AbstractVaultCaBackendIT {
 	}
 
 	/**
-	 * The drift: one mount holds the session CA's issuer and the users' issuer, and
-	 * the users' role floats on the mount's default. The keys differ, so a key
-	 * comparison passes - but moving the default issuer onto the session issuer
-	 * makes the users' role sign with the key every node trusts, and the
-	 * certificate a plain user gets logs in to nodes directly. Every shape of that
-	 * configuration is refused, in both directions.
+	 * One mount holds the session CA's issuer and the users' issuer, and the users'
+	 * role floats on the mount's default. The keys differ, so a key comparison
+	 * passes, but moving the default issuer onto the session issuer makes the
+	 * users' role sign with the key every node trusts, so a plain user's
+	 * certificate logs in to nodes directly. Every shape of that configuration is
+	 * refused, in both directions.
 	 */
 	@Test
 	void aUserFacingCaThatCouldDriftOntoTheSessionKeyIsRefusedAtAdoptionAndRotation() {

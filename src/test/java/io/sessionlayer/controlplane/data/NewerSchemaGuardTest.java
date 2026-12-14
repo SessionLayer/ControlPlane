@@ -27,9 +27,9 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.support.SpringFactoriesLoader;
 
 /**
- * W-105 (NFR-7): which schema histories {@link NewerSchemaGuard} refuses, that
- * it refuses before Flyway migrates, and how the refusal reads.
- * {@link NewerSchemaRefusalIT} runs it against Postgres.
+ * NFR-7: which schema histories NewerSchemaGuard refuses, that it refuses
+ * before Flyway migrates, and how the refusal reads. NewerSchemaRefusalIT runs
+ * it against Postgres.
  */
 class NewerSchemaGuardTest {
 

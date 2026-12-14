@@ -353,12 +353,10 @@ class AuthorizeIT extends AbstractMtlsIT {
 		assertThat(response.getSessionToken()).isEmpty();
 	}
 
-	// A locked Gateway's still-valid client
-	// cert MUST be refused on Authorize too, not only at Sign. Before the fix the
-	// caller was used only for the audit name, so a locked Gateway stayed a full
-	// RBAC oracle and could consume break-glass tokens / flip JIT grants / write
-	// session rows with its un-expired cert (there is no CRL on the internal mTLS
-	// CA - the status lock IS the revocation).
+	// A locked Gateway's still-valid client cert MUST be refused on Authorize too,
+	// not only at Sign: otherwise it stays a full RBAC oracle that can consume
+	// break-glass tokens, flip JIT grants and write session rows (the internal mTLS
+	// CA has no CRL; the status lock IS the revocation).
 	@Test
 	void aLockedCallerGatewayIsRefusedOnAuthorizeWithNoStateChange() {
 		String identity = "alice-" + unique();

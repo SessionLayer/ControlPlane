@@ -26,8 +26,8 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * W-85: GET /v1/audit-chain/verification walks the chain on the Control Plane's
- * own encoding, for an unscoped audit reader only, and audits itself.
+ * GET /v1/audit-chain/verification walks the chain on the Control Plane's own
+ * encoding, for an unscoped audit reader only, and audits itself.
  *
  * <p>
  * The shared test database holds deliberately backdated rows from search tests,

@@ -19,13 +19,10 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-		// Ephemeral mTLS gRPC port: the full production boot (incl. the mTLS server) is
-		// exercised, but on an OS-assigned port so cached test contexts never clash on
-		// :9443. The WORM health contributor is disabled here (no store in this smoke
-		// context) so the root /actuator/health reflects the real Postgres wiring, not
-		// an
-		// (expected) unreachable store; the indicator's verdict is unit-tested
-		// (WormHealthIndicatorTest) and the readiness opt-in in WormReadinessIncludeIT.
+		// OS-assigned mTLS gRPC port, so cached contexts never clash on :9443. WORM
+		// health is off (no store in this context) so /actuator/health reflects
+		// Postgres, not an expected unreachable store; the indicator is unit-tested
+		// (WormHealthIndicatorTest), the readiness opt-in in WormReadinessIncludeIT.
 		properties = {"sessionlayer.mtls.server.port=0", "management.health.worm.enabled=false"})
 class ControlPlaneSmokeIT {
 
@@ -51,10 +48,8 @@ class ControlPlaneSmokeIT {
 	@Value("${local.server.port}")
 	private int port;
 
-	// Filtered from the Maven project version at package time. Asserting the
-	// endpoint against it, rather than against a literal, means a release bumps
-	// one number instead of two - and the release job is what checks that number
-	// against the tag being published.
+	// Filtered from the Maven version at package time, so a release bumps one
+	// number; the release job checks it against the tag.
 	@Value("${application.version}")
 	private String applicationVersion;
 

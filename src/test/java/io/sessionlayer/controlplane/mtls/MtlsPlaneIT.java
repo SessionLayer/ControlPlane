@@ -143,8 +143,7 @@ class MtlsPlaneIT extends AbstractMtlsIT {
 	@Test
 	void hungPeerIsBoundedByHandshakeTimeout() throws Exception {
 		// A peer that opens TCP but never completes the TLS handshake must be dropped
-		// by
-		// the server (never hangs a handshake). We wait comfortably longer than the
+		// by the server, never hang a handshake. Wait comfortably longer than the
 		// server's handshake timeout and require the connection to be closed.
 		try (Socket socket = new Socket()) {
 			socket.connect(new InetSocketAddress("localhost", grpcPort()), 2000);
@@ -162,12 +161,10 @@ class MtlsPlaneIT extends AbstractMtlsIT {
 
 	private void assertConnectionRefused(SslContext ssl) {
 		// Target an mTLS-required RPC (Renew): a bad client cert is refused either at
-		// the
-		// TLS layer (handshake fails -> UNAVAILABLE/INTERNAL/UNKNOWN) or, if the
-		// OPTIONAL
-		// toggle admits an unverified cert, by the interceptor's independent
-		// re-validation
-		// (-> UNAUTHENTICATED). Both are fail-closed; the RPC must never succeed.
+		// the TLS layer (handshake fails: UNAVAILABLE/INTERNAL/UNKNOWN) or, if the
+		// OPTIONAL toggle admits an unverified cert, by the interceptor's own
+		// re-validation (UNAUTHENTICATED). Both are fail-closed; the RPC must never
+		// succeed.
 		ManagedChannel channel = MtlsTestSupport.channel(grpcPort(), ssl);
 		try {
 			StatusRuntimeException error = catchThrowableOfType(StatusRuntimeException.class,

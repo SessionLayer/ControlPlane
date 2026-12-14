@@ -264,7 +264,7 @@ class RecordingIT extends AbstractMtlsIT {
 		assertThat(ref.hashChainHead()).isEqualTo(head);
 		assertThat(ref.contentDigest()).isEqualTo(digest);
 		assertThat(ref.sizeBytes()).isEqualTo(4096L);
-		// W-27: stamped at BeginRecording - the SLREC2 kid of the key handed out,
+		// Stamped at BeginRecording - the SLREC2 kid of the key handed out,
 		// which for a canonical key is the SHA-256 of its encoding.
 		assertThat(ref.containerFormat()).isEqualTo("slrec2");
 		assertThat(ref.kid()).isEqualTo(java.util.HexFormat.of()
@@ -283,9 +283,9 @@ class RecordingIT extends AbstractMtlsIT {
 		assertThat(finalized.detail().has("tunnel_audit_omitted")).isFalse();
 	}
 
-	// W-44: a busy SFTP session's finalize used to exceed the 64 KiB inbound cap,
-	// so the gRPC layer refused it before the CP ever saw it and the recording
-	// stayed non-terminal with no file-transfer audit at all.
+	// A busy SFTP session's finalize must fit the 64 KiB inbound cap: over it, the
+	// gRPC layer refused the call before the CP saw it, leaving the recording
+	// non-terminal with no file-transfer audit.
 	@Test
 	void aFinalizeWithAThousandFileTransfersFitsAndRecordsWhatTheGatewayLeftOut() {
 		configureCustomerKey("kms://customer-1", "governance");
@@ -461,18 +461,17 @@ class RecordingIT extends AbstractMtlsIT {
 		RecordingRef ref = recordings.findBySessionId(sessionId).block();
 		assertThat(ref.objectVersionId()).isEqualTo("ver-abc-123");
 
-		// A same-status re-finalize with an EVIL version id is an idempotent no-op -
-		// the
-		// pinned version does not move (belt; the DB write-once trigger is the
-		// suspenders).
+		// A same-status re-finalize with an EVIL version id is an idempotent no-op: the
+		// pinned version does not move (the DB write-once trigger is the second line of
+		// defence).
 		finalizeRecording(gateway, FinalizeRecordingRequest.newBuilder().setRecordingId(begin.getRecordingId())
 				.setStatus(RecordingStatus.RECORDING_STATUS_FINALIZED).setObjectVersionId("ver-EVIL-999").build());
 		assertThat(recordings.findBySessionId(sessionId).block().objectVersionId()).isEqualTo("ver-abc-123");
 	}
 
-	// A finalized recording is terminal - RequestUpload is refused so a
-	// compromised/buggy Gateway can't shadow the WORM-locked object with a later
-	// version to the same key.
+	// A finalized recording is terminal: RequestUpload is refused so a compromised
+	// or buggy Gateway cannot shadow the WORM-locked object with a later version at
+	// the same key.
 	@Test
 	void requestUploadAfterFinalizeIsRefused() {
 		configureCustomerKey("kms://customer-1", "governance");
@@ -664,10 +663,9 @@ class RecordingIT extends AbstractMtlsIT {
 		return HttpClient.newHttpClient().send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
 	}
 
-	// The JDK HttpClient manages host/content-length itself (they are restricted);
-	// the
-	// signed host equals the URL host, so letting the client set it keeps the
-	// signature.
+	// The JDK HttpClient manages host and content-length itself (restricted
+	// headers); the signed host equals the URL host, so letting the client set it
+	// keeps the signature.
 	private static boolean isRestricted(String header) {
 		return header.equalsIgnoreCase("host") || header.equalsIgnoreCase("content-length");
 	}

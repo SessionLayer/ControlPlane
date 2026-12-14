@@ -54,12 +54,9 @@ class AuditSearchWindowIT extends AbstractConfigApiIT {
 		String token = tokenWith("svc-window-toowide-" + UUID.randomUUID(), PlatformPermissions.AUDIT_READ);
 		OffsetDateTime from = OffsetDateTime.ofInstant(Instant.now().minus(Duration.ofHours(3)), ZoneOffset.UTC);
 		OffsetDateTime to = OffsetDateTime.ofInstant(Instant.now(), ZoneOffset.UTC);
-		// Span 3h > max (2h) -> rejected before any DB access. 422 (VALIDATION), not
-		// 400:
-		// the request is well-formed but violates a semantic bound - matching the
-		// repo's
-		// convention (malformed=400, semantic pre-commit rejection=422; see
-		// ApiProblemType).
+		// Span 3h > max (2h) is rejected before any DB access, as 422 (VALIDATION)
+		// rather than 400: the request is well-formed but violates a semantic bound
+		// (malformed=400, semantic pre-commit rejection=422; see ApiProblemType).
 		client.get()
 				.uri(uri -> uri.path("/v1/audit-events").queryParam("from", from.toString())
 						.queryParam("to", to.toString()).build())

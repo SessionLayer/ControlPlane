@@ -160,10 +160,8 @@ class AuditEventSearchIT extends AbstractConfigApiIT {
 	void degenerateScopeMatchesNothingAndSearchAndGetAgree() {
 		// A present-but-degenerate scope facet ({"node_labels":{}}) constrains nothing,
 		// so it must cover NOTHING (fail closed). The search predicate (AuditSearchSql)
-		// and the single-event scope check (PlatformScopes.covers via
-		// AuditScopeMatcher)
-		// MUST agree - else a scoped auditor reads via GET /{id} an event the search
-		// hid.
+		// and the single-event check (PlatformScopes.covers via AuditScopeMatcher) must
+		// agree, else a scoped auditor reads via GET /{id} an event the search hid.
 		UUID run = UUID.randomUUID();
 		String tag = run.toString().substring(0, 8);
 		AuditEvent event = seed("u-" + tag, null, "scope.degenerate", "success", run, null, null, null, null, null,

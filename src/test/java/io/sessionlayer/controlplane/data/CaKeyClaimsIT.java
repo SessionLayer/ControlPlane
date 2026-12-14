@@ -15,11 +15,10 @@ import reactor.test.StepVerifier;
 import reactor.util.function.Tuple2;
 
 /**
- * {@code runtime.ca_key_claim} on a real Postgres: the first kind to claim a CA
- * key or key container owns it for good, a concurrent claim for another kind
- * waits for the first transaction and then loses to it, a rolled-back claim
- * leaves nothing behind, and no role - not even the owner - can update, delete
- * or truncate a claim.
+ * runtime.ca_key_claim on a real Postgres: the first kind to claim a CA key or
+ * container owns it for good; a concurrent claim for another kind waits for the
+ * first transaction, then loses; a rolled-back claim leaves nothing; no role,
+ * not even the owner, can update, delete or truncate a claim.
  */
 class CaKeyClaimsIT extends AbstractDataIT {
 

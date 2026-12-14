@@ -492,7 +492,7 @@ class AutoPinIT extends AbstractMtlsIT {
 		assertThat(tokenRows(login.token())).isZero();
 	}
 
-	// Guard 4 with W-132: the token is bound to, and the pin stored under, the
+	// Guard 4: the token is bound to, and the pin stored under, the
 	// spelling Authorize canonicalizes to, whatever case the Gateway sent.
 	@Test
 	void theTokenAndThePinCarryTheCanonicalIdentity() {
@@ -513,7 +513,7 @@ class AutoPinIT extends AbstractMtlsIT {
 
 	// Bulk revocation and back-channel logout find pins by the canonical identity,
 	// so an auto pin made from a mixed-case login answers to any case of the email.
-	// DELETE /v1/pins?identity= (W-38) revokes through revokeForIdentity too.
+	// DELETE /v1/pins?identity= revokes through revokeForIdentity too.
 	@Test
 	void anAutoPinIsRevokedByAnyCaseOfItsEmail() {
 		String typed = "Revoke.Me-" + unique() + "@Corp.Example";

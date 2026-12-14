@@ -51,12 +51,12 @@ import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * W-95: {@code SignGatewayHostCertificate} signs the OUTER host certificate a
- * Gateway presents on the ProxyJump path only against a hop decision - an
- * {@code Authorize} with purpose {@code PROXY_JUMP_HOP} - that the same Gateway
- * obtained moments before, once, and only for the node's registered name and
- * the configured aliases of it. A hop decision is a signed context that opens
- * nothing: no session row, no lease, no tokens.
+ * SignGatewayHostCertificate signs the OUTER host certificate a Gateway
+ * presents on the ProxyJump path only against a hop decision (an Authorize with
+ * purpose PROXY_JUMP_HOP) that the same Gateway obtained moments before, once,
+ * and only for the node's registered name and its configured aliases. A hop
+ * decision is a signed context that opens nothing: no session row, no lease, no
+ * tokens.
  */
 class GatewayHostCertificateIT extends AbstractMtlsIT {
 

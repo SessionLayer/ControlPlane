@@ -70,8 +70,8 @@ class WriterRoleIT extends AbstractDataIT {
 	}
 
 	/**
-	 * W-85: a verification anchors on the newest audit.prune row, so the runtime
-	 * role must not be able to forge one that explains a cut someone else made.
+	 * A verification anchors on the newest audit.prune row, so the runtime role
+	 * must not be able to forge one that explains a cut someone else made.
 	 */
 	@Test
 	void cannotForgeAnAuditPruneRow() {

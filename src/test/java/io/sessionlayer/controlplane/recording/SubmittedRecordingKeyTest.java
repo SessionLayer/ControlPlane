@@ -11,10 +11,9 @@ import org.junit.jupiter.api.Test;
 class SubmittedRecordingKeyTest {
 
 	/**
-	 * The direction nobody wrote. Every other assertion here checks that private
-	 * key material is refused, and a detector that fires on everything passes all
-	 * of them - so the suite could not distinguish a strict guard from a broken
-	 * one.
+	 * The direction nobody wrote: every other assertion checks that private key
+	 * material is refused, and a detector that fires on everything passes all of
+	 * them, so the suite could not tell a strict guard from a broken one.
 	 */
 	@Test
 	void aRealPublicKeyIsNotPrivateKeyMaterial() throws Exception {

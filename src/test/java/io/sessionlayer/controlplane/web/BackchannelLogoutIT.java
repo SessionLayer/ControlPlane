@@ -120,10 +120,10 @@ class BackchannelLogoutIT extends AbstractAuthIT {
 	}
 
 	/**
-	 * §2.8: the response SHOULD carry {@code Cache-Control: no-store}, so that no
-	 * cached answer stands in for a later logout. The security headers supply it on
-	 * every answer; an acceptance and a refusal are both checked so that it is not
-	 * lost if those headers are ever customized.
+	 * §2.8: the response SHOULD carry Cache-Control: no-store, so no cached answer
+	 * stands in for a later logout. The security headers supply it on every answer;
+	 * an acceptance and a refusal are both checked in case those headers are ever
+	 * customized.
 	 */
 	@Test
 	void everyAnswerIsMarkedNoStore() {
@@ -158,8 +158,8 @@ class BackchannelLogoutIT extends AbstractAuthIT {
 	}
 
 	/**
-	 * However the token is malformed (rc.1 answered two of these shapes 500), the
-	 * refusal is the same 400 problem marked no-store, and nothing is revoked.
+	 * However the token is malformed, the refusal is the same 400 problem marked
+	 * no-store, and nothing is revoked.
 	 */
 	@ParameterizedTest
 	@MethodSource("io.sessionlayer.controlplane.web.MalformedLogoutTokens#all")
