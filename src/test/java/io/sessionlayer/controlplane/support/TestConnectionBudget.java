@@ -11,7 +11,6 @@ package io.sessionlayer.controlplane.support;
  */
 public final class TestConnectionBudget {
 
-	/** The container's {@code max_connections}. */
 	public static final int MAX_CONNECTIONS = 500;
 
 	/** Postgres's default {@code superuser_reserved_connections}. */

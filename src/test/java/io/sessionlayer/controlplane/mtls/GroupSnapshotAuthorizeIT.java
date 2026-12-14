@@ -89,13 +89,11 @@ import tools.jackson.databind.node.ObjectNode;
  * IdP groups on real SSH logins: OuterLegAuth resolves the identity, Authorize
  * decides, and nothing carries a group list in. Membership comes only from the
  * CP's snapshot, captured at the OIDC sign-ins the CP sees.
- *
  * <p>
- * Every group-targeted rule, policy and lock this class creates is scoped to
- * its own node labels where it can be, and removed after each test where it
- * cannot: under the deny stale policy a leftover group lock or limit would
- * apply to every identity other ITs in this database authorize without a
- * snapshot.
+ * Every group-targeted rule, policy and lock is scoped to the class's own node
+ * labels where possible and removed after each test where not: under the deny
+ * stale policy a leftover group lock or limit would apply to every identity
+ * other ITs authorize without a snapshot.
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
@@ -590,8 +588,6 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 				.doesNotContainKey("group_membership_unknown_ignored");
 	}
 
-	// The snapshot itself.
-
 	@Test
 	void capturesAreMonotonicAndAudited() {
 		String identity = identity("mono");
@@ -625,8 +621,6 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 		assertThat(snapshots.membership(person, Instant.now()).block().status())
 				.isEqualTo(GroupMembership.Status.MISSING);
 	}
-
-	// The lock feed.
 
 	@Test
 	void aGroupLockOnTheFeedNamesTheLiveSessionsItCovers() {
@@ -758,8 +752,6 @@ class GroupSnapshotAuthorizeIT extends AbstractMtlsIT {
 			assertThat(added.getTarget().getIdentitiesList()).contains(standingOnly, knownMember).doesNotContain(mixed);
 		}
 	}
-
-	// Fixtures.
 
 	/** One node with its own label, so rules scoped to it touch no other test. */
 	private record Scope(String nodeName, String labelValue) {

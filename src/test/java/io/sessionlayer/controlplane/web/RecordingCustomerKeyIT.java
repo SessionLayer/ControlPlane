@@ -289,12 +289,11 @@ class RecordingCustomerKeyIT extends AbstractConfigApiIT {
 	}
 
 	/**
-	 * {@code keyRef} points at where the customer's recording PRIVATE key is held,
-	 * which is the same shape of value {@code kek_reference} is excluded outright
-	 * to avoid disclosing - and this one names a key held outside the platform,
-	 * where our controls do not reach. So it is projected only to the permission
-	 * that manages the key. Everything an operator needs to confirm a provisioning
-	 * stays at {@code rbac:read}.
+	 * keyRef points at where the customer's recording PRIVATE key is held, the same
+	 * kind of value kek_reference is excluded outright to avoid disclosing, and
+	 * names a key held outside the platform where our controls do not reach. So it
+	 * is projected only to the permission that manages the key; everything needed
+	 * to confirm a provisioning stays at rbac:read.
 	 */
 	@Test
 	void theKeyReferenceIsHiddenFromAReaderWhoCannotManageTheKey() throws Exception {

@@ -55,9 +55,6 @@ public final class MtlsTestSupport {
 	private MtlsTestSupport() {
 	}
 
-	/**
-	 * Gives every unary call without a deadline of its own {@link #CALL_DEADLINE}.
-	 */
 	public static ClientInterceptor callDeadlines() {
 		return CALL_DEADLINES;
 	}

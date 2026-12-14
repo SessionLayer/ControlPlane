@@ -89,11 +89,10 @@ class BasicEscapeHatchBootstrapIT extends AbstractAuthIT {
 	}
 
 	/**
-	 * The two writes a first install cannot complete without: the operator settings
-	 * and the customer recording key, which strict recording refuses every session
-	 * without. They sit on different permissions, and the recording key's is new,
-	 * so this is where a vocabulary that did not reach the seeded role would show
-	 * up as a 403 at the worst moment.
+	 * The two writes a first install cannot complete without: operator settings and
+	 * the customer recording key (strict recording refuses every session without
+	 * it). They sit on different permissions, and the recording key's is new, so a
+	 * vocabulary that did not reach the seeded role would show here as a 403.
 	 */
 	@Test
 	void theBoundBasicSubjectCanCompleteTheInstallWrites() {

@@ -114,7 +114,6 @@ public final class VaultDevServer {
 		}
 	}
 
-	/** Mounts an SSH engine with a freshly generated CA of the given shape. */
 	public String mountSshCa(String prefix, String keyType, int keyBits) {
 		String mount = mountSsh(prefix);
 		generateCa(mount, keyType, keyBits);

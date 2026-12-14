@@ -28,9 +28,9 @@ class MachineTokenSignerTest {
 	}
 
 	/**
-	 * The defect this replaces: the key was generated per process, so a token
-	 * minted by one replica failed on the next. Two signers here stand for two
-	 * replicas, and for the same replica before and after a restart.
+	 * The key was generated per process, so a token minted by one replica failed on
+	 * the next. Two signers stand for two replicas, and for one replica across a
+	 * restart.
 	 */
 	@Test
 	void aSecondReplicaVerifiesTheFirstReplicasToken() throws Exception {

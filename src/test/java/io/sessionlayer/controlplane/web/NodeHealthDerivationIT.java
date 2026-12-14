@@ -92,12 +92,11 @@ class NodeHealthDerivationIT extends AbstractAuthIT {
 				.doesNotExist();
 
 		// Unusable outranks unreachable: a fresh owner does not make an anchorless node
-		// connectable. But the owner is still REPORTED, because the two fields answer
-		// different questions and routing attaches that same owner with no anchor
-		// precondition - an API that said nobody owned the node would contradict the
-		// Gateway the session is actually routed to. `unhealthy` with an owner is also
-		// the most useful thing an operator can be told here: the Agent is connected,
-		// and nobody ever anchored the node.
+		// connectable. The owner is still REPORTED, because the fields answer different
+		// questions and routing attaches the same owner with no anchor precondition; an
+		// API saying nobody owned the node would contradict the Gateway the session is
+		// routed to. It is also the most useful thing to tell an operator: the Agent is
+		// connected and nobody anchored the node.
 		String owner = "gw-anchorless-" + unique();
 		claim(node.id(), owner, Instant.now());
 		getNode(token, node.id()).jsonPath("$.health").isEqualTo("unhealthy").jsonPath("$.owningGateway")

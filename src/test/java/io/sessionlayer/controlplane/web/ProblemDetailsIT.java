@@ -11,10 +11,10 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
 /**
- * W-30: every error the REST API returns is an RFC 9457 problem document,
- * whichever layer produced it - the security chain, a controller's bare status,
- * a controller advice, or the framework itself - with {@code about:blank} for
- * the generic statuses and the catalogued types for the two kinds of 422.
+ * Every error the REST API returns is an RFC 9457 problem document, whichever
+ * layer produced it - the security chain, a controller's bare status, a
+ * controller advice, or the framework itself - with {@code about:blank} for the
+ * generic statuses and the catalogued types for the two kinds of 422.
  */
 class ProblemDetailsIT extends AbstractConfigApiIT {
 

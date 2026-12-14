@@ -12,16 +12,14 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
- * A JDK HTTP client exchange bounded from the request to the last byte of the
- * response, for the fixtures that talk to the Vault and OpenBao dev servers.
- *
+ * A JDK HTTP exchange bounded from the request to the last byte of the
+ * response, for the Vault and OpenBao dev-server fixtures.
  * <p>
- * {@link HttpRequest#timeout} stops counting once the response headers arrive,
- * so a server that sends headers and then never finishes the body holds
- * {@link HttpClient#send} forever - and a test thread waiting on it hangs the
- * whole integration-test run instead of failing. Here the complete response is
- * awaited for at most the bound, and the exchange is cancelled after it, which
- * closes the connection.
+ * HttpRequest#timeout stops counting once the response headers arrive, so a
+ * server that sends headers and never finishes the body would hold
+ * HttpClient#send forever and hang the whole integration run. Here the complete
+ * response is awaited for at most the bound, then the exchange is cancelled,
+ * which closes the connection.
  */
 final class BoundedHttp {
 
@@ -29,10 +27,8 @@ final class BoundedHttp {
 	}
 
 	/**
-	 * Sends {@code request} and waits at most {@code bound} for the whole response.
-	 *
-	 * @throws HttpTimeoutException
-	 *             the response was not complete within {@code bound}
+	 * Sends the request and waits at most bound for the whole response; throws
+	 * HttpTimeoutException if it is not complete by then.
 	 */
 	static <T> HttpResponse<T> send(HttpClient http, HttpRequest request, HttpResponse.BodyHandler<T> body,
 			Duration bound) throws IOException, InterruptedException {

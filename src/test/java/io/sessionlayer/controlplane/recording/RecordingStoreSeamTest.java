@@ -142,10 +142,9 @@ class RecordingStoreSeamTest {
 		assertThat(presigned.url()).isEqualTo(InMemoryRecordingStore.BASE_URL + objectKey + "?versionId=" + versionId);
 	}
 
-	// The replay scope's time facet is evaluated against the SESSION's time (which
-	// recordings), not the wall-clock at request time - matching audit-search's
-	// occurred_at, so an incident-window-scoped auditor can't replay an
-	// out-of-window session during the window.
+	// The replay scope's time facet uses the SESSION's time, not wall-clock at
+	// request time, matching audit-search's occurred_at: an incident-window-scoped
+	// auditor cannot replay an out-of-window session during the window.
 	@Test
 	void replayScopeTimeIsTheSessionTimeNotWallClock() {
 		UUID id = UUID.randomUUID();
@@ -169,9 +168,9 @@ class RecordingStoreSeamTest {
 		assertThat(scope.getValue().at()).isEqualTo(sessionStart);
 	}
 
-	// A FAILED object delete must NOT report a false erasure - the claim is
-	// rolled back (so the row is re-pruned) and the failure is audited, and the
-	// error surfaces (never a false 204).
+	// A FAILED object delete must not report a false erasure: the claim is rolled
+	// back (the row is re-pruned), the failure is audited and the error surfaces,
+	// never a false 204.
 	@Test
 	void aFailedObjectDeleteRollsBackTheClaimAndAuditsTheFailure() {
 		UUID id = UUID.randomUUID();
@@ -300,10 +299,9 @@ class RecordingStoreSeamTest {
 
 	@Test
 	void cpConfigHoldsOnlyTheCustomerPublicKeyNoPrivateKey() {
-		// The CP CANNOT decrypt a recording: operator_settings carries only the
-		// customer
-		// PUBLIC key (DER SPKI); there is no private-/secret-key field anywhere in the
-		// config surface, so the replay/export URLs can only ever point at ciphertext.
+		// The CP cannot decrypt a recording: operator_settings carries only the
+		// customer PUBLIC key (DER SPKI) and no private or secret key field exists in
+		// the config surface, so replay/export URLs only ever point at ciphertext.
 		List<String> components = java.util.Arrays.stream(OperatorSettings.class.getRecordComponents())
 				.map(java.lang.reflect.RecordComponent::getName).toList();
 		assertThat(components).contains("recordingCustomerPublicKey");

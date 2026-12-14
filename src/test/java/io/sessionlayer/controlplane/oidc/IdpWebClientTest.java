@@ -167,7 +167,6 @@ class IdpWebClientTest {
 				.satisfies(e -> assertThat(causes(e)).anyMatch(SSLHandshakeException.class::isInstance));
 	}
 
-	/** The exception, its causes, and what was suppressed along the way. */
 	private static Stream<Throwable> causes(Throwable failure) {
 		return Stream.iterate(failure, Objects::nonNull, Throwable::getCause)
 				.flatMap(t -> Stream.concat(Stream.of(t), Arrays.stream(t.getSuppressed())));

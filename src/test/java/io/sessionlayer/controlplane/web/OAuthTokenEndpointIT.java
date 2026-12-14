@@ -155,7 +155,7 @@ class OAuthTokenEndpointIT extends AbstractConfigApiIT {
 				.jsonPath("$.response_types_supported").doesNotExist();
 	}
 
-	// W-37: the credential list shows expiry and the rotation signal, never a
+	// The credential list shows expiry and the rotation signal, never a
 	// secret.
 	@Test
 	void credentialsAreListedWithTheirExpiryAndNeverTheirSecret() {

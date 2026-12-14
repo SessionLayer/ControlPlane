@@ -21,15 +21,13 @@ import java.util.concurrent.Executors;
 
 /**
  * The address the Control Plane is given for Vault in the integration tests: a
- * TLS-terminating forwarder in front of the dev server, which serves plain
- * HTTP. It records every request the Control Plane makes (so a test can prove
- * which endpoints are - and are not - ever called) and can stop answering, to
- * stand in for a Vault that hangs or drops connections.
- *
+ * TLS-terminating forwarder in front of the plain-HTTP dev server. It records
+ * every request (so a test can prove which endpoints are never called) and can
+ * stop answering, standing in for a Vault that hangs or drops connections.
  * <p>
- * Its certificate is generated at run time and handed to the Control Plane as
- * {@code sessionlayer.ca.vault.tls.ca-file}, so the backend runs over HTTPS
- * with a configured CA bundle exactly as in production.
+ * Its certificate is generated at run time and handed over as
+ * sessionlayer.ca.vault.tls.ca-file, so the backend runs over HTTPS with a
+ * configured CA bundle as in production.
  */
 public final class RecordingVaultProxy implements AutoCloseable {
 

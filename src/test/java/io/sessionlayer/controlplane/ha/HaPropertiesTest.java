@@ -10,11 +10,10 @@ import org.springframework.boot.context.properties.source.ConfigurationPropertyS
 import org.springframework.mock.env.MockEnvironment;
 
 /**
- * {@link HaProperties} binding. The default staleness is the load-bearing value
- * (both the Presence claim/standby decision and the Authorize routing gate key
- * off it), and the relaxed-binding path
- * {@code sessionlayer.ha.presence-staleness} must resolve - a wrong prefix/name
- * would silently fall back to the default.
+ * The default staleness is load-bearing (the Presence claim/standby decision
+ * and the Authorize routing gate both key off it), and the relaxed-binding path
+ * sessionlayer.ha.presence-staleness must resolve: a wrong prefix would
+ * silently fall back to the default.
  */
 class HaPropertiesTest {
 

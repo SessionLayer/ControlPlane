@@ -3,23 +3,20 @@ package io.sessionlayer.controlplane.support;
 import org.testcontainers.utility.DockerImageName;
 
 /**
- * Every container image the integration tests pull, pinned by digest. A tag can
- * be re-pushed and a repository can disappear outright; a digest either
- * resolves to the bytes these tests were written against or fails loudly.
- *
+ * Every container image the integration tests pull, pinned by digest: a tag can
+ * be re-pushed and a repository can disappear, while a digest resolves to the
+ * same bytes or fails loudly.
  * <p>
- * Each image is pulled from the project's mirror,
- * {@code ghcr.io/sessionlayer/mirror}, which holds a copy of every upstream
- * image at its upstream digest (Gateway's {@code .github/mirror-images.txt}
- * lists them), so an upstream deletion or rate limit cannot break the tests. To
- * move a pin, add the new digest there first.
- *
+ * Images come from the project's mirror, ghcr.io/sessionlayer/mirror, which
+ * holds each upstream image at its upstream digest (Gateway's
+ * .github/mirror-images.txt lists them), so an upstream deletion or rate limit
+ * cannot break the tests. To move a pin, add the new digest there first.
  * <p>
  * Testcontainers rejects a reference carrying both a tag and a digest, so each
- * constant is {@code ghcr.io/sessionlayer/mirror@digest}, with the upstream tag
- * it was resolved from and the mirror's tag for it noted beside it. Each digest
- * is the multi-platform index, not one platform's manifest. The sshd test node
- * is built from a Dockerfile and pins its own base image there.
+ * constant is ghcr.io/sessionlayer/mirror@digest, with the upstream tag and the
+ * mirror's tag noted beside it. Each digest is the multi-platform index, not
+ * one platform's manifest. The sshd test node is built from a Dockerfile and
+ * pins its own base image there.
  */
 public final class TestImages {
 

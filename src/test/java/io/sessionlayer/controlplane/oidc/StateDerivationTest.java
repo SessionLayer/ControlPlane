@@ -17,10 +17,9 @@ class StateDerivationTest {
 	private static final String STATE = "state-from-replica-a";
 
 	/**
-	 * The defect this replaces: unset, the key was random per process, so the
-	 * replica completing a sign-in derived a different verifier and nonce than the
-	 * replica that began it. Two instances here stand for two replicas, and for one
-	 * replica either side of a restart.
+	 * Unset, the key was random per process, so the replica completing a sign-in
+	 * derived a different verifier and nonce than the one that began it. Two
+	 * instances stand for two replicas, and for one replica across a restart.
 	 */
 	@Test
 	void twoReplicasSharingAKekDeriveTheSameVerifierAndNonce() {

@@ -119,7 +119,7 @@ class AuditPartitioningIT extends AbstractDataIT {
 	}
 
 	/**
-	 * W-85: the prune never reaches inside the configured audit retention window,
+	 * The prune never reaches inside the configured audit retention window,
 	 * whatever cutoff the caller passes.
 	 */
 	@Test

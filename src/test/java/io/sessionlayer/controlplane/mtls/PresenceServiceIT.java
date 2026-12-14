@@ -313,9 +313,7 @@ class PresenceServiceIT extends AbstractMtlsIT {
 	}
 
 	// Health is layered: an anchorless node is unusable whatever presence says, so
-	// a
-	// test about presence has to give the node the enrollment anchor a registered
-	// one
+	// a presence test has to give the node the enrollment anchor a registered one
 	// would have.
 	private Node seedAnchoredAgentNode() {
 		Node node = seedAgentNode();

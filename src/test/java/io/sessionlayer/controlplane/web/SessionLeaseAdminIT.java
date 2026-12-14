@@ -209,13 +209,12 @@ class SessionLeaseAdminIT extends AbstractConfigApiIT {
 		seed(identity, Instant.now().plus(Duration.ofHours(1)), null);
 
 		String writer = tokenWith("svc-lease-nobulk-" + UUID.randomUUID(), PlatformPermissions.LOCK_WRITE);
-		// The router answers 405, not 404, because the path matches the single-lease
-		// GET template with the id reading as "release". That is the correct answer and
-		// discloses nothing a reader of the contract does not already have: it says
-		// /v1/session-leases/{id} exists, which is published, and NOT that a
-		// collection-level release exists. The invariant under test is that no bulk
-		// form succeeds and nothing is released by attempting one, so assert that
-		// rather than a status code whose value is an artefact of route matching.
+		// 405, not 404: the path matches the single-lease GET template with the id
+		// reading as "release". That discloses nothing the contract does not publish
+		// (that /v1/session-leases/{id} exists, not that a collection-level release
+		// does). The invariant is that no bulk form succeeds and nothing is released by
+		// attempting one, so assert that rather than a status code that is an artefact
+		// of route matching.
 		client.post().uri("/v1/session-leases/release").header("Authorization", "Bearer " + writer)
 				.contentType(MediaType.APPLICATION_JSON).bodyValue("{\"reason\":\"bulk\"}").exchange().expectStatus()
 				.is4xxClientError();

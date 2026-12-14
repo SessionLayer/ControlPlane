@@ -140,20 +140,16 @@ class CaPublicKeyExportIT extends AbstractConfigApiIT {
 	}
 
 	/**
-	 * The export takes its key type from {@code ca_key_material.key_type}, which
-	 * sits alongside the write-once bytes it describes, and never from
-	 * {@code ca_config.algorithm}, which {@code PUT /v1/cas/{id}} rewrites in place
-	 * without re-keying. So the two CAN diverge, and when they do the export must
-	 * follow the key rather than the label - labelling P-256 bytes with a later
-	 * {@code nistp521} emits a well-formed authorized-key line for a key that does
-	 * not exist, which every node then rejects at session time with nothing
-	 * pointing back here.
-	 *
+	 * The export takes its key type from ca_key_material.key_type, next to the
+	 * write-once bytes it describes, never from ca_config.algorithm, which PUT
+	 * /v1/cas/{id} rewrites in place without re-keying. The two CAN diverge, and
+	 * the export must follow the key: labelling P-256 bytes with a later nistp521
+	 * would emit a well-formed authorized-key line for a key that does not exist,
+	 * which every node rejects at session time with nothing pointing back here.
 	 * <p>
-	 * The assertion is INVARIANCE rather than a rejection: divergence is
-	 * structurally unexpressible in the response because {@code c.algorithm} is not
-	 * in the projection at all, so there is nothing to refuse. This is the test
-	 * that fails if anyone re-adds that column.
+	 * The assertion is INVARIANCE, not a rejection: divergence is unexpressible
+	 * because c.algorithm is not in the projection at all. This test fails if
+	 * anyone re-adds that column.
 	 */
 	@Test
 	void theExportFollowsTheStoredKeyWhenTheConfigAlgorithmDivergesFromIt() {

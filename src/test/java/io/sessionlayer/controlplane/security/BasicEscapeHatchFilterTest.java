@@ -29,21 +29,14 @@ import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilterChain;
 
 /**
- * The Basic escape hatch is <b>deny-only</b>: every refusal continues the chain
- * <em>unauthenticated</em> rather than answering 401, so the only honest
- * assertion for a refusal is that no {@link RestAuthenticationToken} reached
- * the security context - a status assertion here would pass without proving
- * anything.
- *
+ * The Basic escape hatch is deny-only: every refusal continues the chain
+ * unauthenticated rather than answering 401, so the only honest assertion for a
+ * refusal is that no RestAuthenticationToken reached the security context.
  * <p>
- * Non-vacuity is structural: the same capture that must stay empty on every
- * refusal is the one {@link #correctCredentialsFromAnAllowedSourceAuthenticate}
- * requires to be populated, so a broken capture cannot make this file silently
- * green.
- *
- * <p>
- * The end-to-end grant is covered by {@code BasicEscapeHatchBootstrapIT}; this
- * is the refusal matrix.
+ * Non-vacuity is structural: the capture that must stay empty on every refusal
+ * is the one correctCredentialsFromAnAllowedSourceAuthenticate requires
+ * populated. The end-to-end grant is BasicEscapeHatchBootstrapIT; this is the
+ * refusal matrix.
  */
 class BasicEscapeHatchFilterTest {
 
@@ -53,8 +46,8 @@ class BasicEscapeHatchFilterTest {
 	private static final ClientAddressResolver NO_TRUSTED_PROXIES = new ClientAddressResolver(List.of());
 	private static final ClientAddressResolver PROXY_203 = new ClientAddressResolver(List.of("203.0.113.9/32"));
 
-	// Cost 4 (bcrypt's minimum) only to keep the matrix cheap - the property under
-	// test is which comparisons run, never the work factor.
+	// Cost 4 (bcrypt's minimum) keeps the matrix cheap; the work factor is not what
+	// is under test.
 	private static final PasswordEncoder ENCODER = new BCryptPasswordEncoder(4);
 	private static final String PASSWORD_HASH = ENCODER.encode(PASSWORD);
 
@@ -70,9 +63,9 @@ class BasicEscapeHatchFilterTest {
 		assertThat(outcome.authentication().getName()).isEqualTo(USER);
 		AuthenticatedPrincipal principal = (AuthenticatedPrincipal) outcome.authentication().getPrincipal();
 		assertThat(principal.method()).isEqualTo(AuthMethod.BASIC);
-		// The escape hatch conveys no group membership, so it can never satisfy a
-		// group-scoped grant on its own - its subject is authorised only by whatever
-		// the bootstrap claim bound to that name.
+		// No group membership, so it can never satisfy a group-scoped grant on its own;
+		// its subject is authorised only by what the bootstrap claim bound to that
+		// name.
 		assertThat(principal.groups()).isEmpty();
 		assertThat(outcome.authentication().getAuthorities()).isEmpty();
 		assertThat(outcome.chainInvocations()).isEqualTo(1);
@@ -188,10 +181,9 @@ class BasicEscapeHatchFilterTest {
 	}
 
 	/**
-	 * The username comparison is constant-time and, more importantly, does not
-	 * short-circuit the password hash: an unknown username costs exactly what a
-	 * known one costs, so the hatch cannot be probed for whose name it holds.
-	 * Timing is not assertable here; that the hash is still computed is.
+	 * The username comparison must not short-circuit the password hash: an unknown
+	 * username costs what a known one does, so the hatch cannot be probed for
+	 * names. Timing is not assertable here; that the hash is still computed is.
 	 */
 	@Test
 	void anUnknownUsernameStillPaysForThePasswordHashSoThereIsNoExistenceOracle() {
@@ -215,9 +207,8 @@ class BasicEscapeHatchFilterTest {
 	}
 
 	/**
-	 * A link-local peer's address carries a {@code %scopeId}, which is not a
-	 * numeric literal, so the CIDR match must refuse it rather than raise: a raised
-	 * exception is a 500, and this filter answers for no one.
+	 * A link-local peer's address carries a %scopeId, which is not a numeric
+	 * literal, so the CIDR match must refuse it rather than raise (a 500).
 	 */
 	@Test
 	void aScopedIpv6PeerIsRefusedRatherThanRaising() throws Exception {
@@ -235,9 +226,9 @@ class BasicEscapeHatchFilterTest {
 
 	/**
 	 * Forwarding headers are read once, by the trusted-proxy transformer, before
-	 * any filter runs, and the gate sees only the address it resolved. A peer that
-	 * is not a trusted proxy cannot name an address inside the CIDRs, and the
-	 * standard {@code Forwarded} header never names one, whoever sends it.
+	 * any filter, and the gate sees only the resolved address. A peer that is not a
+	 * trusted proxy cannot name an in-CIDR address, and the standard Forwarded
+	 * header never names one.
 	 */
 	@Test
 	void aSpoofedForwardedForInsideTheAllowedCidrsDoesNotAuthenticate() {

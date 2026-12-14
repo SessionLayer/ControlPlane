@@ -75,9 +75,8 @@ class LockCodecTest {
 		assertThat(LockCodec.toProto(lock, IdentityMatching.EMAIL).getExpiresAtEpochSeconds()).isZero();
 	}
 
-	// The additive `mode` field reaches the Gateway (previously absent → every
-	// pushed lock read as a teardown). A persisted lock is always strict or
-	// best_effort; an unknown/null value fails safe to STRICT.
+	// The additive mode field reaches the Gateway. A persisted lock is always
+	// strict or best_effort; an unknown or null value fails safe to STRICT.
 	@Test
 	void carriesBestEffortModeOnTheWire() {
 		AccessLock lock = AccessLock.create(JSON.objectNode().put("all", true), "best_effort", null, null, "soft",

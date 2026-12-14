@@ -25,7 +25,7 @@ import org.springframework.core.io.support.SpringFactoriesLoader;
 import org.springframework.mock.env.MockEnvironment;
 
 /**
- * W-130: the recording store has no endpoint or credential default outside
+ * The recording store has no endpoint or credential default outside
  * development. Production refuses to start without an endpoint or with a
  * published credential; the dev flag supplies the development SeaweedFS.
  */

@@ -41,12 +41,12 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 /**
- * W-42: the user CA moved onto an external CA that the Control Plane only
- * trusts. A certificate the external key signed - including one certifying a
- * security key ({@code sk-ssh-ed25519}) - resolves through the real
- * {@code OuterLegAuth.ResolveUserCert} path, its key id mapped through the
- * external pattern and held to the identity rules; the session and host CAs can
- * never be external, and the Control Plane never signs with one.
+ * The user CA moved onto an external CA the Control Plane only trusts. A
+ * certificate the external key signed, including one certifying a security key
+ * (sk-ssh-ed25519), resolves through the real OuterLegAuth.ResolveUserCert
+ * path, its key id mapped through the external pattern and held to the identity
+ * rules. The session and host CAs can never be external, and the Control Plane
+ * never signs with an external CA.
  */
 class ExternalUserCaIT extends AbstractMtlsIT {
 

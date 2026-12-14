@@ -44,21 +44,21 @@ class CaCrudIT extends AbstractConfigApiIT {
 	@Autowired
 	private DatabaseClient db;
 
-	// Azure enabled (this class only, additively over AbstractAuthIT's own
-	// @DynamicPropertySource) so the write-path keyReference checks below exercise
-	// the real KeyVaultKeyReference.parse gate in CaConfigService.validate rather
-	// than the "not configured" branch. No network call happens at bean
-	// construction (AzureKeyVaultSignerFactory resolves the credential chain
-	// lazily), so this is safe without real Azure credentials.
+	// Azure enabled for this class only (additively over AbstractAuthIT's
+	// @DynamicPropertySource) so the keyReference write-path checks exercise the
+	// real KeyVaultKeyReference.parse gate in CaConfigService.validate rather than
+	// the "not configured" branch. No network call happens at bean construction
+	// (the credential chain resolves lazily), so no real Azure credentials are
+	// needed.
 	@DynamicPropertySource
 	static void azureProperties(DynamicPropertyRegistry registry) {
 		registry.add("sessionlayer.ca.azure.enabled", () -> "true");
 		registry.add("sessionlayer.ca.azure.vault-uri", () -> "https://sl.vault.azure.net");
 	}
 
-	// deleteAll is safe here only because the AbstractAuthIT context disables
-	// cold-start + the mTLS server (so nothing else provisions a ca_config row) and
-	// Failsafe runs ITs serially; the data-layer suites use a separate container.
+	// deleteAll is safe only because the AbstractAuthIT context disables cold-start
+	// and the mTLS server (nothing else provisions a ca_config row) and Failsafe
+	// runs ITs serially; data-layer suites use a separate container.
 	@AfterEach
 	void resetCas() {
 		CaConfigCleanup.deleteAll(db);
@@ -111,10 +111,9 @@ class CaCrudIT extends AbstractConfigApiIT {
 	void azureKeyvaultWithP384RejectedPreCommit() {
 		String token = tokenWith("svc-ca-d6-" + UUID.randomUUID(), PlatformPermissions.CA_MANAGE);
 
-		// The Azure Key Vault signer signs with P-256 only -> 422. azure_keyvault
-		// itself is a real, signer-backed backend now, so this must fail on the
-		// algorithm, not on "no signer in this build" (that would mean the backend
-		// capability flip regressed).
+		// Azure Key Vault signs with P-256 only, so 422. The backend is real and
+		// signer-backed, so this must fail on the algorithm, not on "no signer in this
+		// build" (a regressed capability flag).
 		client.post().uri("/v1/cas").header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
 				.bodyValue(caBody("ca-" + UUID.randomUUID(), "user", "azure_keyvault", "azurekv://vault/key",
 						"ecdsa-p384"))
@@ -231,10 +230,9 @@ class CaCrudIT extends AbstractConfigApiIT {
 	}
 
 	/**
-	 * The race the review found: an abandon reads the incoming CA, a promote
-	 * commits it as active, then the abandon deletes. The delete is conditioned on
-	 * the state and version it read, so it is refused and the kind keeps its one
-	 * active CA.
+	 * An abandon reads the incoming CA, a promote commits it as active, then the
+	 * abandon deletes. The delete is conditioned on the state and version it read,
+	 * so it is refused and the kind keeps its one active CA.
 	 */
 	@Test
 	void anAbandonThatLosesTheRaceToAPromoteIsRefusedAndOneActiveCaRemains() {

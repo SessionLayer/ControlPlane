@@ -64,31 +64,28 @@ import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * The {@code vault} CA backend end to end, against a real SSH secrets engine:
- * adoption of an operator-owned mount and role, inner-leg certificates signed
- * by it with the FR-CA-5 profile as {@code ssh-keygen -L} reads it and a real
- * {@code sshd} accepting them, the Vault-backed user-facing CA resolving a user
- * certificate the user obtained from Vault, Vault-backed host certificates,
- * rotation, and failing closed when Vault is sealed, unreachable, hung,
- * misconfigured, or has had its key changed underneath the CA.
- *
+ * The vault CA backend end to end against a real SSH secrets engine: adoption
+ * of an operator-owned mount and role, inner-leg certificates signed with the
+ * FR-CA-5 profile (as ssh-keygen -L reads it, and accepted by a real sshd), the
+ * Vault-backed user-facing CA resolving a user certificate obtained from Vault,
+ * Vault-backed host certificates, rotation, and failing closed when Vault is
+ * sealed, unreachable, hung, misconfigured, or has had its key changed
+ * underneath the CA.
  * <p>
- * Run once per server ({@link HashiCorpVaultCaBackendIT},
- * {@link OpenBaoCaBackendIT}). The Control Plane reaches the server through
- * {@link RecordingVaultProxy} over HTTPS with a configured CA bundle, logs in
- * with an AppRole limited to the documented policy, and every request it makes
- * is checked after each test: reads and {@code sign} only, never {@code issue}.
- *
+ * Run once per server (HashiCorpVaultCaBackendIT, OpenBaoCaBackendIT). The
+ * Control Plane reaches the server through RecordingVaultProxy over HTTPS with
+ * a configured CA bundle and logs in with an AppRole limited to the documented
+ * policy; every request it makes is checked after each test: reads and sign
+ * only, never issue.
  * <p>
- * Every test, and the clean-up after it, is bounded: a call into Vault, the
- * Control Plane or a container that never returns fails that test with the
- * stuck thread's stack (and, through {@code junit-platform.properties}, a dump
- * of every thread) instead of holding the integration-test run until CI cancels
- * it. Each runs on a thread of its own, so even a call that ignores
- * interruption cannot outlast the bound. The longest legitimate test builds the
- * sshd test node's image on a cold Docker cache, well inside three minutes. A
- * class-level bound does not reach lifecycle methods, so the clean-up carries
- * its own.
+ * Every test and its clean-up is bounded, so a call into Vault, the Control
+ * Plane or a container that never returns fails that test with the stuck
+ * thread's stack (and, via junit-platform.properties, a dump of every thread)
+ * instead of holding the run until CI cancels it. Each runs on its own thread,
+ * so even a call that ignores interruption cannot outlast the bound. The
+ * longest legitimate test builds the sshd test node's image on a cold Docker
+ * cache, well inside three minutes. A class-level bound does not reach
+ * lifecycle methods, so the clean-up carries its own.
  */
 @Timeout(value = 3, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 abstract class AbstractVaultCaBackendIT extends AbstractMtlsIT {

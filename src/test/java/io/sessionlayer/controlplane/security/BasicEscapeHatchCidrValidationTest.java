@@ -9,16 +9,13 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * The gate denies a CIDR it cannot parse instead of raising, which is correct
- * at request time and leaves a typo indistinguishable from a correct non-match.
- * Boot is where that has to become legible again.
- *
+ * The gate denies a CIDR it cannot parse instead of raising, which leaves a
+ * typo indistinguishable from a correct non-match; boot is where that becomes
+ * legible again.
  * <p>
- * {@code ::1/300} is the case that proves the validator probes both address
- * families: a v4-only probe short-circuits on the family mismatch before the
- * prefix range check, so it would call that entry usable and leave it failing
- * at every request instead - the defect this check exists to remove,
- * reintroduced inside the check itself.
+ * ::1/300 proves the validator probes both address families: a v4-only probe
+ * short-circuits on the family mismatch before the prefix range check, calling
+ * the entry usable while it fails at every request.
  */
 class BasicEscapeHatchCidrValidationTest {
 
@@ -30,10 +27,9 @@ class BasicEscapeHatchCidrValidationTest {
 	}
 
 	/**
-	 * The whole point is that the operator learns WHICH line is wrong without
-	 * reading code. Asserting only that the bad entry appears is not enough: the
-	 * underlying parse failure echoes it too, so a message naming the wrong entry
-	 * still contains it. The good entries must be absent.
+	 * The operator must learn WHICH line is wrong. Asserting only that the bad
+	 * entry appears is not enough, since the underlying parse failure echoes it
+	 * too; the good entries must be absent.
 	 */
 	@Test
 	void oneBadEntryAmongGoodOnesIsTheOneNamed() {
@@ -53,9 +49,9 @@ class BasicEscapeHatchCidrValidationTest {
 	}
 
 	/**
-	 * A stale entry under a disabled hatch must not take the Control Plane down
-	 * over a feature nobody asked for. This is the case a later simplification
-	 * would drop, and dropping it turns an opt-in feature into a boot dependency.
+	 * A stale entry under a disabled hatch must not take the Control Plane down. A
+	 * later simplification would drop this case, turning an opt-in feature into a
+	 * boot dependency.
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = {"127.0.0.1", "not-a-cidr/8", "::1/300"})

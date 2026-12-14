@@ -52,9 +52,8 @@ class ServiceAccountCrudIT extends AbstractConfigApiIT {
 	}
 
 	/**
-	 * keyReference left the contract (Contracts #27): a service account holds no
-	 * key reference, so a client that still sends one has it ignored, never stored
-	 * or echoed.
+	 * keyReference left the contract: a service account holds no key reference, so
+	 * a client that still sends one has it ignored, never stored or echoed.
 	 */
 	@Test
 	void aKeyReferenceIsNoLongerStoredOrEchoed() {
@@ -73,7 +72,7 @@ class ServiceAccountCrudIT extends AbstractConfigApiIT {
 	void mtlsIsNotAnAuthMethod() {
 		String token = tokenWith("svc-sa-mtls-" + UUID.randomUUID(), PlatformPermissions.USER_MANAGE);
 
-		// REST client certificates are gone (Q-5=a), and with them the mtls method.
+		// REST client certificates are gone, and with them the mtls method.
 		client.post().uri("/v1/service-accounts").header("Authorization", "Bearer " + token)
 				.contentType(MediaType.APPLICATION_JSON).bodyValue(saBody("sa-" + UUID.randomUUID(), "mtls")).exchange()
 				.expectStatus().isBadRequest();

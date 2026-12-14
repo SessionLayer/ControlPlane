@@ -43,10 +43,8 @@ class SessionCertificateServiceTest {
 	private byte[] subjectKeyBlob;
 
 	/**
-	 * A stand-in {@link CaSigningFailedException}, not
-	 * {@code AzureKeyVaultSigner.KeyVaultSigningException}: this proves
-	 * {@code SessionCertificateService} honors the shared contract for any backend
-	 * that reaches it, not one wired specifically to Key Vault.
+	 * A stand-in CaSigningFailedException rather than the Key Vault one: proves
+	 * SessionCertificateService honors the shared contract for any backend.
 	 */
 	private static final class StubCaSigningFailure extends CaSigningFailedException {
 		StubCaSigningFailure(String message, Throwable cause) {
@@ -89,9 +87,9 @@ class SessionCertificateServiceTest {
 		verify(audit).record(eq(GATEWAY_ID.toString()), isNull(), eq("session.sign"), eq("denied"), isNull(), isNull(),
 				detail.capture());
 		assertThat(detail.getValue()).containsEntry("reason", "ca_signing_failed");
-		// The reason is a fixed constant, never derived from the exception's message
-		// -- this is the guard that matters, since the cause (kept for the server
-		// log) is where the key service's own response text legitimately lives.
+		// The reason is a fixed constant, never derived from the exception message: the
+		// cause (kept for the server log) is where the key service's response text
+		// legitimately lives.
 		assertThat(detail.getValue().toString()).doesNotContain(vaultResponse);
 	}
 

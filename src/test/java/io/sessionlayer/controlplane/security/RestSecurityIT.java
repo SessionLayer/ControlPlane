@@ -61,8 +61,8 @@ class RestSecurityIT extends AbstractAuthIT {
 
 	/**
 	 * The REST device flow needed a client certificate that never reaches the
-	 * Control Plane (Q-5=a); the Gateway runs device flows over gRPC. Neither path
-	 * exists, and the former public poll endpoint is no longer public.
+	 * Control Plane; the Gateway runs device flows over gRPC. Neither path exists,
+	 * and the former public poll endpoint is no longer public.
 	 */
 	@Test
 	void restDeviceFlowEndpointsAreGone() {

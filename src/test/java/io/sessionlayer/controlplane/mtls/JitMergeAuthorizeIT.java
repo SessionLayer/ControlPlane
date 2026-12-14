@@ -129,8 +129,7 @@ class JitMergeAuthorizeIT extends AbstractMtlsIT {
 
 		assertThat(response.getDecision()).isEqualTo(Decision.DECISION_ALLOW);
 		SshSession session = sshSessions.findById(sessionId).block();
-		// STANDING is the wire-compat default (absent field, N-1 Gateway safe), so
-		// assert via the persisted decision snapshot, not the proto enum.
+		// As above: assert via the persisted decision snapshot, not the proto enum.
 		assertThat(session.accessModel()).isEqualTo("standing");
 		assertThat(session.jitRequestId()).isNull();
 		assertThat(session.capabilities()).containsExactlyInAnyOrder("shell", "exec");
@@ -152,8 +151,7 @@ class JitMergeAuthorizeIT extends AbstractMtlsIT {
 
 		assertThat(response.getDecision()).isEqualTo(Decision.DECISION_ALLOW);
 		SshSession session = sshSessions.findById(sessionId).block();
-		// STANDING is the wire-compat default (absent field, N-1 Gateway safe), so
-		// assert via the persisted decision snapshot, not the proto enum.
+		// As above: assert via the persisted decision snapshot, not the proto enum.
 		assertThat(session.accessModel()).isEqualTo("standing");
 		assertThat(session.jitRequestId()).isNull();
 		assertThat(jitRequests.findById(grant.id()).block().state()).isEqualTo(JitRequest.APPROVED);
@@ -166,11 +164,10 @@ class JitMergeAuthorizeIT extends AbstractMtlsIT {
 		UUID nodeId = seedNode(zone);
 		seedZeroChainPolicy(zone, 1800, List.of("shell", "exec"));
 		JitRequest grant = jit.submit(identity, nodeId, "root", List.of("shell"), "incident fix").block();
-		// A "principal" facet is unscoped by identity/node (matches ANY connect
-		// requesting that login, per LockMatching's OR-across-facets semantics) - the
-		// shared Postgres container spans every test in this class, so the lock is
-		// deleted at the end to avoid leaking into a sibling test that also requests
-		// "root".
+		// A "principal" facet is unscoped by identity and node (matches ANY connect
+		// requesting that login, per LockMatching's OR across facets). The Postgres
+		// container is shared by every test in this class, so the lock is deleted at
+		// the end to keep it from leaking into a sibling that also requests "root".
 		AccessLock lock = accessLocks.save(AccessLock.create(JSON.objectNode().put("principal", "root"), "strict", null,
 				null, "incident", "tester")).block();
 		try {

@@ -37,12 +37,12 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
- * W-105 (NFR-7, anti-rollback): a Control Plane refuses to start on a database
- * a newer release has migrated, and still starts on a current, an older or an
- * empty one, migrating the last two. Each case gets a database of its own on
- * the shared Postgres. A newer release is recorded the way Flyway sees one: an
- * applied migration in the schema history, one version past the newest this
- * build ships.
+ * NFR-7 (anti-rollback): a Control Plane refuses to start on a database a newer
+ * release has migrated, and still starts on a current, older or empty one,
+ * migrating the last two. Each case gets its own database on the shared
+ * Postgres. A newer release is recorded as Flyway sees one: an applied
+ * migration in the schema history, one version past the newest this build
+ * ships.
  */
 class NewerSchemaRefusalIT extends AbstractDataIT {
 
@@ -67,7 +67,6 @@ class NewerSchemaRefusalIT extends AbstractDataIT {
 	@Autowired
 	private Flyway flyway;
 
-	/** The newest migration this build ships. */
 	private MigrationVersion latest;
 
 	/** The shared database, which the test context migrated, is at it. */
@@ -150,7 +149,6 @@ class NewerSchemaRefusalIT extends AbstractDataIT {
 		assertThat(history(database)).isEqualTo(history(POSTGRES.getDatabaseName()));
 	}
 
-	/** A forward upgrade still applies the migrations the database lacks. */
 	@Test
 	void aDatabaseAnOlderReleaseMigratedIsUpgraded() throws SQLException {
 		String database = createDatabase("older");

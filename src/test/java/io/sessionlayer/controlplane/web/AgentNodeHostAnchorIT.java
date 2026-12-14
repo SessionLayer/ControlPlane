@@ -40,8 +40,8 @@ import tools.jackson.databind.node.ObjectNode;
  * An agent-connected node's host identity is anchored at REGISTRATION, before
  * the Agent joins. The Gateway runs the same no-TOFU verification on the inner
  * leg whichever connector reached the node, so an anchorless agent node aborts
- * every session - which is why the anchor must be writable through the API and
- * must reach the Gateway in the authorizer's answer, not merely exist as a row.
+ * every session: the anchor must be writable through the API and reach the
+ * Gateway in the authorizer's answer, not merely exist as a row.
  */
 @AutoConfigureWebTestClient
 class AgentNodeHostAnchorIT extends AbstractAuthIT {
@@ -87,11 +87,10 @@ class AgentNodeHostAnchorIT extends AbstractAuthIT {
 		seedAllow(identity, List.of("deploy"), List.of("shell"));
 		GatewayIdentity gateway = seedGateway();
 
-		// Access locks are global by design, and an empty or unrecognised target
-		// selector matches everything (LockMatching: uninterpretable → fail closed).
-		// The lock-lifecycle ITs share this Spring context and leave unexpired
-		// fleet-wide locks behind, so a test that authorizes anything has to own
-		// that state rather than inherit whichever ran first.
+		// Access locks are global, and an empty or unrecognised target selector matches
+		// everything (LockMatching: uninterpretable, fail closed). Lock-lifecycle ITs
+		// share this context and leave unexpired fleet-wide locks behind, so a test
+		// that authorizes anything must own that state.
 		clearUnexpiredLocks();
 
 		ConnectDecision decision = connectAuthorization

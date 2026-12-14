@@ -11,10 +11,10 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.web.reactive.function.BodyInserters;
 
 /**
- * With OIDC off there is no identity provider to send a back-channel logout and
- * no issuer to validate one against, so the route is not served, as the sign-in
- * pages are not. Whatever is posted, the answer is the same 404 problem, never
- * a 500 from a validation that cannot start.
+ * With OIDC off there is no IdP to send a back-channel logout and no issuer to
+ * validate one against, so the route is not served, as the sign-in pages are
+ * not. Whatever is posted, the answer is the same 404 problem, never a 500 from
+ * a validation that cannot start.
  */
 @AutoConfigureWebTestClient
 class BackchannelLogoutWithoutOidcIT extends AbstractAuthIT {

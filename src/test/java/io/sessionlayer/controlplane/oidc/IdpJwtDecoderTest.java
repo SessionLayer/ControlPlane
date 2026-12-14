@@ -8,9 +8,9 @@ import org.springframework.web.reactive.function.client.WebClient;
 import reactor.test.StepVerifier;
 
 /**
- * The decoder reports every failure through the Mono it returns. One that
- * throws instead escapes a caller's {@code onErrorResume}: the back-channel
- * logout route answered 500 that way on a Control Plane without an issuer.
+ * The decoder reports every failure through the Mono it returns: one that
+ * throws escapes a caller's onErrorResume (the back-channel logout route
+ * answered 500 that way on a Control Plane without an issuer).
  */
 class IdpJwtDecoderTest {
 

@@ -9,17 +9,14 @@ import org.junit.jupiter.api.Test;
 
 /**
  * The permission vocabulary is closed and copied. Two copies are
- * machine-readable: {@link PlatformPermissions#ALL}, the source of truth the
- * server enforces against, and the {@code PlatformPermission} enum in the
- * vendored OpenAPI spec - which is what a role-write request may name, so a
- * permission missing from it is one an admin cannot grant however correctly the
- * server enforces it. The SQL {@code platform_role_permissions_check} copy is
- * already guarded by {@code MigrationIntegrityIT}; this closes the other.
- *
+ * machine-readable: PlatformPermissions#ALL, which the server enforces against,
+ * and the PlatformPermission enum in the vendored OpenAPI spec, which is what a
+ * role-write request may name, so a permission missing there cannot be granted
+ * however correctly the server enforces it. The SQL
+ * platform_role_permissions_check copy is guarded by MigrationIntegrityIT.
  * <p>
- * Not a cross-repo drift checker: the spec is vendored into this build and the
- * enum here is generated from that vendored copy, so both sides of this
- * comparison are artifacts of the same build.
+ * Not a cross-repo drift checker: the enum here is generated from the vendored
+ * spec, so both sides come from the same build.
  */
 class PlatformPermissionVocabularyTest {
 

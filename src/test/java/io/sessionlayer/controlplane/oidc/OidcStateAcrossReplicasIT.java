@@ -24,11 +24,10 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
  * Two Control Plane processes on one database and one KEK, as the chart's
- * {@code replicaCount: 2} runs them, with no {@code state-hmac-key} set. The
- * IdP's redirect lands on either; whichever it lands on must re-derive the
- * nonce and the PKCE verifier of a sign-in the other began. The stub IdP
- * enforces PKCE, so a wrong verifier fails the code exchange and a wrong nonce
- * fails the ID token.
+ * replicaCount: 2 runs them, with no state-hmac-key set. The IdP's redirect may
+ * land on either, and whichever it lands on must re-derive the nonce and PKCE
+ * verifier of a sign-in the other began. The stub IdP enforces PKCE, so a wrong
+ * verifier fails the code exchange and a wrong nonce fails the ID token.
  */
 class OidcStateAcrossReplicasIT extends AbstractAuthIT {
 

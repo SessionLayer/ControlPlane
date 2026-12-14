@@ -113,7 +113,7 @@ class OidcIdentitySemanticsIT extends AbstractAuthIT {
 				.isEqualTo("ok@corp.example");
 	}
 
-	/** One person, one principal: the email is case-folded and composed (W-132). */
+	/** One person, one principal: the email is case-folded and composed. */
 	@Test
 	void aMixedCaseEmailSignsInUnderItsCanonicalSpelling() {
 		Map<String, String> params = begin();
