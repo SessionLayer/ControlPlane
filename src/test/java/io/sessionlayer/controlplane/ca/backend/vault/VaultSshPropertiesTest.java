@@ -10,8 +10,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * Startup validation: a configuration that cannot reach or authenticate to
- * Vault fails the context, and no refusal message echoes a credential.
+ * A configuration that cannot reach or authenticate to Vault fails the context
+ * at startup, and no refusal message echoes a credential.
  */
 class VaultSshPropertiesTest {
 
@@ -156,9 +156,8 @@ class VaultSshPropertiesTest {
 	}
 
 	/**
-	 * A CR, LF or NUL in a credential would surface as a refused request header,
-	 * and the JDK quotes the refused value in its message. Refused at startup,
-	 * without echoing the value.
+	 * A CR, LF or NUL in a credential would become a refused request header, and
+	 * the JDK quotes the refused value. Refused at startup without echoing it.
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = {"tok\nen-with-newline", "tok\ren", "tok\u0000en", "tok en", "t\u00f6ken"})

@@ -25,13 +25,11 @@ import reactor.test.StepVerifier;
 
 /**
  * Two replicas booting together both reconcile the session-limit defaults, so
- * one loses the optimistic-lock race. Propagating that failure out of an
- * {@code ApplicationReadyEvent} listener is the shape that crash-loops a
- * control plane rather than degrading it.
- *
- * <p>
- * These run through {@link BootstrapService#runAtStartup()} rather than the
- * private reconcile, so they exercise the path that actually runs at boot.
+ * one loses the optimistic-lock race; propagating that out of an
+ * {@code ApplicationReadyEvent} listener would crash-loop the control plane
+ * rather than degrade it. These run through
+ * {@link BootstrapService#runAtStartup()} so they exercise the path that runs
+ * at boot.
  */
 class BootstrapSessionLimitReconcileTest {
 
@@ -46,8 +44,9 @@ class BootstrapSessionLimitReconcileTest {
 		RoleBindingRepository bindings = mock(RoleBindingRepository.class);
 		when(roles.findAll()).thenReturn(Flux.empty());
 		when(bindings.findAll()).thenReturn(Flux.empty());
-		// runAtStartup ends with the seeded-role vocabulary check, which is not
-		// what these assert; an empty result skips it without stubbing a role.
+		// runAtStartup ends with the seeded-role vocabulary check; an empty result
+		// skips it without
+		// stubbing a role.
 		when(roles.findByName(org.mockito.ArgumentMatchers.anyString())).thenReturn(Mono.empty());
 
 		sessionLimits = new SessionLimitProperties();
@@ -65,9 +64,11 @@ class BootstrapSessionLimitReconcileTest {
 
 		StepVerifier.create(service.runAtStartup()).verifyComplete();
 
-		// The re-read already carries the sibling's value, so re-applying is a
-		// no-op and the retry must not write again. A second save here would be
-		// the bump-and-retry loop two replicas can sustain indefinitely.
+		// The re-read already carries the sibling's value, so re-applying is a no-op
+		// and must not
+		// write again: a second save would be the bump-and-retry loop two replicas can
+		// sustain
+		// indefinitely.
 		verify(settings).save(any(OperatorSettings.class));
 	}
 
@@ -93,8 +94,9 @@ class BootstrapSessionLimitReconcileTest {
 		verify(settings, never()).save(any(OperatorSettings.class));
 	}
 
-	// FR-SESS-3: a fresh install is bounded with nothing configured, and a pinned
-	// property still wins for its own knob only.
+	// A fresh install is bounded with nothing configured, and a pinned property
+	// wins for its own
+	// knob only.
 	@Test
 	void aColdStartSeedsTheSessionLimitDefaultsBesideAPin() {
 		OperatorSettings seeded = coldStart(service);

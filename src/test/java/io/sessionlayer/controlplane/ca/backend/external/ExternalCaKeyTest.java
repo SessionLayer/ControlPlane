@@ -18,10 +18,9 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * An external CA's key arrives as text an operator pasted. Only a canonical
- * ECDSA key line on a supported curve becomes a trusted key, and the stored
- * form is the type and key alone, so what is published and what a certificate's
- * signature key is compared with are the same bytes.
+ * Only a canonical ECDSA key line on a supported curve becomes a trusted key,
+ * and the stored form is the type and key alone, so what is published and what
+ * a certificate's signature key is compared with are the same bytes.
  */
 class ExternalCaKeyTest {
 
@@ -59,8 +58,8 @@ class ExternalCaKeyTest {
 	}
 
 	/**
-	 * The verifier checks ECDSA CA signatures only, so an external CA on another
-	 * key type would be trusted and still never resolve anyone: refused up front.
+	 * The verifier checks ECDSA CA signatures only: an external CA on another key
+	 * type would be trusted yet never resolve anyone.
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = {"ssh-ed25519", "ssh-rsa", "sk-ecdsa-sha2-nistp256@openssh.com",

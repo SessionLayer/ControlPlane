@@ -28,8 +28,8 @@ class CaBackendCapabilitiesTest {
 	}
 
 	/**
-	 * FR-CA-4: a configuration requesting an algorithm its backend cannot produce
-	 * is refused at validation, and the refusal says what the backend can do.
+	 * An algorithm its backend cannot produce is refused at validation, and the
+	 * refusal says what the backend can do.
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = {"ecdsa-p384", "ecdsa-p521", "ed25519", "rsa-2048", "rsa-4096"})

@@ -10,9 +10,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.r2dbc.core.DatabaseClient;
 
 /**
- * The hourly maintenance prune deletes a rate-limit bucket only once its window
- * has ended. A fixed cut-off on the window's start reset every window longer
- * than the cut-off, so a limit of N per day behaved as N per hour.
+ * The hourly prune deletes a rate-limit bucket only once its window has ended.
+ * A fixed cut-off on the window's start reset every longer window, so N per day
+ * behaved as N per hour.
  */
 class RateLimitPruneIT extends AbstractAuthIT {
 
@@ -38,9 +38,9 @@ class RateLimitPruneIT extends AbstractAuthIT {
 	}
 
 	/**
-	 * End to end through the limiter: a spent bucket stays spent across a prune for
-	 * as long as its window lasts. The window is aligned to the epoch, so a
-	 * century-long one began decades before any cut-off measured from now.
+	 * End to end through the limiter: a spent bucket stays spent across a prune
+	 * while its window lasts. Windows align to the epoch, so a century-long one
+	 * began decades before any cut-off from now.
 	 */
 	@Test
 	void aSpentBucketStaysSpentAcrossAPrune() {

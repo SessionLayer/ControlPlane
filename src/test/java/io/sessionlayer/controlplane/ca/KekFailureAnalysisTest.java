@@ -18,9 +18,9 @@ import org.springframework.core.io.support.SpringFactoriesLoader;
 
 /**
  * The refusal itself is covered by {@link KekTest}. This covers whether an
- * operator can read it: on a crash-looping pod the message arrives wrapped in
- * Spring's bean-creation chain, and only a registered analyzer puts it in the
- * APPLICATION FAILED TO START block at the end of the log.
+ * operator can read it: on a crash-looping pod it arrives wrapped in Spring's
+ * bean-creation chain, and only a registered analyzer puts it in the
+ * APPLICATION FAILED TO START block.
  */
 class KekFailureAnalysisTest {
 
@@ -31,9 +31,9 @@ class KekFailureAnalysisTest {
 	}
 
 	/**
-	 * Boot instantiates the registered analyzers itself; some of its own need
-	 * constructor arguments this loader cannot supply, so failures to build those
-	 * are ignored and only ours has to appear.
+	 * Boot instantiates the registered analyzers itself; some need constructor
+	 * arguments this loader cannot supply, so those failures are ignored and only
+	 * ours has to appear.
 	 */
 	private static FailureAnalyzer loadOurs() {
 		return SpringFactoriesLoader.forDefaultResourceLocation().load(FailureAnalyzer.class,
@@ -55,8 +55,7 @@ class KekFailureAnalysisTest {
 	void itExplainsTheFailureAndNamesTheVariableAnOperatorActuallySets() {
 		FailureAnalyzer analyzer = loadOurs();
 
-		// The shape the JVM hands the analyzer in production: the refusal
-		// buried inside the bean-creation failure that actually stops the boot.
+		// The production shape: the refusal buried inside the bean-creation failure.
 		Throwable rootFailure = new BeanCreationException("Error creating bean with name 'kekProvider'",
 				new InsecureKekException("refusing to start: the local CA KEK is the built-in DEV default"));
 

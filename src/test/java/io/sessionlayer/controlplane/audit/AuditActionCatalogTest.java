@@ -15,17 +15,16 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 /**
- * W-46: the audit {@code action} vocabulary is a closed contract,
- * {@code contracts/audit/actions.md}. Every action this source can write is in
- * the catalog, and every catalogued action outside "Reserved" is still written,
- * so neither an undocumented action nor a stale catalog entry can ship.
+ * The audit {@code action} vocabulary is a closed contract,
+ * {@code contracts/audit/actions.md}: every action the source can write is
+ * catalogued, and every catalogued action outside "Reserved" is still written,
+ * so neither an undocumented action nor a stale entry can ship.
  *
  * <p>
- * Actions are found the way a reader of the source would: the dotted string
- * literals in {@code src/main/java}, plus the closed {@code sftp.*} family
- * {@link SftpAuditPolicy} builds at run time. A dotted literal that is not an
- * action (a configuration prefix, a meter or span name) must be listed in
- * {@link #NOT_ACTIONS}, so a new one is a decision, not an accident.
+ * Actions are the dotted string literals in {@code src/main/java}, plus the
+ * {@code sftp.*} family {@link SftpAuditPolicy} builds at run time. A dotted
+ * literal that is not an action must be listed in {@link #NOT_ACTIONS}, so a
+ * new one is a decision, not an accident.
  */
 class AuditActionCatalogTest {
 
@@ -35,16 +34,13 @@ class AuditActionCatalogTest {
 	private static final Pattern ACTION = Pattern.compile("[a-z][a-z0-9_]*(\\.[a-z0-9_]+)+");
 	private static final Pattern CATALOG_ROW = Pattern.compile("^\\| `([a-z0-9_.]+)` \\|", Pattern.MULTILINE);
 
-	/** Dotted literals that are not audit actions. */
 	private static final Set<String> NOT_ACTIONS = Set.of("audit.forward", "cp.authorize", "cp.cert_sign",
 			"service.name", "io.sessionlayer.controlplane", "auth.token");
 	/**
-	 * Catalogued, and written by another work item. None today; add an entry when
-	 * the contract catalogues an action before the code that writes it lands, and
-	 * remove it with the change that writes it.
+	 * Catalogued before the code that writes it lands; remove with the change that
+	 * writes it.
 	 */
 	private static final Set<String> CATALOGUED_AHEAD_OF_CODE = Set.of();
-	/** Configuration keys and meter names: this application's and Spring's. */
 	private static final List<String> NOT_ACTION_PREFIXES = List.of("sessionlayer.", "spring.");
 
 	@Test
@@ -93,10 +89,6 @@ class AuditActionCatalogTest {
 		return actions;
 	}
 
-	/**
-	 * The catalog's actions: the ones under "Reserved" when {@code reserved}, else
-	 * the rest.
-	 */
 	private static Set<String> catalogued(boolean reserved) throws IOException {
 		String text = Files.readString(CATALOG);
 		int split = text.indexOf("\n## Reserved\n");
@@ -110,8 +102,8 @@ class AuditActionCatalogTest {
 	}
 
 	/**
-	 * The ordinary string literals of a Java source, skipping comments, char
-	 * literals and text blocks (which hold SQL, never an action).
+	 * The string literals of a Java source, skipping comments, chars and text
+	 * blocks (SQL).
 	 */
 	static Set<String> stringLiterals(String source) {
 		Set<String> literals = new TreeSet<>();

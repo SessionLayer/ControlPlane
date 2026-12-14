@@ -22,11 +22,11 @@ import org.springframework.transaction.reactive.TransactionalOperator;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * A chain verification page that runs out of time stops where it has got to,
- * answers {@code complete: false}, and the next page resumes from its head with
- * the right verdict. The store here has no page budget at all, so every page
- * stops at the two rows it always verifies: deterministic, where a real budget
- * would depend on the host's speed.
+ * A chain verification page that runs out of time stops where it got to,
+ * answers {@code complete: false}, and the next page resumes from its head. The
+ * store here has no page budget, so every page stops at the two rows it always
+ * verifies: deterministic, where a real budget would depend on the host's
+ * speed.
  */
 class AuditChainPagingIT extends AbstractAuthIT {
 
@@ -53,9 +53,6 @@ class AuditChainPagingIT extends AbstractAuthIT {
 				new SimpleMeterRegistry(), Clock.systemUTC(), Duration.ofSeconds(15), Duration.ZERO);
 	}
 
-	/**
-	 * Appends {@code count} rows after a fresh head; returns the head, then them.
-	 */
 	private List<AuditEvent> appendAfterCheckpoint(String actor, int count) {
 		store.record(actor, null, "paging.start", "success", null, null, Map.of()).block();
 		AuditChainTestSupport.Checkpoint start = AuditChainTestSupport.checkpoint(events);
@@ -65,7 +62,6 @@ class AuditChainPagingIT extends AbstractAuthIT {
 		return AuditChainTestSupport.chainSince(events, start);
 	}
 
-	/** Every page from {@code first} to the head, each from the previous one's. */
 	private List<ChainPage> walkInPages(PostgresAuditEventStore pages, AuditEvent first) {
 		List<ChainPage> walked = new ArrayList<>();
 		long fromSeq = first.seq();
@@ -93,7 +89,6 @@ class AuditChainPagingIT extends AbstractAuthIT {
 		assertThat(first.result().valid()).isTrue();
 		assertThat(first.result().rows()).isEqualTo(PostgresAuditEventStore.MIN_PAGE_ROWS);
 		assertThat(first.result().head().seq()).isEqualTo(chain.get(1).seq());
-		// Each page starts at the one before's head and gets one row further.
 		for (int i = 1; i < pages.size(); i++) {
 			AuditChainVerifier.Result result = pages.get(i).result();
 			assertThat(result.valid()).as("page %s", i).isTrue();
@@ -126,7 +121,6 @@ class AuditChainPagingIT extends AbstractAuthIT {
 		} finally {
 			tamper(victim, victim.outcome());
 		}
-		// Restored, the same walk verifies through.
 		List<ChainPage> again = walkInPages(outOfTime(), chain.get(0));
 		assertThat(again.get(again.size() - 1).complete()).isTrue();
 		assertThat(again).allSatisfy(page -> assertThat(page.result().valid()).isTrue());
@@ -138,8 +132,8 @@ class AuditChainPagingIT extends AbstractAuthIT {
 		assertThat(AuditEventRepository.class.getMethod("findNewestPrune").getAnnotation(Query.class).value())
 				.contains("action = '" + AuditChainVerifier.PRUNE_ACTION + "'");
 
-		// Every audit partition carries it, the monthly ones created after the
-		// migration included.
+		// Every audit partition carries it, including monthly ones created after the
+		// migration.
 		long partitions = ownerDb()
 				.sql("SELECT count(*) FROM pg_inherits WHERE inhparent = 'runtime.audit_event'::regclass")
 				.map(row -> row.get(0, Long.class)).one().block();
@@ -152,8 +146,9 @@ class AuditChainPagingIT extends AbstractAuthIT {
 				.map(row -> row.get(0, String.class)).all().collectList().block();
 		assertThat(pruneIndexes).hasSize((int) partitions).isNotEmpty();
 
-		// With sequential scans priced out, the planner reads the partial index,
-		// not a backward scan of the whole chain filtered on action.
+		// With sequential scans priced out, the planner reads the partial index, not a
+		// backward
+		// scan of the chain.
 		String plan = String.join("\n",
 				ownerDb()
 						.sql("SET enable_seqscan = off; EXPLAIN SELECT * FROM runtime.audit_event"

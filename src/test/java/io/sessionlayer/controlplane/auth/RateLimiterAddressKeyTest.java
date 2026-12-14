@@ -8,8 +8,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 class RateLimiterAddressKeyTest {
 
 	/**
-	 * One IPv6 subscriber typically holds a whole /64, so each of its addresses
-	 * must land in one bucket; IPv4 stays per address.
+	 * One IPv6 subscriber typically holds a whole /64, so its addresses must share
+	 * a bucket; IPv4 stays per address.
 	 */
 	@ParameterizedTest
 	@CsvSource(value = {"198.51.100.7|198.51.100.7", "2001:db8:1:2::1|2001:db8:1:2:0:0:0:0/64",

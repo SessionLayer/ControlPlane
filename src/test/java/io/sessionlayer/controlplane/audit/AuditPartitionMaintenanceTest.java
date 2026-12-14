@@ -16,10 +16,12 @@ import reactor.core.publisher.Mono;
 class AuditPartitionMaintenanceTest {
 
 	// ensureOnStartup() runs off ApplicationReadyEvent, where a throw crash-loops
-	// the whole process - so blocking on a wedged partition-create query (two
-	// rolling-upgrade instances racing for the same DDL) would take CP boot down
-	// for an audit-housekeeping problem. The listener must return immediately
-	// regardless of how long ensureAhead() takes.
+	// the process, so
+	// blocking on a wedged partition-create query (two rolling-upgrade instances
+	// racing for the
+	// same DDL) would take CP boot down: the listener must return immediately
+	// however long
+	// ensureAhead() takes.
 	@SuppressWarnings("unchecked")
 	@Test
 	void startupEnsureNeverBlocksTheCallingThreadEvenOnAWedgedQuery() {

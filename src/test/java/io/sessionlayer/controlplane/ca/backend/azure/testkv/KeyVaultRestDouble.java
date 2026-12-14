@@ -30,17 +30,15 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * An in-process HTTPS double of the Azure Key Vault key/crypto REST surface,
- * exercised by the genuine {@code CryptographyClient}/{@code KeyClient} rather
- * than by a hand-written double of our own {@code KeyVaultSigner} interface -
- * that is what proves request shape, the bearer-challenge dance, base64url
- * encoding and P1363 handling, none of which a same-process double of our own
- * seam can touch. Backed by a real P-256 key pair so every signature it returns
- * is cryptographically meaningful.
+ * Driven by the genuine {@code CryptographyClient}/{@code KeyClient} rather
+ * than a double of our own {@code KeyVaultSigner} seam: that is what proves
+ * request shape, the bearer-challenge dance, base64url encoding and P1363
+ * handling. Backed by a real P-256 key pair so every signature is
+ * cryptographically meaningful.
  *
  * <p>
- * Every {@code api-version} query value is accepted and simply recorded. The
- * two REST operations SessionLayer's CA signer needs are implemented:
+ * Every {@code api-version} query value is accepted and recorded. The two REST
+ * operations the CA signer needs are implemented:
  *
  * <pre>
  *   GET  /keys/{name}/{version}         -&gt; the JWK + attributes
@@ -80,8 +78,7 @@ public final class KeyVaultRestDouble implements AutoCloseable {
 	}
 
 	/**
-	 * Bind an explicit key pair (used to reproduce a leading-zero affine
-	 * coordinate).
+	 * Binds an explicit key pair (to reproduce a leading-zero affine coordinate).
 	 */
 	public KeyVaultRestDouble(KeyPair vaultKeyPair) {
 		this.vaultKeyPair = vaultKeyPair;

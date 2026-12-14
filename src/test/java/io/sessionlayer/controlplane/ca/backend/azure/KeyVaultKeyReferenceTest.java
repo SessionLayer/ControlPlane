@@ -47,10 +47,9 @@ class KeyVaultKeyReferenceTest {
 	}
 
 	/**
-	 * The allow-list anchor is the AUTHORITY, not just the host: on a real Azure
-	 * vault the port is always 443, so a host-only comparison would look correct in
-	 * every real deployment while silently accepting a reference to the same host
-	 * on a different, attacker-controlled port.
+	 * The allow-list anchor is the AUTHORITY, not just the host: a real Azure vault
+	 * is always on 443, so a host-only comparison would look right everywhere yet
+	 * accept the same host on an attacker-controlled port.
 	 */
 	@Test
 	void rejectsTheSameHostOnADifferentPort() {
@@ -85,11 +84,9 @@ class KeyVaultKeyReferenceTest {
 	}
 
 	/**
-	 * Userinfo is never part of a real Key Vault identifier, and a URL carrying it
-	 * is exactly the shape that has fooled a careless "starts with the trusted
-	 * host" check elsewhere - refused outright rather than trusted to be parsed the
-	 * same way everywhere this string travels, even though {@code java.net.URI}
-	 * itself already resolves the real host correctly.
+	 * Userinfo is never part of a real Key Vault identifier and is the shape that
+	 * has fooled "starts with the trusted host" checks. Refused outright rather
+	 * than trusted to parse the same everywhere this string travels.
 	 */
 	@Test
 	void rejectsAKeyReferenceCarryingUserinfo() {
@@ -114,10 +111,9 @@ class KeyVaultKeyReferenceTest {
 	}
 
 	/**
-	 * Pinning is mandatory - a version-less reference (no fourth segment at all) is
-	 * refused, not defaulted. Distinct from {@link #rejectsAMalformedKeyVersion}:
-	 * this is "absent", that is "present but fake" - the two rejections carry
-	 * different messages so they stay distinguishable.
+	 * Pinning is mandatory: a version-less reference is refused, not defaulted.
+	 * Distinct from {@link #rejectsAMalformedKeyVersion} (absent versus present but
+	 * fake); the messages differ so the two stay distinguishable.
 	 */
 	@Test
 	void rejectsAVersionLessReference() {
@@ -127,12 +123,10 @@ class KeyVaultKeyReferenceTest {
 	}
 
 	/**
-	 * A version-shaped-but-fake fourth segment used to satisfy the "is there a
-	 * fourth segment" check without ever being a real Key Vault version (32
-	 * lowercase hex characters) - low severity (a bogus version already fails
-	 * closed at adoption, since {@code fetchPublicKey} gets a real 404 and the
-	 * rotation aborts having written nothing), but it makes the exact-version
-	 * pinning rule actually true at parse time rather than merely documented.
+	 * A fourth segment that is not 32 lowercase hex characters is refused. Low
+	 * severity (a bogus version already fails closed at adoption with a real 404),
+	 * but it makes exact-version pinning true at parse time rather than merely
+	 * documented.
 	 */
 	@Test
 	void rejectsAMalformedKeyVersion() {
@@ -141,14 +135,12 @@ class KeyVaultKeyReferenceTest {
 	}
 
 	/**
-	 * A control character surviving {@code java.net.URI}'s percent-decoding used to
-	 * be accepted into {@code ref.keyVersion()} unfiltered: azure-core itself
-	 * percent-encodes the request path before it ever reaches the wire (so this was
-	 * never HTTP request splitting), but the raw value still persisted into
-	 * {@code ca_config.key_reference} and any audit diff of it, a defense-in-depth
-	 * gap for a future consumer that renders the raw string outside JSON. The same
-	 * allow-list that rejects {@code v1} rejects this for the same reason: neither
-	 * is 32 lowercase hex characters.
+	 * A control character surviving {@code java.net.URI}'s percent-decoding must
+	 * not reach {@code
+	 * ref.keyVersion()}. azure-core percent-encodes the path itself (so this is not
+	 * request splitting), but the raw value would persist into
+	 * {@code ca_config.key_reference} and any audit diff. The same allow-list that
+	 * rejects {@code v1} rejects it: neither is 32 lowercase hex.
 	 */
 	@Test
 	void rejectsAControlCharacterInTheKeyVersion() {
@@ -172,10 +164,9 @@ class KeyVaultKeyReferenceTest {
 	}
 
 	/**
-	 * A traversal sequence that grows the path is caught by the segment-count check
-	 * above; this pins the shorter, sneakier shape where "../.." collapses the
-	 * segment count back to four and would otherwise slip through as an
-	 * ordinary-looking name/version.
+	 * A traversal that grows the path is caught by the segment-count check; this
+	 * pins the sneakier "../.." that collapses the count back to four and would
+	 * pass as an ordinary name/version.
 	 */
 	@Test
 	void rejectsPathTraversalDisguisedAsAnOrdinaryFourSegmentPath() {

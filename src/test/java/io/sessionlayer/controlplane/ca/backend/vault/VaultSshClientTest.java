@@ -33,9 +33,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * The transport contract of the Vault client, against a scripted server: what
- * goes on the wire, how every failure is classified, and that no credential
- * escapes - not through a proxy, a redirect, or an error message.
+ * Transport contract against a scripted server: what goes on the wire, how
+ * failures are classified, and that no credential escapes through a proxy, a
+ * redirect or an error message.
  */
 class VaultSshClientTest {
 
@@ -261,7 +261,7 @@ class VaultSshClientTest {
 
 	/**
 	 * The JDK request timeout stops once headers arrive; the whole-exchange bound
-	 * is what stops a body that never ends.
+	 * stops a body that never ends.
 	 */
 	@Test
 	void aBodyThatNeverFinishesTimesOutWithinTheBound() {
@@ -296,8 +296,8 @@ class VaultSshClientTest {
 	}
 
 	/**
-	 * Error text is kept for the operator, but a server - or anything posing as one
-	 * - that echoes the token back cannot put it in a log line.
+	 * Error text is kept for the operator, but a server (or anything posing as one)
+	 * that echoes the token back cannot put it in a log line.
 	 */
 	@Test
 	void errorTextThatEchoesTheTokenIsScrubbed() {
@@ -328,8 +328,8 @@ class VaultSshClientTest {
 	}
 
 	/**
-	 * The JDK client otherwise routes through the JVM-wide default selector, i.e.
-	 * whatever {@code https.proxyHost} names, token included.
+	 * The JDK client otherwise uses the JVM-wide default selector
+	 * ({@code https.proxyHost}), token included.
 	 */
 	@Test
 	void theJvmDefaultProxySelectorIsNeverConsulted() {
@@ -390,8 +390,8 @@ class VaultSshClientTest {
 	}
 
 	/**
-	 * The token in the file is the Control Plane's authority to sign: a file any
-	 * local user can read is refused before it is read or sent.
+	 * The token file is the Control Plane's authority to sign: a file any local
+	 * user can read is refused before it is read or sent.
 	 */
 	@Test
 	void aWorldReadableTokenFileIsRefused() throws IOException {
@@ -447,9 +447,9 @@ class VaultSshClientTest {
 	}
 
 	/**
-	 * A token file with a line break inside the value: the JDK would refuse the
-	 * header and quote the whole value in its message. Refused before any request,
-	 * and nothing in the failure carries the value.
+	 * A line break inside the token value: the JDK would refuse the header and
+	 * quote the whole value. Refused before any request, with nothing in the
+	 * failure carrying the value.
 	 */
 	@Test
 	void aTokenFileWithAControlCharacterInsideTheValueIsRefusedWithoutEchoingIt() throws IOException {
@@ -470,8 +470,8 @@ class VaultSshClientTest {
 	}
 
 	/**
-	 * The last line of defence, for a credential that reached a request some other
-	 * way: the JDK's refusal quotes the header value, so it is reported without the
+	 * Last line of defence for a credential that reached a request another way: the
+	 * JDK's refusal quotes the header value, so it is reported without the
 	 * exception and never chained.
 	 */
 	@Test

@@ -34,7 +34,7 @@ class CaRotationServiceProvisionerTest {
 
 	/**
 	 * The claims table's contract in memory: the first kind to claim a value owns
-	 * it forever, and every later claim returns that owner.
+	 * it forever.
 	 */
 	private final Map<String, String> claimed = new ConcurrentHashMap<>();
 
@@ -117,10 +117,9 @@ class CaRotationServiceProvisionerTest {
 	}
 
 	/**
-	 * Nodes trust only the session CA. A key that already backs the user-facing CA
-	 * - for Vault, the same mount named for both kinds - would let any certificate
-	 * a user can obtain log in to nodes directly, so it is refused before anything
-	 * is written.
+	 * Nodes trust only the session CA. A key already backing the user CA (for
+	 * Vault, the same mount named for both kinds) would let any user certificate
+	 * log in to nodes, so it is refused before anything is written.
 	 */
 	@Test
 	void aKeyAlreadyTrustedForAnotherKindIsRefusedAndNothingIsWritten() {
@@ -161,9 +160,8 @@ class CaRotationServiceProvisionerTest {
 
 	/**
 	 * Retiring a CA does not free its key for another kind: a key service keeps
-	 * signing with it for whoever its policy still lets, and certificates issued
-	 * under it stay valid. An expired user CA's key adopted as the session CA would
-	 * make those certificates log in to nodes.
+	 * signing with it and its certificates stay valid, so an expired user CA's key
+	 * adopted as the session CA would log in to nodes.
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = {"incoming", "active", "outgoing", "expired"})
@@ -185,8 +183,8 @@ class CaRotationServiceProvisionerTest {
 	}
 
 	/**
-	 * The user CA that held the key was retired and its row deleted, so no
-	 * configuration row remains to compare with. Its claim does.
+	 * The user CA that held the key was retired and its row deleted, so only its
+	 * claim remains.
 	 */
 	@Test
 	void aKeyClaimedByAnotherKindIsRefusedAfterThatCaIsDeleted() {
@@ -237,10 +235,9 @@ class CaRotationServiceProvisionerTest {
 	}
 
 	/**
-	 * A different key, in a container that can be switched to another key: an
-	 * OpenBao mount, whose default issuer moves between the issuers on it. The key
-	 * bytes differ today; the container is what must not be shared - in either
-	 * direction, so whichever kind arrives second is refused.
+	 * A different key in a container that can be switched to another key (an
+	 * OpenBao mount whose default issuer moves): the container must not be shared,
+	 * in either direction.
 	 */
 	@Test
 	void aKeyInAContainerAnotherKindAlreadyUsesIsRefusedInEitherDirection() {

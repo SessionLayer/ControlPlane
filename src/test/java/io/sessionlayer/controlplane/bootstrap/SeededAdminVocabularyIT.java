@@ -19,17 +19,16 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.r2dbc.core.DatabaseClient;
 
 /**
- * The boot-time detector is the whole of the defence: nothing back-fills a
- * seeded admin role that predates a permission, so a role left short of the
- * vocabulary refuses every operation that permission gates and says nothing
- * about it. The detector deliberately never mutates, so the warning it emits -
- * and the silence it keeps over a role an operator curated - is its entire
+ * The boot-time detector is the whole defence: nothing back-fills a seeded
+ * admin role that predates a permission, so a role left short refuses every
+ * operation that permission gates, silently. The detector never mutates, so its
+ * warning, and its silence over an operator-curated role, is its entire
  * observable behaviour.
  */
 class SeededAdminVocabularyIT extends AbstractAuthIT {
 
-	// The vocabulary as it stood before the lock verbs existed, i.e. what a
-	// deployment bootstrapped at that point still carries today.
+	// The vocabulary before the lock verbs existed: what an early deployment still
+	// carries.
 	private static final List<String> STALE_VOCABULARY = List.of("rbac:read", "rbac:write", "node:enroll",
 			"node:quarantine", "node:remove", "ca:manage", "ca:rotate", "request:approve", "recording:replay",
 			"recording:export", "audit:read", "user:manage", "settings:write");
@@ -48,8 +47,9 @@ class SeededAdminVocabularyIT extends AbstractAuthIT {
 	@BeforeEach
 	void seedAnAlreadyBootstrappedDeployment() {
 		removeAdminRole();
-		// The detector is reachable only past bootstrap - a fresh one seeds the
-		// role with the whole vocabulary and has nothing to warn about.
+		// Reachable only past bootstrap: a fresh one seeds the whole vocabulary and has
+		// nothing to
+		// warn about.
 		db.sql("UPDATE config.operator_settings SET bootstrap_completed = true WHERE singleton = true").fetch()
 				.rowsUpdated().block();
 		appender.start();
@@ -83,9 +83,9 @@ class SeededAdminVocabularyIT extends AbstractAuthIT {
 		assertThat(permissionNamingWarnings()).isEmpty();
 	}
 
-	// A role an operator curated through /v1/roles may be deliberately narrower,
-	// and nagging them to restore a permission they removed teaches them to
-	// ignore the one warning that matters.
+	// A role curated through /v1/roles may be deliberately narrower; nagging about
+	// a removed
+	// permission teaches operators to ignore the one warning that matters.
 	@Test
 	void anOperatorCuratedRoleIsLeftAlone() {
 		seedAdminRole(STALE_VOCABULARY, "api");
@@ -95,16 +95,17 @@ class SeededAdminVocabularyIT extends AbstractAuthIT {
 		assertThat(permissionNamingWarnings()).isEmpty();
 	}
 
-	// The detector is the only thing here that names a permission, so this
-	// isolates it without freezing the test to the warning's current wording.
+	// The detector is the only thing here that names a permission; this isolates it
+	// without
+	// freezing the warning's wording.
 	private List<String> permissionNamingWarnings() {
 		return appender.list.stream().filter(event -> event.getLevel() == Level.WARN)
 				.map(ILoggingEvent::getFormattedMessage)
 				.filter(message -> PlatformPermissions.ALL.stream().anyMatch(message::contains)).toList();
 	}
 
-	// Derived rather than listed: a permission added later must widen what the
-	// warning is required to name, or this freezes to today's vocabulary.
+	// Derived, not listed: a later permission must widen what the warning has to
+	// name.
 	private static List<String> missingFromStaleVocabulary() {
 		return PlatformPermissions.ALL.stream().filter(permission -> !STALE_VOCABULARY.contains(permission)).toList();
 	}

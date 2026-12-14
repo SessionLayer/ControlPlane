@@ -9,14 +9,13 @@ import com.azure.identity.DefaultAzureCredentialBuilder;
 import org.junit.jupiter.api.Test;
 
 /**
- * The Azure dependency tree is trimmed by four exclusions in {@code pom.xml};
- * this is the evidence that none of them removed a class a live path reaches.
- * {@code msal4j-persistence-extension} and JNA are excluded on the argument
- * that only the persistent token cache uses them, and
- * {@code azure-core-http-netty} on the argument that the JDK provider replaces
- * it - arguments about code that is not executed until a credential is first
- * used, which is when a {@code NoClassDefFoundError} would otherwise surface,
- * in production, mid-signature.
+ * Evidence that the four {@code pom.xml} exclusions removed no class a live
+ * path reaches. {@code
+ * msal4j-persistence-extension} and JNA are excluded because only the
+ * persistent token cache uses them, {@code azure-core-http-netty} because the
+ * JDK provider replaces it. That code does not run until a credential is first
+ * used, which is when a {@code NoClassDefFoundError} would surface in
+ * production, mid-signature.
  */
 class AzureCredentialsSmokeTest {
 
@@ -26,10 +25,9 @@ class AzureCredentialsSmokeTest {
 	}
 
 	/**
-	 * The HTTP client is selected explicitly in production rather than left to SPI
-	 * discovery, but the discovered default must still be the JDK one: a transitive
-	 * dependency re-introducing the Netty provider would otherwise change the
-	 * transport of every unconfigured Azure client silently.
+	 * Production selects the HTTP client explicitly, but the discovered default
+	 * must still be the JDK one: a transitive dependency re-introducing Netty would
+	 * silently change the transport of every unconfigured Azure client.
 	 */
 	@Test
 	void theOnlyHttpClientProviderIsTheJdkOne() {

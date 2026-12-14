@@ -18,16 +18,15 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /**
- * A JVM running {@link ManagedIdentityJvmMain}: the production Key Vault
- * factory with a managed-identity credential, given the environment that
- * credential reads its token endpoint from.
+ * A JVM running {@link ManagedIdentityJvmMain} with the environment its
+ * managed-identity credential reads its token endpoint from.
  *
  * <p>
  * The child's environment is cleared first, so no {@code AZURE_*},
- * {@code MSI_*} or {@code IDENTITY_*} variable on the machine running the tests
- * changes which credential it uses. It resolves host names from its own hosts
- * file only ({@code jdk.net.hosts.file}), which is how the vault's
- * {@code lowkey.localhost} name reaches the emulator on any machine, and it
+ * {@code MSI_*} or {@code
+ * IDENTITY_*} variable on the test machine changes the credential. It resolves
+ * host names from its own hosts file only ({@code jdk.net.hosts.file}), which
+ * is how {@code lowkey.localhost} reaches the emulator on any machine, and
  * trusts only the emulator's TLS certificate.
  */
 final class ManagedIdentityJvm implements AutoCloseable {
@@ -57,13 +56,6 @@ final class ManagedIdentityJvm implements AutoCloseable {
 		reader.setUncaughtExceptionHandler((t, e) -> transcript.append(e).append('\n'));
 	}
 
-	/**
-	 * @param identityEndpoint
-	 *            {@code IDENTITY_ENDPOINT}, the App Service managed-identity token
-	 *            endpoint
-	 * @param vaultAddress
-	 *            the IP address {@link LowkeyVault#VAULT_HOST} resolves to
-	 */
 	static ManagedIdentityJvm start(Path workDir, String identityEndpoint, LowkeyVault.Trust trust, String vaultAddress)
 			throws IOException {
 		Path hosts = workDir.resolve("hosts-" + UUID.randomUUID());
@@ -87,7 +79,6 @@ final class ManagedIdentityJvm implements AutoCloseable {
 		return new ManagedIdentityJvm(builder.start());
 	}
 
-	/** Sends one command and waits for its reply. */
 	Reply call(String... fields) throws Exception {
 		for (String field : fields) {
 			if (!FIELD.matcher(field).matches()) {
@@ -104,7 +95,7 @@ final class ManagedIdentityJvm implements AutoCloseable {
 		return new Reply(List.of(reply.split("\t", -1)));
 	}
 
-	/** What the child wrote besides replies: its log, for a failure message. */
+	/** The child's log, for a failure message. */
 	String transcript() {
 		return transcript.toString();
 	}
@@ -142,7 +133,6 @@ final class ManagedIdentityJvm implements AutoCloseable {
 			return "ok".equals(fields.getFirst());
 		}
 
-		/** The {@code index}th value of a successful reply, counted from 1. */
 		String value(int index) {
 			if (!ok()) {
 				throw new AssertionError("expected success, got " + this);

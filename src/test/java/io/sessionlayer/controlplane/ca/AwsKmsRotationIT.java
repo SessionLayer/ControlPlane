@@ -62,9 +62,8 @@ class AwsKmsRotationIT extends AbstractAuthIT {
 
 	@AfterEach
 	void resetCas() {
-		// runtime.ca_key_material has NO FK to config.ca_config (a snapshot ref
-		// across the runtime/config boundary), so its rows do not cascade - they are
-		// left behind and each test seeds its own ids.
+		// ca_key_material has no FK to ca_config, so its rows survive cleanup; each
+		// test seeds its own ids.
 		CaConfigCleanup.deleteAll(db);
 	}
 
@@ -73,7 +72,6 @@ class AwsKmsRotationIT extends AbstractAuthIT {
 				"local:seed-" + UUID.randomUUID(), "ecdsa-p256").block().id();
 	}
 
-	/** Rotates the session kind onto {@code keyArn} and promotes it. */
 	private void rotateOntoKms(String keyArn) {
 		CaConfig incoming = caConfigService.rotate(seedActiveLocalCa(), ACTOR, "aws_kms", keyArn, "ecdsa-p256").block();
 		rotationSteps.promote(incoming.id(), ACTOR).block();
@@ -128,9 +126,9 @@ class AwsKmsRotationIT extends AbstractAuthIT {
 	}
 
 	/**
-	 * The signer is still built - construction is I/O-free by design - and it is
-	 * still the KMS one, so a key that stops signing surfaces as a refused
-	 * certificate rather than as a certificate no node trusts.
+	 * Signer construction is I/O-free by design and still the KMS one, so a key
+	 * that stops signing surfaces as a refused certificate, not as a certificate no
+	 * node trusts.
 	 */
 	@Test
 	void aKmsKeyThatStopsSigningNeverDegradesToTheLocalBackend() throws Exception {

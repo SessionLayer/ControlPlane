@@ -31,11 +31,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * Vault assembles the certificate itself, from the request and from its role,
- * so a misconfigured role yields a certificate that is validly signed and still
- * wrong. Every test here hands the signer such a certificate - one way a real
- * role or mount can produce it - and requires the signer to refuse it rather
- * than pass it on to the Gateway.
+ * A misconfigured Vault role yields a validly signed but wrong certificate.
+ * Each test hands the signer one such certificate and requires refusal rather
+ * than passing it to the Gateway.
  */
 class VaultCaCertSignerTest {
 
@@ -94,8 +92,7 @@ class VaultCaCertSignerTest {
 		assertThat(certificate.validAfter()).isEqualTo(NOW.minusSeconds(120));
 		assertThat(certificate.validBefore()).isEqualTo(NOW.plusSeconds(300));
 		assertThat(certificate.serial()).isEqualTo(new SshReader(skipToSerial(certificate.blob())).readUint64());
-		// The line is rebuilt from the checked bytes in the shape every backend
-		// returns.
+		// Rebuilt from the checked bytes in the shape every backend returns.
 		assertThat(certificate.certificateLine()).isEqualTo("ecdsa-sha2-nistp256-cert-v01@openssh.com "
 				+ certificate.base64() + " 0b9c6a51-2f4e-4c55-9d1e-7a3f0c2e8b10+alice@corp");
 	}
@@ -167,8 +164,8 @@ class VaultCaCertSignerTest {
 	}
 
 	/**
-	 * The mount's CA key was replaced in Vault after adoption: the certificate is
-	 * validly signed, by a key no node trusts.
+	 * The mount's CA key was replaced after adoption: validly signed, by a key no
+	 * node trusts.
 	 */
 	@Test
 	void aCertificateSignedByAnyKeyButThePinnedOneIsRefused() {
@@ -179,8 +176,8 @@ class VaultCaCertSignerTest {
 	}
 
 	/**
-	 * Signed by the pinned key but naming another as its CA: a node checks the
-	 * signature against the key the certificate names, so it would refuse it.
+	 * Signed by the pinned key but naming another as its CA: a node checks against
+	 * the key the certificate names and would refuse it.
 	 */
 	@Test
 	void aCertificateNamingAnotherCaKeyIsRefusedEvenWhenThePinnedKeySignedIt() {
@@ -269,8 +266,8 @@ class VaultCaCertSignerTest {
 
 	/**
 	 * Sealed, unreachable, slow, TLS-failing or failing Vault is an outage the
-	 * Gateway fails over and retries; a refusal or a certificate that fails a check
-	 * is not.
+	 * Gateway fails over and retries; a refusal or a failed certificate check is
+	 * not.
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = {"UNREACHABLE", "TIMEOUT", "TLS", "UNAVAILABLE", "SERVER_ERROR"})

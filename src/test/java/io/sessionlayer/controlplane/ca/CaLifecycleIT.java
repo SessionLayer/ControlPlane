@@ -113,15 +113,14 @@ class CaLifecycleIT {
 	}
 
 	/**
-	 * Both rotations are checked against the actual generated key (its EC field
-	 * size), not just the {@code ca_config.algorithm} label, so a fix that only
-	 * relabels the row without generating a real stronger key would still fail
-	 * here.
+	 * Checked against the generated key's EC field size, not just the
+	 * {@code ca_config.algorithm} label, so a fix that only relabels the row still
+	 * fails.
 	 *
 	 * <p>
-	 * Exercised on {@code host}, not {@code session}: two rotations with no drain
-	 * between them leave more than one CA trusted, and other tests in this class
-	 * assert an exact trusted-set size for {@code session}.
+	 * Run on {@code host}: two rotations with no drain leave more than one CA
+	 * trusted, and other tests assert an exact trusted-set size for
+	 * {@code session}.
 	 */
 	@Test
 	void rotationHonorsAnExplicitAlgorithmThenInheritsItRatherThanSilentlyDowngrading() throws Exception {

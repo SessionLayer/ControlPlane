@@ -26,10 +26,9 @@ import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
 
 /**
- * Mockito 5's default inline mock maker mocks {@code CryptographyClient}
- * directly (a final SDK class with package-private constructors) - verified
- * here rather than introducing a second seam interface duplicating
- * {@link KeyVaultSigner}.
+ * Mockito 5's inline mock maker mocks {@code CryptographyClient} directly (a
+ * final SDK class with package-private constructors), avoiding a second seam
+ * interface duplicating {@link KeyVaultSigner}.
  */
 class AzureKeyVaultSignerTest {
 
@@ -118,8 +117,8 @@ class AzureKeyVaultSignerTest {
 	}
 
 	/**
-	 * A DER-shaped signature in the P1363 position must fail - a test that passes
-	 * on either shape proves the normalization is not load-bearing.
+	 * A DER-shaped signature in the P1363 position must fail; passing on either
+	 * shape would show the normalization is not load-bearing.
 	 */
 	@Test
 	void aDerShapedSignatureInTheP1363PositionFails() throws Exception {
@@ -158,8 +157,8 @@ class AzureKeyVaultSignerTest {
 	}
 
 	/**
-	 * Key Vault never answered, or answered 408/429/5xx: an outage the Gateway
-	 * fails over and retries. 401/403/404 is a refusal and is not retried.
+	 * No answer, or 408/429/5xx, is an outage the Gateway fails over and retries.
+	 * 401/403/404 is a refusal and is not retried.
 	 */
 	@Test
 	void keyVaultOutagesAreRetryableAndRefusalsAreNot() {

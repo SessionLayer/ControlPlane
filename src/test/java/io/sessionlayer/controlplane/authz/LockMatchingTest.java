@@ -38,7 +38,6 @@ class LockMatchingTest {
 				.isTrue();
 		assertThat(LockMatching.matches(array("identities", "bob"), unknown, IdentityMatching.EMAIL)).isFalse();
 		assertThat(LockMatching.matches(array("node_labels", "env=prod"), unknown, IdentityMatching.EMAIL)).isFalse();
-		// An empty groups facet names no group, so there is nothing to be a member of.
 		assertThat(LockMatching.matches(array("groups"), unknown, IdentityMatching.EMAIL)).isFalse();
 	}
 

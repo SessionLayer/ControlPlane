@@ -30,8 +30,8 @@ class IdentitiesTest {
 	}
 
 	/**
-	 * Lower-casing İ decomposes it; the result is composed again, so it is stable,
-	 * and it stays distinct from a dotless {@code i}.
+	 * Lower-casing İ decomposes it; the result is composed again, so it is stable
+	 * and stays distinct from a dotless {@code i}.
 	 */
 	@Test
 	void theFoldedFormIsAFixedPoint() {
@@ -41,10 +41,9 @@ class IdentitiesTest {
 	}
 
 	/**
-	 * Refused, never folded. U+212A KELVIN SIGN would fold to ASCII {@code k} and
-	 * become someone else's principal; the others are compatibility characters
-	 * (Angstrom, Ohm, Greek question mark, varia, full width, a ligature, a
-	 * titlecase digraph) or not identifier characters at all.
+	 * Refused, never folded: U+212A KELVIN SIGN would fold to ASCII {@code k} and
+	 * become someone else's principal; the rest are compatibility characters or not
+	 * identifier characters at all.
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = {"Kate@corp.example", "Åsa@corp.example", "Ωmega@corp.example", "a;@corp.example",
@@ -57,9 +56,9 @@ class IdentitiesTest {
 	}
 
 	/**
-	 * Every code point an email may carry folds to something that is still not
-	 * ASCII, so no accepted non-ASCII spelling can ever share a principal with an
-	 * ASCII address; and the fold is stable and stays acceptable.
+	 * Every code point an email may carry folds to something still non-ASCII, so no
+	 * accepted non-ASCII spelling shares a principal with an ASCII address; the
+	 * fold is stable and acceptable.
 	 */
 	@Test
 	void noAcceptedNonAsciiCodePointCollapsesToAscii() {
@@ -93,7 +92,6 @@ class IdentitiesTest {
 		assertThat(Identities.fold(null)).isNull();
 	}
 
-	/** Aliases are not folded: they are distinct identities. */
 	@Test
 	void plusTagsAndDotsAreDistinct() {
 		assertThat(EMAIL.mayBe("mallory+x@corp.example", "mallory@corp.example")).isFalse();
@@ -104,8 +102,8 @@ class IdentitiesTest {
 	}
 
 	/**
-	 * A grant names a person in any spelling, but never folds the principal, and
-	 * never folds a value that could not have signed in.
+	 * A grant names a person in any spelling but never folds the principal or an
+	 * unacceptable value.
 	 */
 	@Test
 	void aGrantNamesThePersonButNeverWidensToAnotherPrincipal() {
@@ -125,7 +123,7 @@ class IdentitiesTest {
 
 	/**
 	 * However a service account is named, its principal is never a person's, in
-	 * either mode and in either direction.
+	 * either mode.
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = {"admin@corp.example", "Admin@Corp.Example", "ADMIN@CORP.EXAMPLE", "admin@corp.example."})
@@ -159,8 +157,8 @@ class IdentitiesTest {
 	}
 
 	/**
-	 * Every identity a credential names (a user certificate's key id, a pin, an
-	 * OTP, the Authorize request) is held to the sign-in rules before any fold.
+	 * Every identity a credential names (certificate key id, pin, OTP, Authorize
+	 * request) is held to the sign-in rules before any fold.
 	 */
 	@Test
 	void anIdentityIsRefusedBeforeItIsFolded() {
@@ -196,7 +194,6 @@ class IdentitiesTest {
 		}
 	}
 
-	/** A search finds a person's canonical rows and an exactly-stored actor. */
 	@Test
 	void aSearchCoversTheTypedAndTheCanonicalSpelling() {
 		assertThat(EMAIL.spellings("Mallory@Corp.Example")).containsExactly("Mallory@Corp.Example",
@@ -205,7 +202,6 @@ class IdentitiesTest {
 		assertThat(EMAIL.spellings("sa:Bot")).containsExactly("sa:Bot");
 	}
 
-	/** A lock or deny rule written in one spelling holds for every case variant. */
 	@Test
 	void locksAndSelectorsMatchEveryCaseVariant() {
 		LockMatching.LockSubject subject = new LockMatching.LockSubject("mallory@corp.example", "n-1", Map.of(),

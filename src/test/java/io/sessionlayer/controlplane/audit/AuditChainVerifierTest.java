@@ -16,12 +16,6 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-/**
- * W-85: the walk recomputes every row's hash from its content, never skips a
- * row, refuses an occurred_at that runs backwards, checks where it starts (the
- * genesis row, the newest prune's boundary, or a checkpoint), and stops at the
- * first break, naming the row.
- */
 class AuditChainVerifierTest {
 
 	private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -39,7 +33,6 @@ class AuditChainVerifierTest {
 		assertThat(result.head()).isEqualTo(chain.getLast());
 	}
 
-	/** Rows removed from the start with no prune recorded: not retention. */
 	@Test
 	void anUnrecordedMissingPrefixIsAPruneBoundaryMismatch() {
 		Result result = AuditChainVerifier.verifyFromOldest(chain.subList(4, 10), null);
@@ -50,7 +43,6 @@ class AuditChainVerifierTest {
 		assertThat(result.rows()).isZero();
 	}
 
-	/** What a retention prune leaves: its record names the oldest row left. */
 	@Test
 	void aRetainedSuffixVerifiesFromTheNewestPrunesBoundary() {
 		List<AuditEvent> retained = withPrune(chain.subList(4, 10), boundaryOf(chain.get(4)));
@@ -63,7 +55,6 @@ class AuditChainVerifierTest {
 		assertThat(result.first()).isEqualTo(chain.get(4));
 	}
 
-	/** More dropped than the prune recorded: the oldest row is not its boundary. */
 	@Test
 	void aDeeperCutThanThePruneRecordedIsAPruneBoundaryMismatch() {
 		List<AuditEvent> retained = withPrune(chain.subList(4, 10), boundaryOf(chain.get(4)));
@@ -114,7 +105,6 @@ class AuditChainVerifierTest {
 		assertThat(result.rows()).isEqualTo(6);
 	}
 
-	/** Every row is walked: a hashless row is reported, never skipped. */
 	@Test
 	void aRowWithoutAHashIsAFailureNotASkip() {
 		List<AuditEvent> withHashless = new ArrayList<>(chain);
@@ -129,9 +119,8 @@ class AuditChainVerifierTest {
 	}
 
 	/**
-	 * A row appended with a correct link and hash but an earlier occurred_at: what
-	 * a holder of the runtime credential could write, and the Control Plane never
-	 * does.
+	 * What a holder of the runtime credential could write and the Control Plane
+	 * never does.
 	 */
 	@Test
 	void aBackdatedButCorrectlyChainedRowIsRefused() {
@@ -197,9 +186,9 @@ class AuditChainVerifierTest {
 	}
 
 	/**
-	 * A party able to rewrite the chain from a row on recomputes every hash after
-	 * it, so the rewritten rows verify among themselves; only a hash recorded
-	 * earlier, off the platform, shows it.
+	 * A party able to rewrite the chain from a row on recomputes every later hash,
+	 * so the rewritten rows verify among themselves; only a hash recorded earlier,
+	 * off the platform, shows it.
 	 */
 	@Test
 	void aChainRewrittenFromTheCheckpointOnFailsTheCheckpoint() {
@@ -279,7 +268,6 @@ class AuditChainVerifierTest {
 				.put("boundary_record_hash", oldest == null ? "" : oldest.recordHash());
 	}
 
-	/** {@code rows} followed by a chained audit.prune row with this detail. */
 	private static List<AuditEvent> withPrune(List<AuditEvent> rows, ObjectNode detail) {
 		AuditEvent last = rows.getLast();
 		AuditEvent prune = AuditEvent.create(last.occurredAt().plusMillis(1), "db:owner", null,
@@ -298,7 +286,6 @@ class AuditChainVerifierTest {
 				prevHash, recordHash, v.version(), v.createdAt(), seq);
 	}
 
-	/** Chained rows with the seq values Postgres would give them. */
 	private static List<AuditEvent> chain(int count) {
 		Instant at = Instant.now().truncatedTo(ChronoUnit.MICROS);
 		List<AuditEvent> unchained = IntStream.range(0, count)

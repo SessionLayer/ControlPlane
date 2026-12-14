@@ -11,8 +11,7 @@ import java.time.Duration;
 import org.junit.jupiter.api.Test;
 
 /**
- * A Key Vault that accepts the connection and never answers. The production
- * client gives up after its bounded attempts, inside
+ * The production client gives up after its bounded attempts, inside
  * {@link AzureKeyVaultSignerFactory#worstCase}, and asks for nothing before the
  * signature itself: no key read.
  */

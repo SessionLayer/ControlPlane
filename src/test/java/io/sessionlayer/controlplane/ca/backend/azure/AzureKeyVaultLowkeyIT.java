@@ -49,10 +49,8 @@ import org.testcontainers.utility.DockerImageName;
  * The production {@link AzureKeyVaultSignerFactory} runs unmodified in a child
  * JVM (see {@link ManagedIdentityJvmMain} for why), with
  * {@code credential=MANAGED_IDENTITY} and challenge-resource verification on.
- * Adoption goes through {@link AzureKeyVaultCaProvisioner}, signing through the
- * signer {@code CaSignerService} composes, and every signature is checked here,
- * in this JVM, against the key as the vault's JSON describes it, not against
- * anything the Control Plane computed.
+ * Every signature is checked in this JVM against the key as the vault's JSON
+ * describes it, not against anything the Control Plane computed.
  */
 class AzureKeyVaultLowkeyIT {
 
@@ -102,8 +100,8 @@ class AzureKeyVaultLowkeyIT {
 	}
 
 	/**
-	 * The query parameters of every token request the identity emulator has served,
-	 * read from its access log.
+	 * Query parameters of every token request the identity emulator served, read
+	 * from its access log.
 	 */
 	private static List<Map<String, String>> tokenRequests() {
 		String request = "GET /metadata/identity/oauth2/token?";
@@ -128,10 +126,7 @@ class AzureKeyVaultLowkeyIT {
 		return jvm.call("admin-create", vaultUri, "ssh-ca-" + UUID.randomUUID()).value(1);
 	}
 
-	/**
-	 * The key's public half, rebuilt here from the x and y the vault's JSON
-	 * carries.
-	 */
+	/** The key's public half, rebuilt from the x and y in the vault's JSON. */
 	private static ECPublicKey jwkPublicKey(String kid) throws Exception {
 		ManagedIdentityJvm.Reply jwk = jvm.call("admin-jwk", kid);
 		AlgorithmParameters parameters = AlgorithmParameters.getInstance("EC");
@@ -201,8 +196,7 @@ class AzureKeyVaultLowkeyIT {
 	/**
 	 * Key Vault returns r and s as two fixed 32-byte halves; OpenSSH wants each as
 	 * a minimal mpint, with a 0x00 in front when the top bit is set. A certificate
-	 * is signed until one needs that byte, and that one must verify here and be
-	 * accepted by a real sshd.
+	 * needing that byte must verify here and be accepted by a real sshd.
 	 */
 	@Test
 	void certificatesCarryCanonicalOpenSshSignaturesThatSshdAccepts() throws Exception {
@@ -241,9 +235,9 @@ class AzureKeyVaultLowkeyIT {
 	}
 
 	/**
-	 * Rotation in Key Vault is a new version of the key. The CA adopted at the old
-	 * version keeps signing with exactly that version, the new version is adopted
-	 * as a different key, and neither pin is satisfied by the other version.
+	 * Rotation in Key Vault is a new key version. The CA adopted at the old version
+	 * keeps signing with exactly that version, the new version is adopted as a
+	 * different key, and neither pin is satisfied by the other.
 	 */
 	@Test
 	void aNewKeyVersionIsADifferentPinnedKeyAndTheOldVersionKeepsSigning() throws Exception {
@@ -268,10 +262,10 @@ class AzureKeyVaultLowkeyIT {
 	}
 
 	/**
-	 * A signature costs Key Vault one sign request (two on a fresh client: the
-	 * first, unauthenticated, draws the bearer challenge). No key read comes first:
-	 * it would be a second call, with its own retries, inside the signing budget,
-	 * and it needs a permission the signer has no use for.
+	 * A signature costs one sign request (two on a fresh client: the first,
+	 * unauthenticated, draws the bearer challenge). No key read comes first: it
+	 * would be a second call with its own retries inside the signing budget, and
+	 * needs a permission the signer has no use for.
 	 */
 	@Test
 	void aSignatureSendsOnlySignRequestsAndReadsNoKey() throws Exception {
@@ -302,7 +296,7 @@ class AzureKeyVaultLowkeyIT {
 	/**
 	 * Lowkey answers a disabled key's sign with 500 and its read with 404; Key
 	 * Vault answers both with 403. Either way nothing is signed or adopted, and
-	 * re-enabling the key shows that the disable was what refused.
+	 * re-enabling the key shows the disable was what refused.
 	 */
 	@Test
 	void aDisabledKeyFailsClosedAtSigningAndAtAdoption() throws Exception {
@@ -376,10 +370,9 @@ class AzureKeyVaultLowkeyIT {
 	}
 
 	/**
-	 * With no token there is no signature: a managed-identity endpoint that refuses
-	 * connections fails signing, in a JVM that has never held a token (msal4j
-	 * caches managed-identity tokens per process). Adoption takes its token the
-	 * same way. It is not repeated here, because each attempt spends about 45
+	 * A managed-identity endpoint that refuses connections fails signing in a JVM
+	 * that has never held a token (msal4j caches them per process). Adoption takes
+	 * its token the same way and is not repeated: each attempt spends about 45
 	 * seconds in msal4j's and azure-core's retries.
 	 */
 	@Test
@@ -405,9 +398,9 @@ class AzureKeyVaultLowkeyIT {
 
 	/**
 	 * The vault URI's server answers with a challenge for real Key Vault's
-	 * resource. The production client refuses before asking for a token, so no Key
-	 * Vault token is ever issued for, or sent to, that server. A client built with
-	 * {@code disableChallengeResourceVerification()} reads the key, and shows which
+	 * resource. The production client refuses before asking for a token, so none is
+	 * issued for or sent to that server. A client built with
+	 * {@code disableChallengeResourceVerification()} reads the key and shows which
 	 * token it would have handed over.
 	 */
 	@Test
@@ -450,9 +443,7 @@ class AzureKeyVaultLowkeyIT {
 		return bytes;
 	}
 
-	/**
-	 * The SSH wire encoding of a P-256 key, built here from RFC 5656, section 3.1.
-	 */
+	/** The SSH wire encoding of a P-256 key, from RFC 5656, section 3.1. */
 	private static byte[] sshKeyBlob(ECPublicKey key) {
 		ByteArrayOutputStream point = new ByteArrayOutputStream();
 		point.write(0x04);
@@ -479,8 +470,8 @@ class AzureKeyVaultLowkeyIT {
 	}
 
 	/**
-	 * An OpenSSH ECDSA certificate (PROTOCOL.certkeys) read field by field: the
-	 * signed part, the signature key, and the signature's r and s mpints.
+	 * An OpenSSH ECDSA certificate (PROTOCOL.certkeys) read field by field: signed
+	 * part, signature key, and the signature's r and s mpints.
 	 */
 	private record SignedCertificate(byte[] signed, byte[] signatureKey, byte[] r, byte[] s) {
 

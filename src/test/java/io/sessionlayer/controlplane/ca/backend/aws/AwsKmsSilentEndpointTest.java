@@ -13,8 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * A KMS endpoint that accepts the connection and never answers. The production
- * client gives up after its bounded attempts, inside
+ * The production client gives up after its bounded attempts, inside
  * {@link AwsKmsSignerFactory#worstCase}.
  */
 class AwsKmsSilentEndpointTest {
@@ -25,8 +24,9 @@ class AwsKmsSilentEndpointTest {
 	private String accessKeyId;
 	private String secretAccessKey;
 
-	// The factory takes credentials only from the SDK's default chain; system
-	// properties are its first link. Any value will do: nothing answers.
+	// Credentials come only from the SDK's default chain, whose first link is
+	// system properties;
+	// any value will do, nothing answers.
 	@BeforeEach
 	void credentials() {
 		accessKeyId = System.setProperty("aws.accessKeyId", "test");

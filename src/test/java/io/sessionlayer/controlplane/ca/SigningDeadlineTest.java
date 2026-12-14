@@ -67,10 +67,6 @@ class SigningDeadlineTest {
 		return properties;
 	}
 
-	/**
-	 * The shipped defaults fit: every backend enabled, every timeout at its
-	 * default.
-	 */
 	@Test
 	void theDefaultsFitTheDefaultBudget() {
 		AzureKeyVaultProperties azure = new AzureKeyVaultProperties();
@@ -103,8 +99,8 @@ class SigningDeadlineTest {
 	}
 
 	/**
-	 * Key Vault: two attempts of the timeout and a 200 ms pause. 3.9 s fits 8 s (8
-	 * s exactly); 4 s does not.
+	 * Key Vault: two attempts of the timeout plus a 200 ms pause; 3.9 s fits 8 s, 4
+	 * s does not.
 	 */
 	@Test
 	void anAzureTimeoutWhoseRetriesOutliveTheBudgetIsRefused() {
@@ -155,10 +151,9 @@ class SigningDeadlineTest {
 
 	/**
 	 * A key service that accepts the connection and never answers: the caller is
-	 * released at the budget with a retryable failure, and the abandoned read is
-	 * ended by the interrupt closing its socket rather than left to the client's
-	 * own timeouts. ({@code GrpcErrorsSigningFailureTest} shows the failure reaches
-	 * a Gateway as UNAVAILABLE.)
+	 * released at the budget with a retryable failure, and the abandoned read ends
+	 * when the interrupt closes its socket. ({@code GrpcErrorsSigningFailureTest}
+	 * shows the Gateway sees UNAVAILABLE.)
 	 */
 	@Test
 	void aSignatureBlockedOnASilentSocketIsReleasedAtTheBudgetAndItsSocketClosed() throws Exception {

@@ -43,26 +43,24 @@ import tools.jackson.databind.json.JsonMapper;
  * {@link AzureKeyVaultLowkeyIT}, started by {@link ManagedIdentityJvm}.
  *
  * <p>
- * It exists because of the managed-identity credential. msal4j finds its token
- * endpoint only in the process environment ({@code IDENTITY_ENDPOINT} and
- * {@code IDENTITY_HEADER}, read with {@code System.getenv}), and the emulator's
- * port is known only once the test has started it. A JVM started after the
- * emulator can be given that environment; the test's own JVM cannot. So this
- * JVM builds the factory exactly as the Control Plane does, from
- * {@link AzureKeyVaultProperties} with {@code credential=MANAGED_IDENTITY}, and
- * the factory takes its tokens from the emulator through the real credential.
+ * It exists because msal4j reads the managed-identity token endpoint only from
+ * the process environment ({@code IDENTITY_ENDPOINT}, {@code IDENTITY_HEADER},
+ * via {@code System.getenv}), and the emulator's port is known only once the
+ * test has started it: a JVM started afterwards can be given that environment,
+ * the test's own cannot. It builds the factory as the Control Plane does, from
+ * {@link AzureKeyVaultProperties} with {@code credential=MANAGED_IDENTITY}.
  *
  * <p>
- * It reads one command per line on stdin, fields separated by tabs, and answers
- * each with one line on stdout that starts with {@link #REPLY}. Binary values
- * travel as base64. A command that throws answers
+ * It reads one tab-separated command per line on stdin and answers each with
+ * one stdout line starting with {@link #REPLY}. Binary values travel as base64.
+ * A command that throws answers
  * {@code err <exception chain> <retryable> <http status> <message>}.
  *
  * <p>
- * The {@code admin-*} commands set up fixtures: they create and disable keys
- * with a plain HTTP client, because the Control Plane has no such path. They
- * run here rather than in the test's JVM because only this JVM resolves the
- * vault's host name (see {@link ManagedIdentityJvm}).
+ * The {@code admin-*} commands set up fixtures (create and disable keys with a
+ * plain HTTP client; the Control Plane has no such path). They run here because
+ * only this JVM resolves the vault's host name (see
+ * {@link ManagedIdentityJvm}).
  */
 public final class ManagedIdentityJvmMain {
 
@@ -153,10 +151,10 @@ public final class ManagedIdentityJvmMain {
 	}
 
 	/**
-	 * A key read by a client built the way the production factory must never build
-	 * one: with challenge-resource verification off. It records the scopes it is
-	 * asked for instead of fetching a token, so the test can see which resource the
-	 * vault's challenge would have obtained a token for.
+	 * A key read by a client built the way production must never build one, with
+	 * challenge-resource verification off. It records the scopes it is asked for
+	 * instead of fetching a token, showing which resource the vault's challenge
+	 * would have obtained a token for.
 	 */
 	private static String unverifiedGet(String vaultUri, String name, String version) {
 		List<String> scopes = new CopyOnWriteArrayList<>();

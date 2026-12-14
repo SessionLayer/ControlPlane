@@ -22,24 +22,22 @@ import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Mono;
 
 /**
- * The retention ratchet moves one way, so a value it accepts it can never take
- * back. That makes the CEILING the ratchet's matching guard rather than a
- * nicety: a retention far enough out overflows the retain-until timestamp when
- * it is stamped onto a recording, every {@code BeginRecording} then fails, and
- * every session is refused (strict) or runs unrecorded (strict off) - with no
- * way back down through this API.
+ * The retention ratchet moves one way, so the CEILING is its matching guard: a
+ * retention far enough out overflows the retain-until timestamp when stamped
+ * onto a recording, every {@code BeginRecording} then fails, and every session
+ * is refused (strict) or runs unrecorded (strict off), with no way back down
+ * through this API.
  *
  * <p>
- * The measured boundary is PostgreSQL's: {@code now() + interval '106742278
- * days'} is "timestamp out of range" (year 294276), while Java computes the
- * same {@code Instant} without complaint up to {@code Integer.MAX_VALUE}. So
- * nothing below the API catches this, which is why the ceiling has to.
+ * The boundary is PostgreSQL's: {@code now() + interval '106742278 days'} is
+ * "timestamp out of range" (year 294276), while Java computes the same
+ * {@code Instant} up to {@code Integer.MAX_VALUE}. Nothing below the API
+ * catches this, so the ceiling has to.
  *
  * <p>
- * The refusal cases build the service with <b>null</b> audit and transaction
- * collaborators on purpose: a rejection arriving even one step later would
- * dereference them, so "nothing is written" is proven by construction rather
- * than asserted.
+ * Refusal cases use <b>null</b> audit and transaction collaborators on purpose:
+ * a rejection arriving one step later would dereference them, so "nothing is
+ * written" is proven by construction.
  */
 class OperatorSettingsRetentionRatchetTest {
 
@@ -70,8 +68,8 @@ class OperatorSettingsRetentionRatchetTest {
 	}
 
 	/**
-	 * The ceiling must not have quietly replaced the ratchet: the destructive
-	 * direction stays unreachable at every scope.
+	 * The ceiling must not replace the ratchet: the destructive direction stays
+	 * unreachable.
 	 */
 	@Test
 	void aDecreaseIsStillRefused() {
@@ -83,9 +81,8 @@ class OperatorSettingsRetentionRatchetTest {
 	}
 
 	/**
-	 * The positive control. Without a case that reaches the write, every assertion
-	 * above passes against a service that refuses everything - and a guard that
-	 * cannot be satisfied looks exactly like a guard that works.
+	 * The positive control: without a case that reaches the write, every assertion
+	 * above passes against a service that refuses everything.
 	 */
 	@Test
 	void theCeilingItselfIsAcceptedAndReachesTheWrite() {

@@ -24,9 +24,8 @@ class KmsKeyArnTest {
 	}
 
 	/**
-	 * A multi-Region key is an ordinary pinned key from this seam's point of view:
-	 * its id is stable and its material never changes, so the only difference is
-	 * the id's shape.
+	 * A multi-Region key is an ordinary pinned key here; only the id's shape
+	 * differs.
 	 */
 	@Test
 	void parsesAMultiRegionKeyId() {
@@ -45,10 +44,9 @@ class KmsKeyArnTest {
 	}
 
 	/**
-	 * The alias refusal is the pinning guarantee. {@code kms:UpdateAlias} repoints
-	 * an alias at a different key with nothing visible changing here, so a CA on an
-	 * alias would silently start signing with a key whose public half is in no
-	 * node's trusted set.
+	 * The alias refusal is the pinning guarantee: {@code kms:UpdateAlias} repoints
+	 * an alias invisibly, so a CA on an alias could sign with a key whose public
+	 * half no node trusts.
 	 */
 	@Test
 	void rejectsAnAliasArn() {
@@ -65,8 +63,7 @@ class KmsKeyArnTest {
 
 	/**
 	 * A bare key id carries no account, region or partition, so the allow-list
-	 * anchor has nothing to compare and the reference would resolve against
-	 * whatever the process is pointed at.
+	 * anchor has nothing to compare.
 	 */
 	@Test
 	void rejectsABareKeyId() {
@@ -106,9 +103,9 @@ class KmsKeyArnTest {
 	}
 
 	/**
-	 * A URL-authority shape is what has fooled naive prefix checks elsewhere: the
-	 * part before {@code @} looks like the real value to a careless reader. Both
-	 * halves are pinned - junk ahead of the ARN and junk appended to the key id.
+	 * A URL-authority shape has fooled naive prefix checks (the part before
+	 * {@code @} looks real). Both halves are pinned: junk ahead of the ARN and junk
+	 * appended to the key id.
 	 */
 	@Test
 	void rejectsUserinfoStyleJunkAroundTheArn() {
@@ -140,9 +137,9 @@ class KmsKeyArnTest {
 	}
 
 	/**
-	 * A control character surviving into {@code ca_config.key_reference} would be
-	 * persisted and later rendered in audit diffs; the same allow-list that refuses
-	 * a name refuses this, for the same reason.
+	 * A control character in {@code ca_config.key_reference} would be persisted and
+	 * rendered in audit diffs; the same allow-list that refuses a name refuses
+	 * this.
 	 */
 	@Test
 	void rejectsAControlCharacterInTheKeyId() {
@@ -158,9 +155,9 @@ class KmsKeyArnTest {
 	}
 
 	/**
-	 * A misconfigured anchor is a configuration bug, not a bad key_reference:
-	 * {@code AwsKmsProperties} already refuses to start this way, so reaching here
-	 * means that guard was bypassed and the failure must say so.
+	 * A misconfigured anchor is a configuration bug: {@code AwsKmsProperties}
+	 * already refuses to start this way, so reaching here means that guard was
+	 * bypassed.
 	 */
 	@Test
 	void aMisconfiguredAnchorFailsClosedAsAConfigurationBug() {
@@ -181,9 +178,9 @@ class KmsKeyArnTest {
 	}
 
 	/**
-	 * The anchor mismatch is the one refusal that could turn a {@code 422} into a
-	 * read of this deployment's account id: the caller learns their own ARN was
-	 * rejected, never which account would have been accepted.
+	 * The anchor mismatch must not turn a {@code 422} into a read of this
+	 * deployment's account id: the caller learns their ARN was rejected, never
+	 * which account would be accepted.
 	 */
 	@Test
 	void aWrongAccountIsRefusedWithoutNamingTheConfiguredOne() {

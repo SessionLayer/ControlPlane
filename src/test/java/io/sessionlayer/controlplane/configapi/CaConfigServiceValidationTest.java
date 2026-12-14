@@ -36,18 +36,15 @@ import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Mono;
 
 /**
- * The {@code ca_config.algorithm} CHECK, and the contract enum mirroring it,
- * admit backend/algorithm pairs no signer can produce; the service is the
- * stricter gate that refuses to store a new one. Without it such a pair is
- * accepted, persisted, and then throws in the signer as a 500 long after the
- * write. Both axes matter: the algorithm (ed25519, RSA) and the curve (a cloud
- * backend signs P-256 only).
+ * The {@code ca_config.algorithm} CHECK admits backend/algorithm pairs no
+ * signer can produce; the service refuses to store a new one, else it is
+ * persisted and 500s in the signer later. Covers both the algorithm (ed25519,
+ * RSA) and the curve (a cloud backend signs P-256 only).
  *
  * <p>
- * The refusal cases build the service with <b>null</b> collaborators on
- * purpose: a rejection that arrived even one step later would dereference a
- * null repository, so "nothing is written" is proven by construction rather
- * than asserted.
+ * Refusal cases use <b>null</b> collaborators on purpose: a rejection arriving
+ * one step later would dereference a null repository, so "nothing is written"
+ * is proven by construction.
  */
 class CaConfigServiceValidationTest {
 
@@ -120,9 +117,8 @@ class CaConfigServiceValidationTest {
 	}
 
 	/**
-	 * update()'s algorithm gate applies to an expired row too - a trusted CA is
-	 * refused for a different reason before this rule is even reached, so this is
-	 * exercised on an expired row, the only shape update() can still write.
+	 * The gate also applies to an expired row, the only shape update() can still
+	 * write (a trusted CA is refused earlier for a different reason).
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = {"ed25519", "rsa-2048", "rsa-4096"})
@@ -142,8 +138,8 @@ class CaConfigServiceValidationTest {
 	}
 
 	/**
-	 * An algorithm outside the CHECK entirely never reaches Postgres either: a
-	 * constraint violation would surface as a 409, not the documented 422.
+	 * Outside the CHECK entirely: a constraint violation would be a 409, not the
+	 * documented 422.
 	 */
 	@Test
 	void anUnknownAlgorithmIsRefusedRatherThanLeftToTheDatabaseCheck() {
@@ -164,8 +160,8 @@ class CaConfigServiceValidationTest {
 	}
 
 	/**
-	 * Asserted on {@code local}: a key-service backend also checks that it is
-	 * configured on this Control Plane, which this test does not set up.
+	 * Asserted on {@code local}: a key-service backend also checks it is configured
+	 * here.
 	 */
 	@Test
 	void theRefusalNamesTheBackendThatCannotProduceTheAlgorithm() {
@@ -177,10 +173,8 @@ class CaConfigServiceValidationTest {
 	}
 
 	/**
-	 * The curve axis, which the algorithm axis alone leaves open: a key-service
-	 * backend signs P-256 only, so a P-384/P-521 row on one would be stored and
-	 * then throw in the signer - the same store-then-500 the assemblability rule
-	 * closes for ed25519 and RSA (FR-CA-4).
+	 * The curve axis: a key-service backend signs P-256 only, so a P-384/P-521 row
+	 * would be stored and then throw in the signer.
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = {"ecdsa-p384", "ecdsa-p521"})
@@ -251,10 +245,9 @@ class CaConfigServiceValidationTest {
 	}
 
 	/**
-	 * Cold start provisions the three SSH kinds, so on any booted Control Plane a
-	 * second create for the same kind is a guaranteed conflict. The pre-commit
-	 * check names the way out - rotate - instead of the generic unique-index
-	 * message, and never reaches the write.
+	 * Cold start provisions the three SSH kinds, so a second create for a kind
+	 * always conflicts; the pre-commit check names rotate as the way out and never
+	 * reaches the write.
 	 */
 	@Test
 	void createRefusesAnExistingActiveKindWithA409NamingRotate() {
@@ -291,9 +284,9 @@ class CaConfigServiceValidationTest {
 	}
 
 	/**
-	 * The mount or role in Vault cannot back the CA (wrong key type, a role that
-	 * would sign outside the profile, Vault unreachable). The operator fixes it in
-	 * Vault, so it is a conflict with the backend's state, named in the answer.
+	 * The Vault mount or role cannot back the CA (wrong key type, over-broad role,
+	 * unreachable): a conflict with backend state the operator fixes in Vault,
+	 * named in the answer.
 	 */
 	@Test
 	void rotateMapsAKeyTheBackendRefusedToA409NamingTheProblem() {
@@ -344,11 +337,9 @@ class CaConfigServiceValidationTest {
 	}
 
 	/**
-	 * A backend {@code CaBackendCapabilities} says this build can sign, but with no
-	 * {@link CaKeyProvisioner} wired for it, is an operator-actionable
-	 * misconfiguration, not a server bug: a plain 500 would tell the operator
-	 * nothing. Mapped to 409 naming the remedy (configure the backend) rather than
-	 * reporting which properties are or are not set.
+	 * The build can sign for this backend but no {@link CaKeyProvisioner} is wired:
+	 * an operator misconfiguration, mapped to 409 naming the remedy rather than a
+	 * plain 500.
 	 */
 	@Test
 	void rotateMapsNoProvisionerForBackendToA409NamingTheRemedy() {
@@ -357,9 +348,9 @@ class CaConfigServiceValidationTest {
 		CaRotationService rotation = mock(CaRotationService.class);
 		when(caConfigs.findById(id)).thenReturn(Mono.just(activeSessionCa(id)));
 		when(caConfigs.findByCaKindAndRotationState("session", "incoming")).thenReturn(Mono.empty());
-		// provisionIncoming errors before persistIncoming/audit are ever reached
-		// (flatMap defers, unlike a `.then(...)` argument), so neither needs stubbing
-		// here.
+		// provisionIncoming errors before persistIncoming/audit are reached (flatMap
+		// defers), so
+		// neither needs stubbing.
 		when(rotation.provisionIncoming(eq("session"), any(), eq("azure_keyvault"), any(), eq("ecdsa-p256")))
 				.thenReturn(Mono.error(new CaRotationService.NoProvisionerForBackend("azure_keyvault")));
 
@@ -404,8 +395,8 @@ class CaConfigServiceValidationTest {
 	}
 
 	/**
-	 * A rotation stops at {@code incoming}: the new key is trusted but signs
-	 * nothing until the operator promotes it, so nodes can learn it first.
+	 * A rotation stops at {@code incoming}: trusted but signing nothing until
+	 * promoted.
 	 */
 	@Test
 	void rotateStoresTheNewKeyAsIncomingAndPromotesNothing() {
@@ -436,8 +427,8 @@ class CaConfigServiceValidationTest {
 	}
 
 	/**
-	 * A kind has at most one incoming CA. A second rotation is refused before any
-	 * key is provisioned, and the refusal names the pending CA and both ways out.
+	 * At most one incoming CA per kind: a second rotation is refused before any key
+	 * is provisioned.
 	 */
 	@Test
 	void rotateRefusesWhileARotationIsPendingBeforeProvisioningAnything() {
@@ -499,16 +490,10 @@ class CaConfigServiceValidationTest {
 	}
 
 	/**
-	 * {@code update} bypasses {@link CaRotationService} entirely, so changing an
-	 * active CA's backend/keyReference/algorithm through it leaves
-	 * {@code ca_key_material} untouched - the persisted public key goes stale
-	 * relative to the new key_reference, and every certificate this CA kind issues
-	 * fails to sign until someone rotates. Those three fields describe the CA's
-	 * key, and a key cannot be changed by editing a row: only rotation (which
-	 * provisions/adopts a real key and re-publishes trust) may change them. The
-	 * practical effect is that {@code PUT} on an active CA is a no-op, since those
-	 * three are the only fields it can ever change - that is the correct shape, not
-	 * an oversight.
+	 * {@code update} bypasses {@link CaRotationService}, so editing an active CA's
+	 * backend/keyReference/algorithm would leave {@code ca_key_material} stale and
+	 * break signing until rotated. Only rotation may change them, so {@code PUT} on
+	 * an active CA is a no-op by design.
 	 */
 	@Test
 	void updateRefusesToChangeAnActiveCasBackend() {
@@ -546,10 +531,8 @@ class CaConfigServiceValidationTest {
 	}
 
 	/**
-	 * Refuses even a byte-identical resubmission: the rule is "an active CA's key
-	 * fields are not update()'s to touch", not "only a different value is refused"
-	 * - a client cannot tell which case it is in without a prior read, and the
-	 * correct move either way is rotate (or no call at all).
+	 * Refuses even a byte-identical resubmission: a client cannot tell without a
+	 * prior read, and rotate is the right move either way.
 	 */
 	@Test
 	void updateRefusesAnActiveCaEvenWhenTheSubmittedValuesAlreadyMatch() {
@@ -569,9 +552,8 @@ class CaConfigServiceValidationTest {
 	}
 
 	/**
-	 * An incoming or outgoing CA's key is in the trusted set nodes and clients
-	 * install. An edit would point its reference away from the pinned key that set
-	 * holds, so only a rotation changes it.
+	 * An incoming or outgoing CA's key is in the trusted set nodes install; an edit
+	 * would point away from the pinned key, so only a rotation changes it.
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = {"incoming", "outgoing"})
@@ -694,9 +676,9 @@ class CaConfigServiceValidationTest {
 	}
 
 	/**
-	 * An outgoing CA's key still verifies the certificates it signed. A delete
-	 * would drop it from the trusted set at once, skipping the drain's wait, so it
-	 * is refused and names the drain.
+	 * An outgoing CA's key still verifies certificates it signed; a delete would
+	 * drop it from trust before the drain finishes, so it is refused and names the
+	 * drain.
 	 */
 	@Test
 	void deleteRefusesAnOutgoingCaAndNamesTheDrain() {
@@ -729,9 +711,9 @@ class CaConfigServiceValidationTest {
 	}
 
 	/**
-	 * An incoming CA (an abandoned rotation) and an expired one are deleted as they
-	 * were read: one statement conditioned on that state and version, not a delete
-	 * of whatever the id names by then.
+	 * An incoming (abandoned rotation) or expired CA is deleted as it was read: one
+	 * statement conditioned on that state and version, not a delete of whatever the
+	 * id names by then.
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = {"incoming", "expired"})

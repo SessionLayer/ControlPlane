@@ -30,10 +30,9 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
- * FR-CA-8: the local-CA production warning appears once per CA - when the CA is
- * generated, or at startup, or on the first load of a CA this process has not
- * seen - and never again per signature. The local signer is loaded for every
- * signature, which is how the warning used to repeat.
+ * The local-CA production warning appears once per CA (on generation, at
+ * startup, or on first load of an unseen CA), never per signature, though the
+ * local signer is loaded for every signature.
  */
 class LocalCaProductionWarningTest {
 

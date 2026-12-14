@@ -8,10 +8,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 /**
- * A misconfigured {@code sessionlayer.ca.azure.*} fails the application context
- * at startup, naming the property - never a listener that reaches the database
- * or network, which is how a blocking readiness check crash-loops a whole fleet
- * instead of refusing one bad config value.
+ * A misconfigured {@code sessionlayer.ca.azure.*} fails the context at startup,
+ * naming the property, never via a listener that reaches the database or
+ * network: a blocking readiness check crash-loops a whole fleet over one bad
+ * config value.
  */
 class AzureKeyVaultPropertiesTest {
 

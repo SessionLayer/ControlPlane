@@ -19,7 +19,8 @@ class SessionLimitPropertiesTest {
 	}
 
 	// "No maximum" is a cleared column, signed as an absent deadline; a configured
-	// 0 would otherwise reach the column CHECK mid-bootstrap.
+	// 0 would
+	// otherwise reach the column CHECK mid-bootstrap.
 	@Test
 	void aPinnedZeroOrNegativeIsRefusedAtStartup() {
 		SessionLimitProperties zeroDuration = new SessionLimitProperties();

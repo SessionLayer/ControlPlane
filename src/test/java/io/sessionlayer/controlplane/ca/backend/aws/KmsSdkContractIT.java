@@ -54,10 +54,9 @@ class KmsSdkContractIT {
 	}
 
 	/**
-	 * Adoption's one KMS read, against a real response. {@code validateSigningKey}
-	 * compares the echoed {@code KeyId} to the requested ARN, so a service that
-	 * answered with a bare key id would fail every adoption - a check worth making
-	 * against bytes KMS produced rather than against a builder someone filled in.
+	 * Adoption's one KMS read, against a real response: {@code validateSigningKey}
+	 * compares the echoed {@code KeyId} to the requested ARN, so a bare key id
+	 * would fail every adoption.
 	 */
 	@Test
 	void getPublicKeyEchoesTheFullArnAndResolvesTheKeyThatSigns() throws Exception {
@@ -85,11 +84,10 @@ class KmsSdkContractIT {
 	}
 
 	/**
-	 * The discrimination {@code EcdsaSignatures.fromDer} exists for. The same
-	 * signature is re-encoded as P1363 {@code r||s} and returned in the position
-	 * the DER one occupied: a build that had lost the DER reader would take it and
-	 * mint a certificate no node could verify, so a test that passed on either
-	 * encoding would prove nothing.
+	 * The discrimination {@code EcdsaSignatures.fromDer} exists for: the same
+	 * signature re-encoded as P1363 {@code r||s} in the DER position. A build that
+	 * lost the DER reader would take it and mint a certificate no node could
+	 * verify.
 	 */
 	@Test
 	void theSameSignatureReencodedAsP1363IsRefusedInTheDerPosition() throws Exception {
@@ -98,8 +96,7 @@ class KmsSdkContractIT {
 		EcdsaSignatures.RS rs = EcdsaSignatures.fromDer(der);
 		byte[] p1363 = toP1363(rs);
 
-		// Same (r, s) as the DER form, so nothing below can be passing because the
-		// signature itself is broken - only the encoding differs.
+		// Same (r, s) as the DER form: only the encoding differs.
 		assertThat(EcdsaSignatures.fromP1363(p1363, CaKeyType.ECDSA_NISTP256)).isEqualTo(rs);
 		assertThat(p1363).hasSize(64).isNotEqualTo(der);
 		assertThatThrownBy(() -> EcdsaSignatures.fromDer(p1363)).isInstanceOf(IllegalArgumentException.class);
@@ -114,9 +111,8 @@ class KmsSdkContractIT {
 
 	/**
 	 * Two real keys, one real signature: KMS signs with the key the signer names
-	 * while the pinned public half belongs to another, so the refusal comes from an
-	 * actual verification failure rather than from a response anyone edited. This
-	 * is the case a "does the response look like a signature" check would pass.
+	 * while the pinned public half belongs to another, so the refusal comes from a
+	 * real verification failure, not an edited response.
 	 */
 	@Test
 	void aSignatureRealKmsMadeWithAnotherKeyIsRefusedByThePinnedKeyGuard() {
@@ -142,10 +138,9 @@ class KmsSdkContractIT {
 	}
 
 	/**
-	 * local-kms evaluates no IAM policy and checks no request signature - a request
-	 * carrying an invalid credential is served exactly as a valid one is - so the
-	 * rejection is the one response here that a local KMS cannot produce. The SDK's
-	 * own error unmarshaller turns the wire form into the {@link KmsException} the
+	 * local-kms evaluates no IAM policy and checks no request signature, so a
+	 * rejected credential is the one response it cannot produce. The SDK's own
+	 * error unmarshaller turns the wire form into the {@link KmsException} the
 	 * guard sees in production.
 	 */
 	@Test
@@ -165,9 +160,9 @@ class KmsSdkContractIT {
 	}
 
 	/**
-	 * KMS names the key in its own error, ARN and account id included. That message
-	 * is the cause's, and it stays there: the exception SessionLayer logs at WARN
-	 * on every signing refusal carries the redacted form only.
+	 * KMS names the key (ARN, account id) in its own error. That stays in the
+	 * cause: the exception logged at WARN on every signing refusal carries the
+	 * redacted form only.
 	 */
 	@Test
 	void aDisabledKeyFailsClosedWithoutWritingTheAccountIdIntoTheFailure() {
@@ -196,12 +191,11 @@ class KmsSdkContractIT {
 	}
 
 	/**
-	 * The signer always asks for {@code ECDSA_SHA_256} and this key offers only
-	 * {@code ECDSA_SHA_384}. Reaching this at all means the key behind an adopted
-	 * ARN changed shape after adoption refused that shape, so what is under test is
-	 * that no signature comes back - which holds whether the service refuses the
-	 * algorithm or answers with one the pinned key cannot verify. local-kms, like
-	 * AWS, does the first: it refuses with {@code InvalidKeyUsageException}.
+	 * The signer asks for {@code ECDSA_SHA_256} and this key offers only
+	 * {@code ECDSA_SHA_384}. Reaching this means the key changed shape after
+	 * adoption refused that shape, so what matters is that no signature comes back.
+	 * local-kms, like AWS, refuses with {@code
+	 * InvalidKeyUsageException}.
 	 */
 	@Test
 	void signingWithAnAlgorithmTheKeyDoesNotOfferFailsClosed() {
@@ -213,8 +207,8 @@ class KmsSdkContractIT {
 	}
 
 	/**
-	 * A truncated signature keeps a well-formed {@code SEQUENCE} header, so it is
-	 * the failure a shape check passes and only a verification catches.
+	 * A truncated signature keeps a well-formed {@code SEQUENCE} header, so only a
+	 * verification catches it.
 	 */
 	@Test
 	void aTruncatedSignatureFailsClosed() throws Exception {
@@ -231,10 +225,8 @@ class KmsSdkContractIT {
 	}
 
 	/**
-	 * The refusal reaches the CA backend as a refusal: {@code KmsCaBackend} hashes,
-	 * delegates and normalizes, and a signing failure has to come out of it rather
-	 * than becoming an empty or partial signature the certificate assembler would
-	 * happily encode.
+	 * The refusal must come out of {@code KmsCaBackend} as a refusal, not an empty
+	 * or partial signature the certificate assembler would encode.
 	 */
 	@Test
 	void aRefusedSignatureLeavesTheCaBackendWithNothingToNormalize() {
@@ -322,10 +314,9 @@ class KmsSdkContractIT {
 	}
 
 	/**
-	 * A KMS endpoint that answers with bytes no real KMS would send. Only the
-	 * response body is crafted; everything that reads it - the SDK's protocol and
-	 * error unmarshallers, then {@link AwsKmsSigner}'s guards - is the production
-	 * path.
+	 * A KMS endpoint answering with bytes no real KMS sends. Only the response body
+	 * is crafted; the SDK unmarshallers and {@link AwsKmsSigner}'s guards are the
+	 * production path.
 	 */
 	private static final class KmsEndpoint implements AutoCloseable {
 

@@ -16,9 +16,9 @@ import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * The evaluator's group semantics (D26): an allow selects by group only on
- * fresh membership; a deny rule or a lock selects on the last-known groups and,
- * under the deny stale policy, on unknown membership.
+ * An allow selects by group only on fresh membership; a deny rule or a lock
+ * selects on the last-known groups and, under the deny stale policy, on unknown
+ * membership.
  */
 class GroupMembershipEvaluationTest {
 

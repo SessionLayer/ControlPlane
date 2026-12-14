@@ -109,10 +109,9 @@ class AwsKmsSignerTest {
 	}
 
 	/**
-	 * The request is what makes the digest a digest: with {@code MessageType.RAW}
-	 * KMS would hash the 32 bytes again and produce a signature over the wrong
-	 * value, and with any other {@code SigningAlgorithm} the curve or hash would
-	 * not match the CA key at all.
+	 * With {@code MessageType.RAW} KMS would hash the 32 bytes again and sign the
+	 * wrong value; with another {@code SigningAlgorithm} the curve or hash would
+	 * not match the CA key.
 	 */
 	@Test
 	void sendsTheDigestAsADigestUnderEcdsaSha256ForThePinnedKey() throws Exception {
@@ -155,9 +154,9 @@ class AwsKmsSignerTest {
 	}
 
 	/**
-	 * A P1363 {@code r||s} signature in the DER position must fail - a test that
-	 * passes on either encoding proves {@code EcdsaSignatures.fromDer} is not
-	 * load-bearing, which is the specific bug it exists to prevent.
+	 * A P1363 {@code r||s} signature in the DER position must fail; a test passing
+	 * on either encoding would show {@code EcdsaSignatures.fromDer} is not
+	 * load-bearing.
 	 */
 	@Test
 	void aP1363ShapedSignatureInTheDerPositionFails() throws Exception {
@@ -172,8 +171,8 @@ class AwsKmsSignerTest {
 	}
 
 	/**
-	 * A truncated DER body is the failure a length check alone would miss: the
-	 * outer SEQUENCE header still looks right.
+	 * A truncated DER body is what a length check alone would miss: the outer
+	 * SEQUENCE header still looks right.
 	 */
 	@Test
 	void aTruncatedSignatureFails() throws Exception {
@@ -201,9 +200,8 @@ class AwsKmsSignerTest {
 	}
 
 	/**
-	 * The SDK models the signature as optional, so an absent one arrives as a null
-	 * - a signing refusal naming the key, not a {@link NullPointerException} from
-	 * somewhere in the middle of the guard chain.
+	 * The SDK models the signature as optional: an absent one must be a signing
+	 * refusal naming the key, not a {@link NullPointerException} mid-guard.
 	 */
 	@Test
 	void aResponseWithNoSignatureAtAllFails() {
@@ -218,10 +216,9 @@ class AwsKmsSignerTest {
 
 	/**
 	 * A response attributed to another key is refused even though it would verify:
-	 * the local check answers "is this the pinned key's signature", and this one
-	 * answers "did the service think it was signing with the pinned key". Both have
-	 * to hold, or a key policy or endpoint that quietly substitutes a key is
-	 * visible only in whichever check happens to notice.
+	 * the local check proves the pinned key signed it, this one that the service
+	 * thought it was signing with it. Both must hold, or a quietly substituted key
+	 * shows in only one check.
 	 */
 	@Test
 	void aResponseAttributedToADifferentKeyIsRefusedEvenWhenItVerifies() throws Exception {
@@ -253,9 +250,8 @@ class AwsKmsSignerTest {
 	}
 
 	/**
-	 * A disabled or pending-deletion key is an SDK exception, and its message is a
-	 * KMS response body: useful in a stack trace, never in a message that can reach
-	 * an API error or a span.
+	 * A disabled or pending-deletion key's SDK message is a KMS response body: fine
+	 * in a stack trace, never in a message that can reach an API error or span.
 	 */
 	@Test
 	void aKmsFailureIsWrappedWithoutTheUnderlyingMessage() {
@@ -271,9 +267,9 @@ class AwsKmsSignerTest {
 	}
 
 	/**
-	 * KMS never answered, or answered that it is throttling or failing: an outage
-	 * the Gateway fails over and retries. A disabled key, a key pending deletion or
-	 * a denied policy is a refusal and is not retried.
+	 * No answer, throttling or failing is an outage the Gateway fails over and
+	 * retries; a disabled key, pending deletion or denied policy is a refusal and
+	 * is not.
 	 */
 	@Test
 	void kmsOutagesAreRetryableAndRefusalsAreNot() {

@@ -15,45 +15,43 @@ import software.amazon.awssdk.services.kms.model.KeySpec;
 import software.amazon.awssdk.services.kms.model.KeyUsageType;
 
 /**
- * The local KMS the {@code aws_kms} integration tests run against: local-kms,
- * which generates real asymmetric keys and produces real ECDSA signatures over
- * the real AWS protocol, so those tests exercise the genuine SDK path - SigV4
- * request signing, endpoint resolution, the credential chain, DER response
- * handling - rather than a double of the {@link KmsSigner} seam.
+ * local-kms generates real asymmetric keys and real ECDSA signatures over the
+ * real AWS protocol, so the {@code aws_kms} integration tests exercise the
+ * genuine SDK path (SigV4, endpoint resolution, credential chain, DER handling)
+ * rather than a double of the {@link KmsSigner} seam.
  *
  * <p>
- * One fidelity gap matters when reading a test that works around it: local-kms
- * evaluates no IAM policy and checks no request signature, so a request
- * carrying invalid credentials is served exactly as a valid one is and a
- * rejected credential cannot originate here. Everything the tests do rely on
- * matches AWS: a DER {@code SEQUENCE} from {@code Sign} over a
- * {@code DIGEST}-type message, the full key ARN echoed as {@code KeyId} by both
- * {@code Sign} and {@code GetPublicKey}, {@code KeySpec} and
- * {@code SigningAlgorithms} in {@code GetPublicKey}, {@code DisabledException}
- * for a disabled key (from {@code GetPublicKey} as well as {@code Sign}),
+ * One fidelity gap matters: local-kms evaluates no IAM policy and checks no
+ * request signature, so a rejected credential cannot originate here. The rest
+ * matches AWS: a DER {@code SEQUENCE} from {@code Sign} over a {@code DIGEST}
+ * message, the full key ARN echoed as {@code KeyId} by {@code
+ * Sign} and {@code GetPublicKey}, {@code KeySpec} and {@code SigningAlgorithms}
+ * in {@code
+ * GetPublicKey}, {@code DisabledException} for a disabled key,
  * {@code KMSInvalidStateException} for one pending deletion,
  * {@code InvalidKeyUsageException} for an algorithm the key does not offer, and
  * alias resolution.
  */
 public final class LocalKms {
 
-	/** Every ARN this KMS issues is under this account. */
 	public static final String ACCOUNT_ID = "000000000000";
 
 	private static final String REGION = "us-east-1";
 	private static final int PORT = 8080;
 
-	// local-kms checks no signature, so any credential will do; these only have to
-	// be present for the SDK to sign at all.
+	// local-kms checks no signature; credentials only have to be present for the
+	// SDK to sign.
 	private static final String ACCESS_KEY = "test";
 	private static final String SECRET_KEY = "test";
 
 	@SuppressWarnings("resource")
 	private static final GenericContainer<?> CONTAINER = new GenericContainer<>(
 			DockerImageName.parse(TestImages.LOCAL_KMS))
-			// The image defaults to account 111122223333 and eu-west-2. The account has
-			// to differ from the foreign one AwsKmsRotationIT names, and the region has
-			// to be the one the clients below sign for, since ARNs carry both.
+			// The image defaults to account 111122223333 and eu-west-2. The account must
+			// differ
+			// from the foreign one AwsKmsRotationIT names, and the region must be the one
+			// the
+			// clients sign for, since ARNs carry both.
 			.withEnv("KMS_ACCOUNT_ID", ACCOUNT_ID).withEnv("KMS_REGION", REGION).withExposedPorts(PORT)
 			// Any request reaching the server gets an answer; a GET is refused as 405.
 			.waitingFor(Wait.forHttp("/").forPort(PORT).forStatusCode(405));
@@ -62,10 +60,11 @@ public final class LocalKms {
 
 	static {
 		CONTAINER.start();
-		// AwsKmsSignerFactory builds a DefaultCredentialsProvider and exposes no seam
-		// for credentials, deliberately. System properties are that chain's first
-		// link, so this is how the fixture's credentials reach the production
-		// factory: through the real chain rather than around it.
+		// The factory exposes no credentials seam, deliberately. System properties are
+		// the default
+		// chain's first link, so the fixture's credentials reach the production factory
+		// through the
+		// real chain.
 		System.setProperty("aws.accessKeyId", ACCESS_KEY);
 		System.setProperty("aws.secretAccessKey", SECRET_KEY);
 		ADMIN = KmsClient.builder().region(Region.of(REGION)).endpointOverride(endpoint()).credentialsProvider(
@@ -84,10 +83,8 @@ public final class LocalKms {
 	}
 
 	/**
-	 * Key administration - {@code CreateKey}, {@code DisableKey},
-	 * {@code CreateAlias} - which is fixture setup, not a path the Control Plane
-	 * has or wants: its documented IAM surface is {@code kms:Sign} plus
-	 * {@code kms:GetPublicKey} on one key.
+	 * Key administration is fixture setup, not a Control Plane path: its documented
+	 * IAM surface is {@code kms:Sign} plus {@code kms:GetPublicKey} on one key.
 	 */
 	public static KmsClient admin() {
 		return ADMIN;

@@ -28,7 +28,7 @@ import org.springframework.web.reactive.function.client.WebClient;
  * workload issuer whose JWKS cannot be fetched (refused, or never answering)
  * makes the join {@code UNAVAILABLE}, which the Agent retries. A token the
  * issuer's published keys do not verify stays {@code UNAUTHENTICATED}, so a
- * forged signature can never be made to look retryable.
+ * forged signature can never look retryable.
  */
 class OidcJoinVerifierAvailabilityTest {
 
@@ -80,7 +80,6 @@ class OidcJoinVerifierAvailabilityTest {
 		assertThat(refusal(verifier, sign("k1", ISSUER)).reason()).isEqualTo(Reason.UNAVAILABLE);
 	}
 
-	/** The control: this issuer and verifier accept a genuine token. */
 	@Test
 	void aGenuineTokenFromAReachableIssuerIsAccepted() throws Exception {
 		idp = new StubIdp("unused");
@@ -102,8 +101,8 @@ class OidcJoinVerifierAvailabilityTest {
 	}
 
 	/**
-	 * A key id the issuer does not publish: the JWKS is fetched again and still has
-	 * no such key.
+	 * A key id the issuer does not publish: the JWKS is fetched again and still
+	 * lacks it.
 	 */
 	@Test
 	void aKeyTheIssuerDoesNotPublishStaysUnauthenticated() throws Exception {
