@@ -5,12 +5,10 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
 
 /**
- * {@link DataSourceAutoConfiguration} is excluded on purpose: the application
- * runtime accesses Postgres exclusively over R2DBC (fully non-blocking), so
- * there must be no primary blocking JDBC {@code DataSource} on the request
- * path. Flyway still gets its own dedicated JDBC datasource built from
- * {@code spring.flyway.*} at startup (Flyway is JDBC-only). This is an
- * intentional R2DBC-runtime / JDBC-Flyway split, not an oversight.
+ * {@link DataSourceAutoConfiguration} is excluded on purpose: the runtime uses
+ * Postgres only over R2DBC, so there must be no blocking JDBC
+ * {@code DataSource} on the request path. Flyway (JDBC-only) builds its own
+ * from {@code spring.flyway.*} at startup.
  */
 @SpringBootApplication(exclude = DataSourceAutoConfiguration.class)
 public class ControlplaneApplication {

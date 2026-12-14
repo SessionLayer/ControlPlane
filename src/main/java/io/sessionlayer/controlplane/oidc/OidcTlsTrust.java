@@ -13,14 +13,12 @@ import java.util.Collection;
 import javax.net.ssl.TrustManagerFactory;
 
 /**
- * The trust an OIDC client verifies its issuer's certificate with when a PEM
- * bundle is configured for it ({@code sessionlayer.oidc.tls.ca-file} for the
- * sign-in identity provider, {@code sessionlayer.agent-join.oidc.tls.ca-file}
- * for the workload issuer Agents join with): the certificates in that bundle
- * and nothing else, the same rule as
- * {@code sessionlayer.recording.worm.tls.ca-file}. Scoped to that one client,
- * so a private CA for an issuer never widens what the rest of the process
- * trusts.
+ * With a PEM bundle configured ({@code sessionlayer.oidc.tls.ca-file} for the
+ * sign-in IdP, {@code sessionlayer.agent-join.oidc.tls.ca-file} for the
+ * workload issuer), an OIDC client trusts the certificates in that bundle and
+ * nothing else, as for {@code sessionlayer.recording.worm.tls.ca-file}. Scoped
+ * to that one client, so a private CA never widens the rest of the process's
+ * trust.
  */
 public final class OidcTlsTrust {
 
@@ -29,17 +27,14 @@ public final class OidcTlsTrust {
 	private OidcTlsTrust() {
 	}
 
-	/** The sign-in identity provider's trust, as {@link #forBundle} gives it. */
 	static TrustManagerFactory forProperties(OidcProperties properties) {
 		return forBundle(CA_FILE, properties.getTls().getCaFile(), "sessionlayer.oidc.issuer", properties.getIssuer());
 	}
 
 	/**
-	 * The trust for the PEM bundle {@code caFile}, configured as {@code setting},
-	 * or {@code null} when none is configured. Refuses a bundle when
-	 * {@code endpoint}, the URL it is for (configured as {@code endpointSetting}),
-	 * uses {@code http}, where no TLS would ever be negotiated and the setting
-	 * would only look like protection.
+	 * {@code null} when no bundle is configured. Refuses a bundle when
+	 * {@code endpoint} (configured as {@code endpointSetting}) uses {@code http}:
+	 * no TLS would be negotiated and the setting would only look like protection.
 	 */
 	public static TrustManagerFactory forBundle(String setting, String caFile, String endpointSetting,
 			String endpoint) {

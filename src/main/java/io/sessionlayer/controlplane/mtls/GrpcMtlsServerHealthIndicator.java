@@ -5,8 +5,8 @@ import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.stereotype.Component;
 
 /**
- * The {@code grpcMtls} health contributor, a member of the readiness group: the
- * replica is ready only while its mTLS gRPC listener is bound and not draining.
+ * Member of the readiness group: ready only while the mTLS gRPC listener is
+ * bound and not draining.
  */
 @Component("grpcMtls")
 public class GrpcMtlsServerHealthIndicator implements HealthIndicator {

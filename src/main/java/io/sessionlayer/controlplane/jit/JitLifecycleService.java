@@ -166,9 +166,9 @@ public class JitLifecycleService {
 								.then(Mono.error(new JitException(JitException.Reason.NOT_PENDING,
 										"jit request is not pending approval")));
 					}
-					// The approval window is a hard clock: an approval landing after it (before
-					// the sweep) must NOT grant a fresh TTL - lazily flip to EXPIRED + audit and
-					// reject, symmetric with the grant path's read-time expiry.
+					// The approval window is a hard clock: a late approval (before the sweep)
+					// must NOT grant a fresh TTL - flip to EXPIRED + audit and reject, as the
+					// grant path does at read time.
 					if (elapsed(request.approvalDeadline(), now)) {
 						return lazilyExpire(request, now).then(Mono.error(
 								new JitException(JitException.Reason.NOT_PENDING, "the approval window has elapsed")));
@@ -204,8 +204,8 @@ public class JitLifecycleService {
 		boolean complete = level + 1 >= chain.size();
 		if (complete) {
 			// The grant clock starts at final approval, from the SUBMIT-time snapshot of
-			// the policy max_ttl (never re-read live - a mid-flight policy edit/delete
-			// cannot widen or fail-open the grant), bounded by the cluster ceiling.
+			// the policy max_ttl (never re-read: a mid-flight policy edit/delete cannot
+			// widen the grant), bounded by the cluster ceiling.
 			Instant grantExpiry = now.plus(grantTtl(request.policyMaxTtlSeconds()));
 			JitRequest approved = request.approved(approvals, grantExpiry, approver, now);
 			return tx.transactional(requests.save(approved)
@@ -236,9 +236,9 @@ public class JitLifecycleService {
 
 	public Mono<JitRequest> revoke(UUID requestId, String actor, String reason) {
 		Instant now = Instant.now();
-		// The lock exists ONLY to tear down the LIVE session, so give it a bounded,
-		// self-clearing TTL (the REVOKED state blocks re-auth) and target the grant's
-		// IDENTITY only - a node facet would strict-lock EVERY user on the target node.
+		// The lock only tears down the LIVE session: bounded, self-clearing TTL (the
+		// REVOKED state blocks re-auth), grant's IDENTITY only - a node facet would
+		// strict-lock EVERY user on the node.
 		int ttlSeconds = (int) Math.max(1, properties.getRevokeLockTtl().toSeconds());
 		Instant expiresAt = now.plusSeconds(ttlSeconds);
 		Mono<Revocation> committed = tx.transactional(requests.findById(requestId)
@@ -368,11 +368,10 @@ public class JitLifecycleService {
 		return auditTransition(request, "jit.approve", "denied", detail("reason", reason, "approver", approver));
 	}
 
-	// The correlation key for a JIT chain is the request id: the connect it
-	// authorizes stamps the same value (its ssh_session.jit_request_id), so one
-	// correlation_id search returns requested → approved → connect → run → replay.
-	// The node-label snapshot is stamped too so a node-label-scoped auditor sees
-	// the approval events, not just the connect.
+	// The correlation key for a JIT chain is the request id; the connect stamps the
+	// same value (ssh_session.jit_request_id), so one correlation_id search returns
+	// requested → approved → connect → run → replay. The node-label snapshot is
+	// stamped too so a node-label-scoped auditor sees the approvals.
 	private Mono<Void> auditTransition(JitRequest request, String action, String outcome, Map<String, String> detail) {
 		Map<String, String> full = new HashMap<>(detail);
 		full.put("state", request.state());

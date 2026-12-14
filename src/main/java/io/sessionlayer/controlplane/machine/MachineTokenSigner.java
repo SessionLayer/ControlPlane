@@ -20,20 +20,17 @@ import org.springframework.stereotype.Component;
  * Signs the machine access tokens {@code POST /v1/oauth2/token} issues.
  *
  * <p>
- * The key is HKDF'd from the operator KEK rather than generated per process. A
- * per-process key is invisible on one replica and breaks the moment there are
- * two: a token minted by one is rejected by the other, so a client on the
- * chart's default {@code replicaCount: 2} sees roughly half its calls answered
- * 401 with nothing in either replica's log. The KEK is already required,
- * already shared by every replica, and already stable across restarts, which is
- * exactly what this key has to be - so tokens now also survive a rolling
+ * The key is HKDF'd from the operator KEK rather than generated per process: a
+ * per-process key breaks with two replicas (the chart default), since a token
+ * minted by one is rejected by the other, so roughly half a client's calls
+ * would get 401 with nothing in either log. The KEK is already required, shared
+ * by every replica and stable across restarts, so tokens also survive a rolling
  * update.
  *
  * <p>
- * Symmetric on purpose: this Control Plane is the only issuer and the only
- * verifier of these tokens. Nothing outside it validates one, no JWKS is
- * published, and an asymmetric key here would buy a public half nobody reads at
- * the cost of somewhere to keep the private half.
+ * Symmetric on purpose: this Control Plane is the only issuer and verifier of
+ * these tokens and publishes no JWKS, so an asymmetric key would only add a
+ * private half to store.
  */
 @Component
 public class MachineTokenSigner {

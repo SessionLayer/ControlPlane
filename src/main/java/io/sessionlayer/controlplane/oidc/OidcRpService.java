@@ -202,10 +202,9 @@ public class OidcRpService {
 				: err.getClass().getSimpleName();
 	}
 
-	// The capture never fails the sign-in. The token was validated just above,
-	// so reading its claim set here decides nothing about trust, only what the
-	// IdP asserted: the groups claim (absent asserts nothing, malformed makes
-	// membership unknown) and when it asserted them (iat).
+	// The capture never fails the sign-in. The token was validated above, so this
+	// decides nothing about trust, only what the IdP asserted: the groups claim
+	// (absent asserts nothing, malformed makes membership unknown) and its iat.
 	private Mono<Boolean> captureGroups(String idToken, ResolvedIdentity resolved, String purpose) {
 		GroupSnapshotSource source = "device".equals(purpose)
 				? GroupSnapshotSource.DEVICE_FLOW

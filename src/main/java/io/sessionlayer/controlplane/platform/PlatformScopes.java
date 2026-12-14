@@ -15,9 +15,9 @@ public final class PlatformScopes {
 		if (!scope.isObject() || request == null) {
 			return false;
 		}
-		// Degenerate facets impose no constraint (fail closed). Must mirror
-		// AuditSearchSql
-		// predicate so search filter and single-event check never diverge.
+		// Degenerate facets impose no constraint (fail closed). Must mirror the
+		// AuditSearchSql predicate so search filter and single-event check never
+		// diverge.
 		boolean anyConstraint = false;
 		JsonNode nodeLabels = scope.get("node_labels");
 		if (nodeLabels != null && nodeLabels.isObject() && !nodeLabels.isEmpty()) {

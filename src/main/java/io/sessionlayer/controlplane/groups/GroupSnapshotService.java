@@ -42,21 +42,19 @@ import tools.jackson.databind.JsonNode;
  *
  * <p>
  * A snapshot is captured from a validated token of the configured IdP at every
- * OIDC sign-in the Control Plane sees ({@link GroupSnapshotSource}). It records
- * the groups, when the IdP asserted them (the token's {@code iat}), the IdP
- * subject, and where it was captured. Captures are monotonic: an assertion
- * older than the stored one never replaces it, so replaying an old token cannot
- * roll membership back. Every capture that changes the row is audited
- * ({@code groups.snapshot.capture}) in the same transaction as the write.
+ * OIDC sign-in the Control Plane sees ({@link GroupSnapshotSource}): the
+ * groups, the token's {@code iat}, the IdP subject and the source. Captures are
+ * monotonic: an older assertion never replaces the stored one, so replaying an
+ * old token cannot roll membership back. Every capture that changes the row is
+ * audited ({@code groups.snapshot.capture}) in the same transaction.
  *
  * <p>
  * A sign-in that cannot be captured never leaves the previous snapshot vouching
  * for the identity: a malformed groups claim, a storage failure, or a token
- * from a different IdP subject while the snapshot is fresh (a token with no
- * {@code sub} counts as a different subject) invalidates the snapshot, so
- * membership becomes unknown, and is audited as a failure. A token with no
- * groups claim at all asserts nothing and changes nothing: the requester chose
- * its scopes.
+ * from a different IdP subject while the snapshot is fresh (no {@code sub}
+ * counts as a different subject) invalidates it, so membership becomes unknown,
+ * and is audited as a failure. A token with no groups claim asserts nothing and
+ * changes nothing: the requester chose its scopes.
  *
  * <p>
  * Freshness is the assertion's age against {@code snapshot-ttl}; an invalidated
@@ -78,11 +76,9 @@ public class GroupSnapshotService implements GroupMembershipSource {
 
 	private static final Logger LOG = LoggerFactory.getLogger(GroupSnapshotService.class);
 
-	// A Dashboard re-presents the same groups on every token refresh.
-	// Rewriting the row (and auditing it) for each would turn a sign-in into
-	// an audit stream, so a bearer whose groups are unchanged only refreshes
-	// an assertion at least this old. Bounded by a quarter of the TTL so a
-	// short TTL is never outrun.
+	// The Dashboard re-presents the same groups on every token refresh; rewriting
+	// and auditing each would flood the audit stream, so unchanged groups only
+	// refresh an assertion at least this old. Capped at a quarter of the TTL.
 	private static final Duration BEARER_REFRESH_GRANULARITY = Duration.ofHours(1);
 
 	private static final int BEARER_CACHE_SIZE = 4096;
@@ -92,11 +88,11 @@ public class GroupSnapshotService implements GroupMembershipSource {
 			SELECT groups, asserted_at, source, invalidated_at FROM runtime.identity_group_snapshot
 			WHERE identity = :identity""";
 
-	// prev and the upsert see the same statement snapshot, so prev is the row
-	// as it was before this capture. The WHERE keeps captures monotonic in
-	// asserted_at, refuses a different IdP subject while the stored assertion
-	// is fresh, and skips a rewrite that would change nothing but a recent
-	// timestamp. (xmax = 0) is true only for a freshly inserted row.
+	// prev and the upsert share one statement snapshot, so prev is the row before
+	// this capture. The WHERE keeps captures monotonic in asserted_at, refuses a
+	// different IdP subject while the stored assertion is fresh, and skips a
+	// rewrite that changes nothing but a recent timestamp. (xmax = 0) is true only
+	// for a freshly inserted row.
 	private static final String CAPTURE = """
 			WITH prev AS (
 			    SELECT groups, subject, asserted_at FROM runtime.identity_group_snapshot WHERE identity = :identity
@@ -139,9 +135,8 @@ public class GroupSnapshotService implements GroupMembershipSource {
 	private final GroupSnapshotProperties properties;
 	private final MeterRegistry meters;
 
-	// identity -> the newest bearer assertion this replica has already handled,
-	// so a token re-presented on every REST call costs no database write and
-	// logs its missing claim once.
+	// identity -> newest bearer assertion already handled on this replica: a token
+	// re-presented on every REST call costs no write and logs a missing claim once.
 	private final Map<String, BearerSeen> bearerSeen = new LinkedHashMap<>(256, 0.75f, true) {
 		@Override
 		protected boolean removeEldestEntry(Map.Entry<String, BearerSeen> eldest) {
@@ -288,7 +283,6 @@ public class GroupSnapshotService implements GroupMembershipSource {
 	}
 
 	/**
-	 * Records what a validated IdP token asserted about {@code identity}'s groups.
 	 * Never fails the caller's sign-in: a capture that cannot be written
 	 * invalidates the previous snapshot instead, so membership is unknown (fail
 	 * closed), and is audited.
@@ -359,9 +353,8 @@ public class GroupSnapshotService implements GroupMembershipSource {
 	}
 
 	/**
-	 * Marks the identity's snapshot unknown and audits why. Never errors: if even
-	 * this write fails the store is unreachable, and Authorize, which reads the
-	 * same store, fails closed on its own.
+	 * Never errors: if even this write fails the store is unreachable, and
+	 * Authorize, which reads the same store, fails closed on its own.
 	 */
 	private Mono<Void> invalidate(String identity, GroupSnapshotSource source, String reason, String outcome) {
 		return invalidate(identity, source, reason, outcome, Map.of());
@@ -398,8 +391,7 @@ public class GroupSnapshotService implements GroupMembershipSource {
 		return quarterTtl.compareTo(BEARER_REFRESH_GRANULARITY) < 0 ? quarterTtl : BEARER_REFRESH_GRANULARITY;
 	}
 
-	// Errors propagate to the public entry points, which turn them into an
-	// invalidation.
+	// Errors propagate to the public entry points, which invalidate.
 	private Mono<Boolean> write(String identity, Set<String> groups, Instant assertedAt, GroupSnapshotSource source,
 			String subject, Duration refreshGranularity) {
 		if (identity == null || identity.isBlank()) {
@@ -411,9 +403,9 @@ public class GroupSnapshotService implements GroupMembershipSource {
 		Instant asserted = assertedAt == null || assertedAt.isAfter(now) ? now : assertedAt;
 		Instant staleBefore = now.minus(properties.getSnapshotTtl());
 		if (subject == null || subject.isBlank()) {
-			// Without a sub the CP cannot tell whose groups these are, so the token
-			// counts as another subject: nothing is captured, and the identity's
-			// snapshot stops vouching for it (fail closed).
+			// Without a sub the CP cannot tell whose groups these are: treated as
+			// another subject, so nothing is captured and the snapshot stops vouching
+			// (fail closed).
 			LOG.warn("a {} token without a 'sub' claim was refused; the identity's group membership is unknown "
 					+ "until a token with its subject is captured", source.value());
 			return invalidate(identity, source, REASON_SUBJECT_MISMATCH, "denied", Map.of("subject", "missing"))

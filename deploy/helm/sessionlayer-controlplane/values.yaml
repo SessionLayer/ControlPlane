@@ -150,14 +150,12 @@ updateStrategy:
   type: RollingUpdate
   rollingUpdate:
     maxSurge: 1
-    # Two replicas can run Flyway at once during a rollout, which is safe:
-    # Flyway takes a database-level lock, so the second pod waits, then finds
-    # nothing pending. Keeping a replica available throughout is therefore the
-    # cheap half of the trade. Schema forward-compatibility across the two
-    # image versions coexisting during a rollout stays an application concern.
-    # Old pods keep serving after the first new pod migrates, but one that
-    # restarts then refuses to start, since the schema is newer than its
-    # release, and stays down until the rollout replaces it.
+    # Two replicas can run Flyway at once during a rollout, which is safe: its
+    # database-level lock makes the second pod wait, then find nothing pending.
+    # Schema forward-compatibility across the two coexisting image versions stays
+    # an application concern: old pods keep serving after the first new pod
+    # migrates, but one that restarts refuses to start (the schema is newer than
+    # its release) and stays down until the rollout replaces it.
     maxUnavailable: 0
 
 tmpVolume:

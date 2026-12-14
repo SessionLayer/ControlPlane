@@ -35,7 +35,6 @@ public class IdTokenValidator {
 
 	public static final class InvalidIdToken extends RuntimeException {
 
-		/** The identity claim the CP is configured to key principals by is absent. */
 		public static final String IDENTITY_CLAIM_MISSING = "identity_claim_missing";
 		/** {@code identity-claim=email}, and the IdP did not vouch for the address. */
 		public static final String EMAIL_NOT_VERIFIED = "email_not_verified";
@@ -92,8 +91,8 @@ public class IdTokenValidator {
 	 * {@code identity-claim=email}, vouched for by {@code email_verified} unless
 	 * the opt-out covers its absence, and made only of characters an identifier may
 	 * carry ({@link Identities#isAcceptableEmail}). An email is returned folded
-	 * ({@link Identities#fold}); any other claim exactly as sent. No claim value
-	 * may enter the service-account namespace.
+	 * ({@link Identities#fold}), any other claim as sent. No value may enter the
+	 * service-account namespace.
 	 *
 	 * @throws InvalidIdToken
 	 *             with {@link InvalidIdToken#IDENTITY_CLAIM_MISSING},

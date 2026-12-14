@@ -35,11 +35,9 @@
 #
 # MAVEN_REPOSITORY, when set, names a host directory the container uses as its
 # local Maven repository, read-write, instead of an empty one. CI points it at a
-# cached ~/.m2/repository: a build from an empty repository fetches every plugin
-# and dependency from Maven Central, twice per run, and Central answers bursts
-# of requests with 429. The dependencies are the same files either way, so the
-# jar does not change. The release workflow leaves it unset and resolves
-# everything from Maven Central.
+# cached ~/.m2/repository: from empty, each build fetches everything from Maven
+# Central, which answers bursts with 429. The files are the same either way, so
+# the jar does not change. The release workflow leaves it unset.
 #
 # MAVEN_WRAPPER_DISTS, when set, names a ~/.m2/wrapper/dists tree in which the
 # wrapper has already installed this distribution, after checking it against
@@ -50,10 +48,8 @@
 # MAVEN_SETTINGS, when set, names a host Maven settings file the container's
 # Maven reads (-s), mounted read-only. CI points it at
 # .github/ci-maven-settings.xml, which resolves through Google's mirror of Maven
-# Central: Central answers runners with 429 for minutes at a time, and a cold
-# MAVEN_REPOSITORY fetches everything. The mirror serves the same files, so the
-# jar does not change. The release workflow leaves it unset and resolves
-# everything from Maven Central.
+# Central (Central answers runners with 429 for minutes at a time). Same files,
+# so the jar does not change. The release workflow leaves it unset.
 set -euo pipefail
 
 BUILD_IMAGE=amazoncorretto:25@sha256:10a3c794ac57ecfc386938283fba9da351c5f0bda3a155482a1193b9806f1854

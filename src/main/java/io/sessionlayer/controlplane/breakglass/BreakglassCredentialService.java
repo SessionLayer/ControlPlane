@@ -36,7 +36,6 @@ public class BreakglassCredentialService {
 	private final TransactionalOperator tx;
 	private final DatabaseClient db;
 
-	/** Why a registration was refused for a key that has a live pin. */
 	public static final String KEY_PINNED = "the key has a live pin: revoke its pins before registering it for"
 			+ " break-glass";
 

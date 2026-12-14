@@ -37,21 +37,21 @@ import reactor.core.publisher.Mono;
  *
  * <p>
  * A successful ResolveOtp, or a PollDeviceFlow that reports APPROVED, mints a
- * single-use pin token bound to the calling Gateway, the resolved identity and
- * the login's source address. Only its SHA-256 is stored, and it lives 60 s.
- * The first Authorize of the connection presents it beside the fingerprint of a
- * key the client proved it holds. That Authorize consumes the token whatever
- * the decision, and on an ALLOW whose token binding holds, this pins the key:
- * to the decision's identity, its allowed logins, the request's address as a
- * /32 (/64 for IPv6), and the earlier of the grant expiry and
+ * single-use pin token (only its SHA-256 stored, 60 s) bound to the calling
+ * Gateway, the resolved identity and the login's source address. The first
+ * Authorize of the connection presents it beside the fingerprint of a key the
+ * client proved it holds. That Authorize consumes the token whatever the
+ * decision, and on an ALLOW whose token binding holds, pins the key to the
+ * decision's identity and allowed logins, the request's address as a /32 (/64
+ * for IPv6), and the earlier of the grant expiry and
  * {@code sessionlayer.pins.auto-pin-max-ttl}. Nothing the request carries
  * chooses any of those terms.
  *
  * <p>
- * The pin step never changes the decision and never fails it. It runs after the
- * decision's transaction has committed, so a pin can never exist for a decision
- * that rolled back. The pin and its {@code pin.create} record commit together,
- * and a failure there leaves no pin and the ALLOW standing.
+ * The pin step never changes or fails the decision: it runs after the
+ * decision's transaction committed, so no pin exists for a rolled-back
+ * decision. The pin and its {@code pin.create} record commit together; a
+ * failure there leaves no pin and the ALLOW standing.
  *
  * <p>
  * Three guards keep an automatic pin from changing what a key authenticates as.
@@ -69,7 +69,6 @@ public class AutoPinService {
 
 	private static final Logger LOG = LoggerFactory.getLogger(AutoPinService.class);
 
-	/** A pin token covers the one Authorize that follows the login. */
 	static final Duration TOKEN_TTL = Duration.ofSeconds(60);
 
 	// The pin step runs before the response is sent; it may not hold an ALLOW up.
@@ -120,9 +119,9 @@ public class AutoPinService {
 		return identity == null || identity.isBlank() ? null : identities.canonical(identity);
 	}
 
-	// Refused rather than clamped: a silently shortened cap would surprise the
-	// operator who set it, and a longer one would let a pin outlive the
-	// authorization horizon of the login that minted it.
+	// Refused rather than clamped: a silent shorter cap would surprise the
+	// operator,
+	// and a longer one would let a pin outlive the login's authorization horizon.
 	static Duration validatedCap(Duration cap, Duration maxGrantTtl) {
 		if (cap == null || cap.isZero() || cap.isNegative()) {
 			throw new IllegalStateException("sessionlayer.pins.auto-pin-max-ttl must be positive, got " + cap);
@@ -279,8 +278,7 @@ public class AutoPinService {
 					}
 					// A key once pinned to someone else stays theirs to automatic pinning, even
 					// revoked or expired: a host holding that person's forwarded agent can prove
-					// the key on its own connection and finish its own OTP. Only an admin pins it
-					// to another identity.
+					// the key itself and finish its own OTP. Only an admin re-pins it.
 					boolean wasPinnedElsewhere = existing.stream()
 							.anyMatch(other -> !identity.equals(canonical(other.identity())));
 					if (wasPinnedElsewhere) {

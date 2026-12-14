@@ -36,9 +36,9 @@ public class PinService {
 			+ " character that could pass for another address, or a service account not spelled sa:<name>";
 
 	// One statement over every live pin of the identity: PostgreSQL row-locks each,
-	// waits out a reissue in flight and re-checks the row once it commits, so the
-	// batch revokes all of them or none. The version moves as save() would move it,
-	// so a writer still holding the old version fails rather than overwrites.
+	// waits out a reissue in flight and re-checks the row, so the batch revokes all
+	// or none. The version moves as save() would, so a writer holding the old
+	// version fails rather than overwrites.
 	private static final String REVOKE_LIVE = """
 			UPDATE runtime.pin SET revoked_at = :now, version = version + 1, updated_at = :now
 			WHERE identity = :identity AND revoked_at IS NULL AND expires_at > :now
@@ -48,7 +48,6 @@ public class PinService {
 	public static final String BREAKGLASS_KEY_REFUSED = "the key is registered as a break-glass credential and"
 			+ " cannot be pinned";
 
-	/** The {@code pin.create} refusal reason for a break-glass key. */
 	static final String REASON_BREAKGLASS_KEY = "fingerprint_is_breakglass_credential";
 
 	private final DatabaseClient db;
@@ -79,9 +78,8 @@ public class PinService {
 		}
 		long cappedSeconds = Math.min(Math.max(1, ttlSeconds), authzProperties.getMaxGrantTtl().getSeconds());
 		Instant expiresAt = Instant.now().plus(Duration.ofSeconds(cappedSeconds));
-		// A break-glass key needs user verification to authenticate; pinned, it would
-		// authenticate with none. The refusal is audited in the same transaction and
-		// answered after it commits.
+		// A break-glass key needs user verification; pinned, it would need none. The
+		// refusal is audited in the same transaction and answered after it commits.
 		Mono<Optional<Pin>> body = PinKeyLock.acquire(db, fingerprint)
 				.then(breakglassCredentials.existsByKeyFingerprint(fingerprint)).flatMap(breakglassKey -> {
 					if (breakglassKey) {

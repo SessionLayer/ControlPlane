@@ -11,14 +11,12 @@
 # own startup sequencing with no extra plumbing; the readinessProbe below is
 # what actually enforces it.
 #
-# Rolling update with 2 replicas therefore CAN run Flyway from two pods at
-# once during the transition. This is safe, not just tolerated: Flyway's
-# Postgres support takes a DB-level lock before applying migrations, so the
-# second pod blocks until the first finishes, then finds nothing pending and
-# no-ops (MigrationIntegrityIT's `secondMigrateIsANoOp` covers this same
-# property for a single instance). The generous startupProbe below exists so
-# that lock wait - plus the two bounded ApplicationRunners - never trips a
-# restart mid-lock-wait. What this does NOT solve: forward-compatibility of
+# A rolling update with 2 replicas therefore CAN run Flyway from two pods at
+# once. That is safe: Flyway's Postgres support takes a DB-level lock, so the
+# second pod blocks until the first finishes, then finds nothing pending
+# (MigrationIntegrityIT's `secondMigrateIsANoOp` covers this for a single
+# instance). The generous startupProbe below exists so that lock wait - plus the
+# two bounded ApplicationRunners - never trips a restart mid-lock-wait. What this does NOT solve: forward-compatibility of
 # the schema across the two image versions coexisting during the rollout is
 # an application-level (expand/contract migration) concern, not a deploy-
 # manifest one. Old pods keep serving after the first new pod migrates, but

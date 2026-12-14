@@ -38,7 +38,6 @@ public class ProxyJumpHops {
 		this.db = db;
 	}
 
-	/** A hop decision as recorded, at the moment it was consumed. */
 	public record Hop(UUID gatewayId, UUID nodeId, String identity, Instant expiresAt, boolean live) {
 	}
 

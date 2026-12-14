@@ -12,18 +12,18 @@ import java.util.Set;
  * external CA - to a SessionLayer identity. The key id is never taken verbatim.
  *
  * <p>
- * Such a CA puts whatever its own configuration says in the key id. Vault
- * derives it from the token that signed ({@code key_id_format}), which names
- * the auth mount ({@code oidc-alice@corp}, {@code userpass-bob}), or collapses
- * every holder of one AppRole into {@code approle}; step-ca writes the
- * provisioner's subject. So the operator configures, per {@link Source}, an
- * anchored pattern with exactly one capture group; the identity is the capture,
- * after an optional prefix. The pattern is the boundary deciding which of the
- * CA's subjects may become which SessionLayer identities. Vault's display name
- * is {@code <auth mount path>-<name>}, so a pattern that anchors only the mount
- * prefix ({@code ^oidc-(.+)$}) also admits any auth mount whose path merely
- * starts with it - an AppRole mounted at {@code auth/oidc-alice} signs as
- * {@code oidc-alice}. Anchor the identity's own shape as well, as in
+ * Such a CA puts whatever its own configuration says in the key id: Vault
+ * derives it from the signing token ({@code key_id_format}), naming the auth
+ * mount ({@code oidc-alice@corp}, {@code userpass-bob}) or collapsing every
+ * holder of one AppRole into {@code approle}; step-ca writes the provisioner's
+ * subject. So the operator configures, per {@link Source}, an anchored pattern
+ * with exactly one capture group; the identity is the capture, after an
+ * optional prefix. The pattern is the boundary deciding which of the CA's
+ * subjects may become which SessionLayer identities. Vault's display name is
+ * {@code <auth mount path>-<name>}, so a pattern anchoring only the mount
+ * prefix ({@code ^oidc-(.+)$}) also admits any mount whose path merely starts
+ * with it: an AppRole mounted at {@code auth/oidc-alice} signs as
+ * {@code oidc-alice}. Anchor the identity's own shape too, as in
  * {@code ^oidc-([^@\s]+@corp\.example)$}.
  *
  * <p>
@@ -149,7 +149,6 @@ public final class KeyIdMapping {
 		return pattern != null;
 	}
 
-	/** The property an operator sets to configure this mapping. */
 	public String patternProperty() {
 		return source.patternProperty();
 	}

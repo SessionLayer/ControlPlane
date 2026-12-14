@@ -25,24 +25,22 @@ import reactor.core.publisher.Mono;
  *
  * <p>
  * The Gateway matches a lock's {@code groups} facet against the groups signed
- * into a session's decision context: the CP's last-known groups at Authorize.
- * That alone cannot express unknown membership, and a context signed before a
+ * into a session's decision context (the CP's last-known groups at Authorize).
+ * That cannot express unknown membership, and a context signed before a
  * membership change keeps the old groups. So before a lock event leaves the CP,
  * every group lock in it also names, in its {@code identities} facet, each
- * identity with a live session that the lock covers under the same rules
- * Authorize uses ({@link GroupSnapshotService#classify}): a last-known member,
- * or (stale policy {@code deny}) an identity whose membership is unknown. The
- * Gateway's existing identity match then tears those sessions down and refuses
- * their channels. The stored lock is unchanged; only the wire copy is expanded.
+ * identity with a live session that the lock covers under Authorize's rules
+ * ({@link GroupSnapshotService#classify}): a last-known member, or (stale
+ * policy {@code deny}) an identity whose membership is unknown. The Gateway's
+ * identity match then tears those sessions down. The stored lock is unchanged;
+ * only the wire copy is expanded.
  *
  * <p>
- * The expansion is per Gateway: a stream names only identities with a live
- * session on the Gateway that opened it. A session lives on exactly one
+ * The expansion is per Gateway: a stream names only identities with an unended
+ * {@code ssh_session} on the Gateway that opened it. A session lives on one
  * Gateway, so this is complete for teardown, and no Gateway can push identities
  * into the lists, or the cap, that other Gateways receive. Identities without a
- * live session need no entry: their next connect goes through Authorize, which
- * applies the group lock itself. Live sessions are the unended
- * {@code ssh_session} rows.
+ * live session need no entry: their next connect goes through Authorize.
  *
  * <p>
  * Break-glass stays IdP-independent (D15): an identity with a live break-glass

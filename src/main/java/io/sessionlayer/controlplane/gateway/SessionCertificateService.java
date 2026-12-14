@@ -44,9 +44,8 @@ public class SessionCertificateService {
 		try {
 			subjectKey = SshEcdsaPublicKeys.parse(subjectPublicKeyBlob);
 		} catch (RuntimeException malformed) {
-			// Audited here rather than by the onErrorResume chain below, which this
-			// early return never enters: a refusal that leaves no trace is the one
-			// failure mode the signing path must not have, whatever the reason.
+			// Audited here, not by the onErrorResume chain below, which this early
+			// return never enters: a refusal must never leave no trace.
 			GatewayRequestException invalid = new GatewayRequestException(
 					GatewayRequestException.Reason.INVALID_ARGUMENT, "invalid subject public key");
 			return audit.record(callerGatewayId == null ? "unknown" : callerGatewayId.toString(), null, "session.sign",
@@ -73,9 +72,9 @@ public class SessionCertificateService {
 								.then(Mono.error(unavailable)))
 				// A backend that refused (a key service returning a signature that fails
 				// verification against the pinned key) is neither a client fault nor an
-				// absent CA, so it needs its own audited branch; one that could not be
-				// reached is an outage, audited like an absent CA. The reason is a fixed
-				// constant: a key service's response text must not reach the audit trail.
+				// absent CA: its own audited branch; an unreachable one is an outage,
+				// audited like an absent CA. The reason is a fixed constant: response text
+				// must not reach the audit trail.
 				.onErrorResume(CaSigningFailedException.class,
 						failed -> audit
 								.record(callerGatewayId == null ? "unknown" : callerGatewayId.toString(), null,
@@ -102,12 +101,10 @@ public class SessionCertificateService {
 	private static SignedInnerCert mint(SshCertSigner signer, ECPublicKey subjectKey, SessionSigningToken token) {
 		String principal = token.principal();
 		Set<String> capabilities = new HashSet<>(token.capabilities());
-		// The node-facing inner cert carries NO source-address. The node validates a
-		// cert's source-address against the GATEWAY's peer IP (the inner leg's TCP
-		// source), not the SSH client's, so pinning the client IP here rejects the
-		// valid cert in any multi-host / NAT / bridged deployment. Source-IP
-		// enforcement lives on the OUTER leg + the Authorize decision, which see the
-		// real client IP.
+		// The node-facing inner cert carries NO source-address: the node checks it
+		// against the GATEWAY's peer IP, not the SSH client's, so pinning the client
+		// IP would reject a valid cert under multi-host / NAT / bridging. Source-IP
+		// enforcement lives on the OUTER leg + the Authorize decision.
 		CertificateParameters params = CertificateProfiles.innerLegSessionCert(token.sessionId().toString(), principal,
 				principal, null, capabilities, serial(token.id()), Instant.now());
 		OpenSshCertificate cert = signer.signCertificate(new CertificateRequest(subjectKey, params));
