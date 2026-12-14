@@ -19,15 +19,14 @@ import org.springframework.stereotype.Component;
  * The WORM recording store has no default outside development.
  *
  * <p>
- * With {@code sessionlayer.ca.local.allow-dev-kek=true} - the same flag, and
- * the same posture, as the dev KEK and the dev database passwords - an unset
- * endpoint and unset credentials fall back to the development SeaweedFS
- * ({@value #DEV_ENDPOINT}) and its published credential, as the dev compose,
- * the quickstart and the tests expect. Without it, the Control Plane refuses to
- * start when the endpoint is unset, or when either credential is the published
- * development secret or a deploy example's {@value #PLACEHOLDER_PREFIX}...
- * placeholder. An unset access key and secret key stay unset: the store then
- * uses the AWS default credential chain (an IAM role).
+ * With {@code sessionlayer.ca.local.allow-dev-kek=true} (the flag the dev KEK
+ * and dev database passwords use) an unset endpoint and credentials fall back
+ * to the development SeaweedFS ({@value #DEV_ENDPOINT}) and its published
+ * credential. Without it, the Control Plane refuses to start when the endpoint
+ * is unset, or a credential is the published development secret or a deploy
+ * example's {@value #PLACEHOLDER_PREFIX}... placeholder. An unset access key
+ * and secret key stay unset: the store then uses the AWS default credential
+ * chain (an IAM role).
  *
  * <p>
  * A bean-factory post-processor so it decides before anything binds or dials
@@ -42,10 +41,7 @@ class WormStoreGuard implements BeanFactoryPostProcessor, EnvironmentAware, Prio
 	static final String SECRET_KEY = "sessionlayer.recording.worm.secret-key";
 	static final String ALLOW_DEV_FLAG = "sessionlayer.ca.local.allow-dev-kek";
 
-	/**
-	 * The development SeaweedFS's S3 API (the workspace compose and the
-	 * quickstart).
-	 */
+	/** The development SeaweedFS S3 API (workspace compose, quickstart). */
 	static final String DEV_ENDPOINT = "http://localhost:8333";
 	static final String DEV_ACCESS_KEY = "sessionlayer";
 	static final String DEV_SECRET_KEY = "sessionlayer-dev-secret";

@@ -92,8 +92,8 @@ public class AuditEventController implements AuditEventsApi {
 	}
 
 	/**
-	 * W-85. An unscoped {@code audit:read} only: a walk reaches rows and sequence
-	 * numbers a scoped reader may not see, as with the chain fields of a search.
+	 * Unscoped {@code audit:read} only: a walk reaches rows and sequence numbers a
+	 * scoped reader may not see.
 	 */
 	@Override
 	public Mono<ResponseEntity<AuditChainVerification>> verifyAuditChain(Long fromSeq, String recordHash,
@@ -141,8 +141,7 @@ public class AuditEventController implements AuditEventsApi {
 		return body;
 	}
 
-	// The contract's row has both hashes; a row the walk could not place (one
-	// without them) is reported in the failure instead.
+	// A row without both hashes is reported in the failure instead.
 	private static AuditChainRow toRow(AuditEvent event) {
 		if (event == null || event.prevHash() == null || event.recordHash() == null) {
 			return null;
@@ -155,8 +154,8 @@ public class AuditEventController implements AuditEventsApi {
 		return grant.unrestricted() ? List.of() : grant.scopes();
 	}
 
-	// Out-of-scope and absent return the same response; prevents probing for
-	// the existence of events outside the caller's scope.
+	// Out-of-scope and absent look the same, so a caller cannot probe for events
+	// outside its scope.
 	private static Mono<ResponseEntity<AuditEventResource>> notFound() {
 		return Mono.just(ResponseEntity.notFound().<AuditEventResource>build());
 	}

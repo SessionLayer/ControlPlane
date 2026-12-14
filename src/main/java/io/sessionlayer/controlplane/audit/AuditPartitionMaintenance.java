@@ -25,8 +25,8 @@ public class AuditPartitionMaintenance {
 		this.db = db;
 	}
 
-	// Fire-and-forget: NEVER block; a wedged create-ahead query must not abort CP
-	// boot (would crash-loop CP and take auth down).
+	// Fire-and-forget: a wedged create-ahead query must not block boot (a crash
+	// loop would take auth down).
 	@EventListener(ApplicationReadyEvent.class)
 	public void ensureOnStartup() {
 		ensureAhead("startup").subscribe(v -> {

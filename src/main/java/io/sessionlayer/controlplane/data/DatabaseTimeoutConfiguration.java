@@ -11,11 +11,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * Puts {@link DatabaseTimeoutProperties} on the connections: the runtime bounds
- * on every R2DBC pool connection, as startup parameters, and the migration
- * bounds on Flyway's connection, as its init SQL. A configuration in which a
- * runtime statement could outlive the request that issued it is refused at
- * startup.
+ * Runtime bounds go on every R2DBC pool connection as startup parameters,
+ * migration bounds on Flyway's connection as init SQL. A configuration in which
+ * a runtime statement could outlive its request is refused at startup.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(DatabaseTimeoutProperties.class)

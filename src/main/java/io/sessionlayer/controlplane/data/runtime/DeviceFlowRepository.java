@@ -13,8 +13,8 @@ public interface DeviceFlowRepository extends ReactiveCrudRepository<DeviceFlow,
 	Mono<DeviceFlow> findByUserCodeHash(String userCodeHash);
 
 	/**
-	 * Claims an authorized, unexpired flow's one pin token: 1 for the first caller,
-	 * 0 for every later or racing one.
+	 * Claims the flow's one pin token: 1 for the first caller, 0 for every later or
+	 * racing one.
 	 */
 	@Modifying
 	@Query("UPDATE runtime.device_flow SET pin_token_issued_at = now(), version = version + 1, updated_at = now() "

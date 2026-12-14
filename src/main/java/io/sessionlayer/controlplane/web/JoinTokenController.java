@@ -81,9 +81,8 @@ public class JoinTokenController implements JoinTokensApi {
 	@Override
 	public Mono<ResponseEntity<Void>> revokeJoinToken(UUID joinTokenId, ServerWebExchange exchange) {
 		return withPermission(PlatformPermissions.NODE_ENROLL, subject -> {
-			// Idempotent: 204 whether or not the token existed (revoking an already-gone /
-			// already-consumed token is a no-op; revocation of an issued identity is a
-			// Lock).
+			// Idempotent: 204 whether or not the token existed. Revoking an issued
+			// identity is a Lock, not this.
 			Mono<Void> revoked = tx.transactional(joinTokens.revoke(joinTokenId).then(audit.record(subject.identity(),
 					joinTokenId.toString(), "join_token.revoke", "success", null, null, Map.of())));
 			return revoked.thenReturn(ResponseEntity.noContent().<Void>build());

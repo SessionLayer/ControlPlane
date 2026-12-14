@@ -51,9 +51,9 @@ public class AgentIdentityService extends AgentIdentityGrpc.AgentIdentityImplBas
 			observer.onError(ProtocolNegotiation.noCommonVersion(request.getClient(), "RenewAgentIdentity"));
 			return;
 		}
-		// The interceptor resolved the caller synchronously into the gRPC context; read
-		// it before subscribing (the reactive callbacks run on other threads). Resolve
-		// the caller agent ONLY from the re-validated client-cert SAN, never a field.
+		// Read the peer before subscribing: the interceptor put it in the gRPC context,
+		// and the reactive callbacks run on other threads. The agent comes only from
+		// the re-validated client-cert SAN, never a request field.
 		MtlsPeer peer = MtlsContext.peer();
 		String presentedFingerprint = peer.certificate() == null
 				? null

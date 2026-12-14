@@ -109,16 +109,11 @@ public class RecordingAccessService {
 		return issue(subject, recordingId, PlatformPermissions.RECORDING_EXPORT, "recording.export");
 	}
 
-	// Replay/export are identical but for the permission + audited action. A caller
-	// holding NEITHER a scoped nor unscoped grant is denied BEFORE any recording
-	// lookup, so an unprivileged caller gets no 404/409/403 existence oracle and
-	// the
-	// probe is still audited. Denial (coarse or out-of-scope) completes EMPTY so
-	// the
-	// controller renders a bodiless 403 (the platform-RBAC no-disclosure idiom);
-	// the
-	// scoped deny is audited by authorize(). Among permission-holders, distinct
-	// 404/409/403 is accepted (UUIDv7 ids + contract-documented).
+	// A caller with no grant at all is denied before any recording lookup, so there
+	// is no 404/409/403 existence oracle, and the probe is still audited. Denial
+	// completes empty so the controller renders a bodiless 403; the scoped deny is
+	// audited by authorize(). Among permission-holders, distinct 404/409/403 is
+	// accepted (UUIDv7 ids, documented in the contract).
 	private Mono<PresignedAccess> issue(PlatformSubject subject, UUID recordingId, String permission,
 			String auditAction) {
 		return platformAuthorization.resolveScopeGrant(subject, permission).flatMap(grant -> {
@@ -136,19 +131,17 @@ public class RecordingAccessService {
 
 	private Mono<PresignedAccess> authorizeAndIssue(PlatformSubject subject, String permission, String auditAction,
 			RecordingRef ref, SshSession session, Map<String, String> labels) {
-		// The time facet scopes WHICH recordings (by the
-		// session's time), not WHEN the auditor clicks - matching audit-search's
-		// occurred_at semantics (PlatformScopes). Using wall-clock here would let an
-		// incident-window-scoped auditor replay any-dated session during the window.
+		// The time facet scopes by the session's time, not the click time, as in
+		// audit search (PlatformScopes). Wall-clock would let an incident-window
+		// auditor replay a session of any date during the window.
 		PlatformScope scope = new PlatformScope(labels, session.identity(), session.startedAt());
 		return platformAuthorization.authorize(subject, permission, scope).flatMap(decision -> {
 			if (!decision.allowed()) {
 				return Mono.empty();
 			}
-			// Only a replayable object gets a URL, and this is checked AFTER authorize so
-			// an out-of-scope caller learns nothing about the recording's state: a pruned
-			// object is erased; a still-recording or failed capture has no complete object.
-			// finalized + truncated stay replayable.
+			// Checked after authorize so an out-of-scope caller learns nothing about the
+			// recording's state. Pruned is erased; recording or failed has no complete
+			// object; finalized and truncated stay replayable.
 			if (ref.prunedAt() != null) {
 				return Mono.error(ApiProblemException.conflict("recording object has been erased"));
 			}
@@ -176,9 +169,8 @@ public class RecordingAccessService {
 		if (ref.wormMode() != null) {
 			detail.put("worm_mode", ref.wormMode());
 		}
-		// Replay/export inherit the session's access model, node-label snapshot and
-		// correlation key, so a (node-label-scoped) correlation_id search
-		// reconstructs the chain through to the replay - not just the connect event.
+		// Inherits the session's access model, label snapshot and correlation id, so a
+		// label-scoped correlation_id search reaches the replay, not just the connect.
 		return audit.record(AuditRecord.builder(subject.identity(), ref.id().toString(), action, "success")
 				.session(ref.sessionId()).node(session.nodeId()).detail(detail).accessModel(session.accessModel())
 				.nodeLabels(nodeLabels).correlationId(session.correlationId()).build());

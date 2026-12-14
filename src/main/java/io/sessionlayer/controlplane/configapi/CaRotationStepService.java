@@ -40,9 +40,9 @@ public class CaRotationStepService {
 	private static final String OUTGOING = "outgoing";
 
 	/**
-	 * SQLSTATE {@code foreign_key_violation}: the database refusing to make a CA
-	 * without key material active (trigger {@code ca_config_active_has_key}).
-	 * Nothing else a promote writes raises it.
+	 * SQLSTATE {@code foreign_key_violation}, raised by trigger
+	 * {@code ca_config_active_has_key} when a CA without key material would go
+	 * active. Nothing else a promote writes raises it.
 	 */
 	private static final String NO_KEY_MATERIAL = "23503";
 
@@ -66,8 +66,7 @@ public class CaRotationStepService {
 	}
 
 	/**
-	 * Makes the incoming CA {@code caId} its kind's active CA and moves the active
-	 * CA to {@code outgoing}, in one transaction with the audit record.
+	 * Promotes incoming CA {@code caId}; the active CA becomes {@code outgoing}.
 	 */
 	public Mono<CaConfig> promote(UUID caId, String actor) {
 		return cas.get(caId).flatMap(incoming -> {
@@ -77,10 +76,9 @@ public class CaRotationStepService {
 								+ "', not 'incoming': only a rotation's incoming CA can be promoted"));
 			}
 			String kind = incoming.caKind();
-			// rotation.promote moves whichever CA of the kind is incoming. Between the
-			// read above and the transaction, this one could have been deleted and
-			// another rotation begun; promoting that one in its place is refused, and the
-			// transaction rolls it back.
+			// rotation.promote moves whichever CA of the kind is incoming, which after a
+			// delete and a new rotation between the read above and the transaction would be
+			// a different one; that is refused and the transaction rolls back.
 			Mono<CaConfig> body = rotation.promote(kind).then(Mono.defer(() -> caConfigs.findById(caId)))
 					.filter(promoted -> ACTIVE.equals(promoted.rotationState()))
 					.switchIfEmpty(Mono.error(() -> stoppedBeingIncoming(caId))).flatMap(promoted -> {
@@ -132,8 +130,8 @@ public class CaRotationStepService {
 
 	/**
 	 * When the last certificate the outgoing CA's key signed has expired. The CA
-	 * became outgoing at its last update: once outgoing, a CA's row changes only by
-	 * an edit through {@code PUT}, which can only move this later.
+	 * became outgoing at its last update: {@link CaConfigService} refuses to edit
+	 * an outgoing CA.
 	 */
 	Instant drainableAt(CaConfig outgoing) {
 		return outgoing.updatedAt().plus(drainWait(outgoing.caKind()));
@@ -141,12 +139,11 @@ public class CaRotationStepService {
 
 	/**
 	 * How long after a CA became outgoing its key can still have signed a valid
-	 * certificate. For the session and host CAs, which the Control Plane signs
-	 * with, that is the certificate lifetime plus
-	 * {@code sessionlayer.ca.sign-timeout}: a signature already in flight at the
+	 * certificate. For the session and host CAs that is the certificate lifetime
+	 * plus {@code sessionlayer.ca.sign-timeout}: a signature in flight at the
 	 * promote can finish that much later, and its certificate must expire inside
-	 * trust. The user-facing CA's certificates are issued outside the Control
-	 * Plane, so their lifetime is unknown to it and nothing is waited for.
+	 * trust. The user CA's certificates are issued outside the Control Plane, so
+	 * nothing is waited for.
 	 */
 	Duration drainWait(String kind) {
 		return switch (kind) {
@@ -160,7 +157,6 @@ public class CaRotationStepService {
 		return ApiProblemException.conflict("CA " + caId + " stopped being incoming while it was promoted");
 	}
 
-	/** Whether the error, or any of its causes, is that refusal. */
 	private static boolean refusedWithoutKey(Throwable error) {
 		for (Throwable cause = error; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
 			if (cause instanceof R2dbcException r2dbc && NO_KEY_MATERIAL.equals(r2dbc.getSqlState())) {

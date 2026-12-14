@@ -23,8 +23,8 @@ public record Pin(@Id UUID id, String fingerprint, String identity, String sourc
 	public static final String KIND_ADMIN = "admin";
 
 	/**
-	 * Created by the Control Plane on the Authorize ALLOW that followed an OTP or
-	 * device-flow login (FR-AUTH-10).
+	 * Created on the Authorize ALLOW that followed an OTP or device-flow login
+	 * (FR-AUTH-10).
 	 */
 	public static final String KIND_AUTO = "auto";
 
@@ -40,8 +40,8 @@ public record Pin(@Id UUID id, String fingerprint, String identity, String sourc
 	}
 
 	/**
-	 * New terms for an unrevoked pin, same row. A revoked pin is never reissued:
-	 * revocation is final, and a later pin of the key is a new row.
+	 * A revoked pin is never reissued: revocation is final, and a later pin of the
+	 * key is a new row.
 	 */
 	public Pin reissued(String sourceCidr, List<String> principals, Instant expiresAt, String kind) {
 		if (revokedAt != null) {

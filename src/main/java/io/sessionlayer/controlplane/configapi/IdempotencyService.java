@@ -19,9 +19,9 @@ import reactor.core.publisher.Mono;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Idempotency-Key replay with scope (principal, method, path, key). Concurrent
- * requests with the same key can both execute; the residual is bounded by
- * resource name-uniqueness (second create conflicts).
+ * Idempotency-Key replay scoped by (principal, method, path, key). Concurrent
+ * requests with the same key can both execute; resource name-uniqueness bounds
+ * that (the second create conflicts).
  */
 @Service
 public class IdempotencyService {
@@ -68,8 +68,8 @@ public class IdempotencyService {
 				.switchIfEmpty(Mono.defer(
 						() -> action.flatMap(response -> store(key, principal, method, path, fingerprint, response, now)
 								.onErrorResume(recordFailure -> {
-									// The mutation already ran; a failed idempotency record is best-effort
-									// (a retry re-executes rather than replays) - never fail the request.
+									// The mutation already ran: a failed record only means a retry re-executes
+									// instead of replaying, so never fail the request.
 									LOG.warn("idempotency record store failed (best-effort); returning the response",
 											recordFailure);
 									return Mono.empty();

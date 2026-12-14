@@ -73,9 +73,9 @@ public class RecordingRegistrationService {
 		if (callerGatewayId == null) {
 			return Mono.error(refused());
 		}
-		// Fail closed when recording is un-provisioned: no operator_settings singleton,
-		// no customer key, or an unusable key. Keystroke capture is always on, so a
-		// session that would store keystrokes it can't seal must never start.
+		// Fail closed when recording is un-provisioned (no settings singleton, or no
+		// usable customer key): keystroke capture is always on, so a session that would
+		// store keystrokes it can't seal must never start.
 		Mono<RecordingRegistration> body = operatorSettings.findSingleton().switchIfEmpty(Mono.error(notProvisioned()))
 				.flatMap(settings -> {
 					byte[] publicKey = settings.recordingCustomerPublicKey();
@@ -88,11 +88,10 @@ public class RecordingRegistrationService {
 					}
 					String keyRef = settings.recordingKeyRef() != null ? settings.recordingKeyRef() : DEFAULT_KEY_REF;
 					String wormMode = settings.defaultWormMode();
-					// Clamped at both ends. The floor stops a mis-set 0 yielding a lock that
-					// expires immediately; the ceiling stops a value large enough to overflow
-					// the retain-until timestamp, which would fail every recording and so
-					// refuse every session - and retention only ratchets upward, so the API
-					// could not undo it.
+					// Clamped at both ends: the floor stops a mis-set 0 yielding a lock that
+					// expires immediately; the ceiling stops an overflow of the retain-until
+					// timestamp, which would fail every recording and so refuse every session,
+					// and retention only ratchets upward, so the API could not undo it.
 					int retentionDays = Math.clamp(settings.recordingRetentionDays(), 1,
 							OperatorSettingsConfigService.MAX_RETENTION_DAYS);
 					Instant retentionUntil = Instant.now().plus(Duration.ofDays(retentionDays));
@@ -107,13 +106,10 @@ public class RecordingRegistrationService {
 			byte[] publicKey, String keyRef, String algorithm, String wormMode, Instant retentionUntil) {
 		return recordingTokens.consume(recordingToken, caller, context).flatMap(token -> sshSessions
 				.findById(token.sessionId()).switchIfEmpty(Mono.error(notProvisioned())).flatMap(session -> {
-					// Break-glass recording is MANDATORY strict and not configurable-off,
-					// keyed on the ACCESS MODEL directly: re-assert a usable customer key for
-					// a break-glass session so a future best-effort/downgrade recording path can
-					// never apply to break-glass. Today it is redundant with the fail-closed key
-					// check in beginRecording (every recording is sealed to the key or the session
-					// never starts) - by design; the Gateway also forces strict from the signed
-					// access model.
+					// Break-glass recording is mandatory strict. Re-asserts a usable key keyed on
+					// the access model, so a future best-effort recording path can never apply to
+					// break-glass. Redundant with the key check in beginRecording today, by design;
+					// the Gateway also forces strict from the signed access model.
 					if ("breakglass".equals(session.accessModel()) && (publicKey == null || publicKey.length == 0
 							|| !CustomerPublicKeys.isValid(publicKey, algorithm))) {
 						return Mono.error(notProvisioned());
@@ -140,10 +136,8 @@ public class RecordingRegistrationService {
 					if (!callerGatewayId.equals(session.gatewayId())) {
 						return Mono.error(refused());
 					}
-					// A terminal recording gets NO fresh presigned PUT - else a
-					// compromised/buggy Gateway could shadow the finalized,
-					// WORM-locked object with a later version to the same key. Uploads
-					// are only issued while the recording is still open.
+					// No fresh presigned PUT once terminal: a compromised or buggy Gateway could
+					// shadow the finalized, WORM-locked object with a later version of the key.
 					if (!"recording".equals(ref.status())) {
 						return Mono.error(refused());
 					}
@@ -183,9 +177,8 @@ public class RecordingRegistrationService {
 		}
 		String head = normalizedDigest(hashChainHead);
 		String digest = normalizedDigest(contentDigest);
-		// The object-store version id replay/export pins so a later shadow PUT to the
-		// same key can't be served. Empty ⇒ null (an N-1 Gateway that predates the
-		// field, or a non-versioned store).
+		// The version id replay/export pins so a later shadow PUT to the same key can't
+		// be served. Empty means null (an N-1 Gateway, or a non-versioned store).
 		String versionId = (objectVersionId == null || objectVersionId.isBlank()) ? null : objectVersionId;
 		Long size = byteLen > 0 ? byteLen : null;
 		AtomicReference<RecordingRef> heldOnFinalize = new AtomicReference<>();
@@ -213,21 +206,20 @@ public class RecordingRegistrationService {
 									.build()))
 							.thenReturn(status));
 				}));
-		// The Gateway fires NotifySessionEnd and FinalizeRecording concurrently
-		// at teardown and both stamp ssh_session.ended_at - a lost @Version race here
-		// would roll back the WHOLE finalize (terminal status + SFTP audit) with no
-		// Gateway-side retry, leaving the recording permanently non-terminal. Retry
-		// once: the re-read sees the session already ended and no-ops the stamp.
+		// The Gateway fires NotifySessionEnd and FinalizeRecording concurrently and
+		// both
+		// stamp ssh_session.ended_at. A lost @Version race would roll back the whole
+		// finalize with no Gateway-side retry, leaving the recording non-terminal for
+		// good. Retry once: the re-read sees the session ended and skips the stamp.
 		return tx.transactional(body)
 				.retryWhen(Retry.max(1).filter(OptimisticLockingFailureException.class::isInstance))
 				.flatMap(finalStatus -> holdAtStorage(heldOnFinalize.get()).thenReturn(finalStatus));
 	}
 
-	// A legal hold placed while the session was still recording could only hold
-	// the versions stored by then; the version finalize pins is held here, after
-	// the commit (no object-store I/O inside the transaction). The metadata is
-	// committed either way, so a failure is logged rather than failing the
-	// Gateway's finalize; the database flag still refuses every delete, and
+	// A hold placed while still recording could only hold the versions stored by
+	// then; the version finalize pins is held here, after the commit (no
+	// object-store I/O inside the transaction). A failure is logged rather than
+	// failing the finalize: the database flag still refuses every delete, and
 	// re-placing the hold holds the version.
 	private Mono<Void> holdAtStorage(RecordingRef held) {
 		if (held == null) {
@@ -240,12 +232,12 @@ public class RecordingRegistrationService {
 		});
 	}
 
-	// The first terminal finalize closes the owning session: it stamps
-	// ended_at/end_reason AND releases the session_lease, freeing the identity's
-	// concurrency slot (Authorize counts unreleased leases). end_reason is derived
-	// from the recording's terminal status - it marks HOW the recording completed,
-	// not the authoritative teardown cause (a Lock teardown's "why" lives in the
-	// lock/audit trail).
+	// The first terminal finalize closes the session: stamps ended_at/end_reason
+	// and
+	// releases the session_lease, freeing the identity's concurrency slot
+	// (Authorize counts unreleased leases). end_reason is derived from the
+	// recording's status, so it says how the recording completed, not the teardown
+	// cause (a Lock teardown's "why" lives in the lock/audit trail).
 	private Mono<Void> endSession(SshSession session, String status) {
 		Instant now = Instant.now();
 		Mono<Void> stampEnd = session.endedAt() == null
@@ -262,19 +254,19 @@ public class RecordingRegistrationService {
 		};
 	}
 
-	// One audit_event per decoded SFTP/SCP operation, metadata only,
-	// normalized/validated at the boundary, correlated by session_id.
-	// Sequential (concatMap) - one tx connection.
+	// One audit_event per decoded SFTP/SCP operation, metadata only, normalized at
+	// the boundary.
 	private Mono<Void> writeTransferAndTunnelAudit(SshSession session, Map<String, String> nodeLabels,
 			List<FileTransferAuditEntry> sftpAudit, List<TunnelAuditEntry> tunnelAudit) {
 		List<AuditRecord> records = transferAndTunnelAudit(session, nodeLabels, sftpAudit, tunnelAudit);
 		return records.isEmpty() ? Mono.empty() : audit.recordAll(records);
 	}
 
-	// One event per file-transfer entry, then one per tunnel, each list in capture
-	// order. Written as one run of the audit chain: at the contract's bound (4096 +
-	// 4096 entries) one round trip per row cannot finish inside the Gateway's
-	// FinalizeRecording deadline, and a timed-out finalize rolls back whole.
+	// One run of the audit chain, file transfers then tunnels, each in capture
+	// order: at the contract's bound (4096 + 4096 entries) a round trip per row
+	// cannot finish inside the Gateway's FinalizeRecording deadline, and a
+	// timed-out
+	// finalize rolls back whole.
 	private static List<AuditRecord> transferAndTunnelAudit(SshSession session, Map<String, String> nodeLabels,
 			List<FileTransferAuditEntry> sftpAudit, List<TunnelAuditEntry> tunnelAudit) {
 		List<AuditRecord> records = new ArrayList<>();
@@ -313,10 +305,10 @@ public class RecordingRegistrationService {
 		return detail;
 	}
 
-	// Every in-session recording event inherits the session's access model, its
-	// node-label snapshot and the correlation key, so one correlation_id
-	// search returns the recording (run/replay) alongside the connect + JIT
-	// approval that authorized it - for a node-label-scoped auditor too.
+	// Inherits the session's access model, label snapshot and correlation id, so
+	// one
+	// correlation_id search returns the recording alongside the connect and JIT
+	// approval, for a label-scoped auditor too.
 	private static AuditRecord.Builder sessionEvent(SshSession session, Map<String, String> nodeLabels, String actor,
 			String subject, String action, String outcome) {
 		return AuditRecord.builder(actor, subject, action, outcome).session(session.id()).node(session.nodeId())
@@ -340,10 +332,10 @@ public class RecordingRegistrationService {
 		return labels;
 	}
 
-	// Best-effort, OUT-OF-BAND failure record: recording is mandatory, so a failed
-	// Begin/RequestUpload must reach the audit stream, not just app logs.
-	// Its own transaction (the main one rolled back); a lost audit write must not
-	// mask the original error.
+	// Best-effort out-of-band failure record: recording is mandatory, so a failed
+	// Begin/RequestUpload must reach the audit stream, not just logs. Its own
+	// transaction (the main one rolled back); a lost audit write must not mask the
+	// original error.
 	private Mono<Void> failureAudit(String action, UUID caller, Throwable error) {
 		Map<String, String> detail = new HashMap<>();
 		detail.put("gateway_id", caller == null ? "unknown" : caller.toString());

@@ -8,15 +8,11 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
 /**
- * W-85: verifies a page of the audit chain on request, one walk at a time on
- * this replica, and audits every verification as {@code audit.verify}.
- *
- * <p>
- * A walk reads and rehashes up to {@value #MAX_ROWS} rows; letting callers run
- * them side by side would turn an audit read into a database load lever, so a
- * second call while one runs is refused ({@link VerificationBusyException}) and
- * the caller retries. The gate is per replica, not cluster-wide: each replica
- * runs at most one.
+ * Verifies a page of the audit chain on request and audits it as
+ * {@code audit.verify}. A walk rehashes up to {@value #MAX_ROWS} rows; side by
+ * side that would make an audit read a database load lever, so a second call
+ * while one runs is refused ({@link VerificationBusyException}). The gate is
+ * per replica, not cluster-wide.
  */
 @Service
 public class AuditChainVerificationService {
@@ -33,7 +29,6 @@ public class AuditChainVerificationService {
 		this.store = store;
 	}
 
-	/** Thrown when a verification is already running on this replica. */
 	public static final class VerificationBusyException extends RuntimeException {
 
 		VerificationBusyException() {
@@ -42,10 +37,8 @@ public class AuditChainVerificationService {
 	}
 
 	/**
-	 * One page of a walk (see
-	 * {@link AuditEventStore#verifyChain(Long, String, int)}), audited as
-	 * {@code audit.verify} by {@code actor}: {@code success} when it verified,
-	 * {@code failure} when it found a break.
+	 * See {@link AuditEventStore#verifyChain(Long, String, int)}; audited as
+	 * {@code failure} when it finds a break.
 	 */
 	public Mono<ChainPage> verify(String actor, Long fromSeq, String checkpointHash, int maxRows) {
 		return Mono.defer(() -> {

@@ -72,9 +72,9 @@ public class OperatorSettingsConfigService {
 	}
 
 	/**
-	 * Which session-limit defaults a deployment property pins right now. Computed
-	 * per request from this Control Plane's configuration, never stored - the same
-	 * database serves nodes whose properties differ.
+	 * Session-limit defaults a deployment property pins. Computed per request from
+	 * this Control Plane's configuration, never stored: replicas on the same
+	 * database may have different properties.
 	 */
 	public List<String> deploymentManagedFields() {
 		List<String> pinned = new ArrayList<>(3);
@@ -128,8 +128,8 @@ public class OperatorSettingsConfigService {
 						+ " (secp256k1 and brainpoolP256r1 share its 256-bit field but the data plane cannot seal"
 						+ " to them)");
 			}
-			// Refused, not re-encoded: the stored text stays the submitted text, and its
-			// fingerprint is the SLREC2 kid every recording sealed to it carries.
+			// Refused, not re-encoded: the stored text stays the submitted text, whose
+			// fingerprint is the SLREC2 kid of every recording sealed to it.
 			if (!CustomerPublicKeys.isCanonical(der)) {
 				throw ApiProblemException.validation("the submitted key is not in canonical form: send the 91-byte"
 						+ " SubjectPublicKeyInfo with the named curve secp256r1 and an uncompressed point"
@@ -236,12 +236,10 @@ public class OperatorSettingsConfigService {
 	}
 
 	/**
-	 * A century. The ratchet makes retention one-way, so an absurd value is not
-	 * merely wrong, it is unreversible through this API - and a retention far
-	 * enough out overflows the timestamp when it is stamped onto a lock, which
-	 * fails every recording and so refuses every session. The ceiling is the
-	 * matching guard: without it the ratchet turns a typo into an outage only the
-	 * database owner can undo.
+	 * A century. Retention only ratchets upward and a value far enough out
+	 * overflows the lock timestamp, failing every recording and so refusing every
+	 * session; without this ceiling a typo becomes an outage only the database
+	 * owner can undo.
 	 */
 	public static final int MAX_RETENTION_DAYS = 36_525;
 
@@ -264,10 +262,10 @@ public class OperatorSettingsConfigService {
 		}
 	}
 
-	// A pinned field is rewritten from the property on every boot, so accepting a
-	// change would ship a setting that reverts at the next restart. Omission is a
-	// change too (it clears the column), which is why the comparison is on the
-	// value and not on presence.
+	// A pinned field is rewritten from the property on every boot, so a change
+	// would
+	// revert at the next restart. Omission is a change too (it clears the column),
+	// hence the comparison on value, not presence.
 	private static void requireUnpinned(String field, String property, Integer pinnedValue, Integer submitted,
 			Integer stored) {
 		if (pinnedValue != null && !Objects.equals(submitted, stored)) {

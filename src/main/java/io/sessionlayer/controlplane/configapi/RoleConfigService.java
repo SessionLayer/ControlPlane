@@ -62,8 +62,8 @@ public class RoleConfigService {
 	}
 
 	public Mono<Void> delete(UUID id, String actor) {
-		// Idempotent + auditable: a role delete CASCADEs its bindings, so capture
-		// the role before-state AND the cascaded binding ids in the audit.
+		// A role delete cascades to its bindings, so audit the cascaded binding ids
+		// too.
 		return roles.findById(id)
 				.flatMap(role -> bindings.findByRoleId(id).map(b -> b.id().toString()).collectList()
 						.flatMap(cascaded -> deleteWithAudit(id, actor, role, cascaded)))

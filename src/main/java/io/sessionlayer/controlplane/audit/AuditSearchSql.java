@@ -12,9 +12,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Parameterized keyset SQL for audit-event search. All values bound, never
- * concatenated; fail-closed on malformed scopes. Empty grant list is
- * unrestricted.
+ * Keyset SQL for audit-event search. All values are bound, never concatenated;
+ * malformed scopes fail closed. An empty grant list is unrestricted.
  */
 final class AuditSearchSql {
 

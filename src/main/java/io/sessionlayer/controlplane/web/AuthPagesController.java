@@ -72,7 +72,6 @@ public class AuthPagesController {
 		this.authProperties = authProperties;
 	}
 
-	/** The code form; a {@code user_code} parameter only fills it in. */
 	@GetMapping(VERIFY_PATH)
 	public Mono<ResponseEntity<String>> verify(@RequestParam(name = "user_code", required = false) String userCode) {
 		if (!oidcProperties.isEnabled()) {
@@ -243,7 +242,6 @@ public class AuthPagesController {
 		});
 	}
 
-	/** The binding is spent with the confirmation; the browser need not keep it. */
 	private ResponseEntity<String> forgetBinding(ResponseEntity<String> response) {
 		return ResponseEntity.status(response.getStatusCode()).headers(response.getHeaders())
 				.header(HttpHeaders.SET_COOKIE, bindingCookie("", Duration.ZERO).toString()).body(response.getBody());

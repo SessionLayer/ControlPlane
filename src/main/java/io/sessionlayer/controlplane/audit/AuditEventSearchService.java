@@ -21,10 +21,9 @@ public class AuditEventSearchService {
 	}
 
 	/**
-	 * Run the RBAC-scoped search, then audit the access. Auditing AFTER the query
-	 * keeps a malformed request (e.g. a bad cursor, which errors on subscribe) from
-	 * recording a served-search event, and keeps the returned page from including
-	 * the very {@code audit.search} row it generated.
+	 * Audits AFTER the query so a malformed request (a bad cursor errors on
+	 * subscribe) records no served-search event, and the page cannot include the
+	 * {@code audit.search} row it generated.
 	 */
 	public Mono<AuditPage> search(AuditQuery query, String actor) {
 		return store.search(query)
@@ -33,12 +32,10 @@ public class AuditEventSearchService {
 	}
 
 	/**
-	 * Audit the access up front, then apply the caller's grant to the loaded event.
-	 * Auditing first records the attempt even when the id is absent or out of the
-	 * caller's scope (both resolve to an empty result, which the controller renders
-	 * as an indistinguishable 404) - an out-of-scope probe is exactly what an audit
-	 * trail should capture. The grant is a parameter rather than a downstream check
-	 * so no caller can obtain an event this service has not already filtered.
+	 * Audits first, so an absent or out-of-scope id (both an empty result, an
+	 * indistinguishable 404) still records the probe. The grant is a parameter, not
+	 * a downstream check, so no caller can obtain an event this service has not
+	 * filtered.
 	 */
 	public Mono<AuditEvent> get(UUID id, String actor, ScopeGrant grant) {
 		return auditAccess(actor, id.toString(), "audit.get", Map.of("audit_event_id", id.toString()))

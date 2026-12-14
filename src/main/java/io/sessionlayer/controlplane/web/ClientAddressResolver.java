@@ -79,13 +79,11 @@ public final class ClientAddressResolver {
 	}
 
 	/**
-	 * @param peer
-	 *            the TCP peer of the connection
 	 * @param forwardedFor
 	 *            every {@code X-Forwarded-For} field value, in the order received
 	 *            (several fields are one comma-separated list, RFC 9110 §5.3)
-	 * @return the address the request speaks for; {@code peer} itself when the peer
-	 *         is not a trusted proxy or sent no usable header
+	 * @return {@code peer} itself when it is not a trusted proxy or sent no usable
+	 *         header
 	 */
 	public InetAddress resolve(InetAddress peer, List<String> forwardedFor) {
 		if (peer == null || forwardedFor == null || forwardedFor.isEmpty() || !isTrustedProxy(peer)) {

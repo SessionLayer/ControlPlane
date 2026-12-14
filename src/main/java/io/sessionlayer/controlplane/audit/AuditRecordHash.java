@@ -39,8 +39,7 @@ public final class AuditRecordHash {
 
 	/**
 	 * Links {@code unchained} onto {@code prevHash} in list order, exactly as that
-	 * many single appends would: each event's prev_hash is the record_hash before
-	 * it.
+	 * many single appends would.
 	 */
 	public static List<AuditEvent> chain(String prevHash, List<AuditEvent> unchained) {
 		List<AuditEvent> chained = new ArrayList<>(unchained.size());

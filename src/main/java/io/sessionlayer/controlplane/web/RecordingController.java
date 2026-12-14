@@ -102,9 +102,8 @@ public class RecordingController implements RecordingsApi {
 						}));
 	}
 
-	// An out-of-scope deny completes empty → a bodiless 403 (no
-	// existence/permission
-	// disclosure), matching the platform-RBAC gate.
+	// An out-of-scope deny completes empty, giving a bodiless 403 that discloses
+	// neither existence nor permission, as the platform-RBAC gate does.
 	private Mono<ResponseEntity<SignedUrl>> issue(UUID recordingId, String idempotencyKey, ServerWebExchange exchange,
 			BiFunction<PlatformSubject, UUID, Mono<PresignedAccess>> op) {
 		return currentAuthentication.subject().flatMap(subject -> {

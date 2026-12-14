@@ -23,16 +23,14 @@ public class LockFeedHub {
 
 	private final AccessLockRepository locks;
 	private final LockFeedProperties properties;
-	// Direct, never buffered: a delta reaches only the streams subscribed when it
-	// is emitted. A buffering multicast sink keeps what it is given while no
-	// stream is subscribed and replays it to the next subscriber, so a Gateway
-	// failing over to this replica would get lock deltas older than its opening
-	// snapshot - a stale Added tears down a session the snapshot already allows.
-	// Nothing is lost by dropping them: the change is committed before it is
+	// Direct, never buffered: a buffering multicast sink would replay deltas to the
+	// next subscriber, so a Gateway failing over to this replica would get deltas
+	// older than its opening snapshot, and a stale Added tears down a session the
+	// snapshot already allows. Nothing is lost: the change is committed before it
+	// is
 	// published, so the snapshot every new stream opens with already holds it.
-	// Per-stream buffering is LockFeedService's (bounded, per connection), and
-	// each stream subscribes with unbounded demand, so best effort never drops a
-	// delta for a subscribed stream.
+	// Per-stream buffering is LockFeedService's, and each stream subscribes with
+	// unbounded demand, so best effort never drops a delta for a subscribed stream.
 	private final Sinks.Many<LockEvent> sink = Sinks.many().multicast().directBestEffort();
 
 	private final long feedEpoch = System.currentTimeMillis();
@@ -77,15 +75,16 @@ public class LockFeedHub {
 						.build()));
 	}
 
-	// Fan-out is best-effort and must never block or fail the (already committed)
-	// CRUD request path. Serialize access (Sinks are single-writer). No subscriber
-	// is the normal state of a replica no Gateway streams from, and the delta is
-	// simply not needed there. Any other non-OK result is diagnostic only: a
-	// dropped delta is covered by the next snapshot (connect-time or periodic
-	// resync), and a genuine terminal failure breaks each per-connection stream
-	// (LockFeedService fails the buffer on hub onError/onComplete) so the Gateway
-	// reconnects and RESYNCs. Deltas reach only this replica's streams; the
-	// periodic resync is what carries a change made on another replica.
+	// Best-effort: must never block or fail the already-committed CRUD path. Access
+	// is serialized (Sinks are single-writer). No subscriber is the normal state of
+	// a replica no Gateway streams from. Any other non-OK result is diagnostic
+	// only:
+	// a dropped delta is covered by the next snapshot, and a terminal failure
+	// breaks
+	// each per-connection stream (LockFeedService) so the Gateway reconnects and
+	// RESYNCs. Deltas reach only this replica's streams; the periodic resync
+	// carries
+	// a change made on another replica.
 	private void emit(LockEvent event) {
 		Sinks.EmitResult result;
 		synchronized (sink) {

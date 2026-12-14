@@ -92,9 +92,9 @@ public class LockController implements LocksApi {
 	@Override
 	public Mono<ResponseEntity<Void>> releaseLock(UUID lockId, ServerWebExchange exchange) {
 		return withPermission(PlatformPermissions.LOCK_WRITE, subject -> {
-			// Idempotent: 204 whether or not the lock existed. The removal push is a no-op
-			// on a Gateway that never held the id (drops by id), so a double-release is
-			// harmless; a release NEVER resurrects an already torn-down session.
+			// Idempotent: 204 whether or not the lock existed. The removal push drops by
+			// id, so a double-release is harmless and never resurrects a torn-down
+			// session.
 			Mono<Void> released = tx.transactional(accessLocks.deleteById(lockId).then(audit.record(subject.identity(),
 					lockId.toString(), "lock.release", "success", null, null, Map.of())));
 			return released.doOnSuccess(ignored -> lockFeedHub.publishRemoved(lockId))

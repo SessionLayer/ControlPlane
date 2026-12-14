@@ -11,26 +11,21 @@ import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
 import org.springframework.stereotype.Component;
 
 /**
- * Refuses to start on a database a newer release has migrated (NFR-7): one
- * whose schema history holds an applied migration newer than every migration
- * this build ships, a future migration in Flyway's terms. Migrations only go
- * forward, so this release cannot run on that schema; going back means
- * restoring the backup taken before the upgrade.
+ * Refuses to start on a database a newer release has migrated (NFR-7): its
+ * schema history holds an applied migration newer than every one this build
+ * ships (a future migration in Flyway's terms). Migrations only go forward;
+ * going back means restoring the pre-upgrade backup.
  *
  * <p>
- * Spring Boot runs Flyway through this strategy on every start, with or without
- * migrations to apply. The check reads the schema history before Flyway
- * migrates, so it changes nothing in the database, and it holds whatever
- * {@code spring.flyway.validate-on-migrate} and
- * {@code spring.flyway.ignore-migration-patterns} say. Flyway's own validation
- * no longer ignores a future migration either: when a newer release migrates
- * the database between the check and the migration, that validation fails, and
- * the failure is reported as this refusal.
+ * The check reads the schema history before Flyway migrates, so it changes
+ * nothing and holds whatever {@code spring.flyway.validate-on-migrate} and
+ * {@code spring.flyway.ignore-migration-patterns} say. If a newer release
+ * migrates between the check and the migration, Flyway's validation fails and
+ * is reported as this refusal.
  *
  * <p>
- * The check runs only at startup. A Control Plane that is running when a newer
- * release migrates the database keeps serving until it restarts, which keeps
- * the old replicas up through a rolling upgrade.
+ * Startup only: a running Control Plane keeps serving after a newer release
+ * migrates, which keeps old replicas up through a rolling upgrade.
  */
 @Component
 class NewerSchemaGuard implements FlywayMigrationStrategy {
@@ -52,10 +47,6 @@ class NewerSchemaGuard implements FlywayMigrationStrategy {
 		}
 	}
 
-	/**
-	 * Throws {@link NewerSchemaException} when the database has applied, or failed,
-	 * a migration newer than every one this build ships.
-	 */
 	void refuseNewerSchema(MigrationInfoService info, Throwable cause) {
 		MigrationVersion database = null;
 		MigrationVersion latest = null;

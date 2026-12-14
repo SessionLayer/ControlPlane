@@ -9,9 +9,8 @@ import reactor.core.publisher.Mono;
 public interface PinRepository extends ReactiveCrudRepository<Pin, UUID> {
 
 	/**
-	 * The unrevoked pin for {fingerprint, identity}, expired or not: at most one,
-	 * by {@code pin_live_fingerprint_identity}. Revoked rows are history and are
-	 * never returned for reuse.
+	 * Expired or not: at most one, by {@code pin_live_fingerprint_identity}.
+	 * Revoked rows are history, never returned for reuse.
 	 */
 	@Query("SELECT * FROM runtime.pin WHERE fingerprint = :fingerprint AND identity = :identity"
 			+ " AND revoked_at IS NULL")

@@ -105,10 +105,9 @@ public class OperatorSettingsController implements OperatorSettingsApi {
 	private static RecordingCustomerKey toKeyResource(io.sessionlayer.controlplane.data.config.OperatorSettings current,
 			boolean maySeeKeyRef) {
 		byte[] der = current.recordingCustomerPublicKey();
-		// Usable, not merely present. A deployment whose column was set by hand before
-		// this API existed can hold bytes the data plane cannot seal to, and reporting
-		// those as configured would tell an operator recording is provisioned while
-		// every session fails closed at the first seal.
+		// Usable, not merely present: a hand-set column can hold bytes the data plane
+		// cannot seal to, and reporting those as configured would hide that every
+		// session fails closed at the first seal.
 		boolean configured = CustomerPublicKeys.isValid(der, current.recordingKeySealAlgorithm());
 		RecordingCustomerKey resource = new RecordingCustomerKey(configured,
 				RecordingKeySealAlgorithm.fromValue(current.recordingKeySealAlgorithm()));

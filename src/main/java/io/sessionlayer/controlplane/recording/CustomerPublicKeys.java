@@ -74,9 +74,9 @@ public final class CustomerPublicKeys {
 			if (!EC_OID.equals(spki.getAlgorithm().getAlgorithm().getId())) {
 				return null;
 			}
-			// The NAMED CURVE, not the field size: secp256k1 and brainpoolP256r1 are also
-			// 256-bit, and the Gateway's p256 crate cannot parse either. Accepting one here
-			// means every session is refused (strict) or unrecorded (strict off) at the
+			// The named curve, not the field size: secp256k1 and brainpoolP256r1 are also
+			// 256-bit and the Gateway's p256 crate cannot parse them, so accepting one
+			// would refuse (strict) or leave unrecorded (strict off) every session at the
 			// first seal, with nothing in the API to explain it.
 			if (!(spki.getAlgorithm().getParameters() instanceof ASN1ObjectIdentifier named)
 					|| !P256_CURVE_OID.equals(named.getId())) {

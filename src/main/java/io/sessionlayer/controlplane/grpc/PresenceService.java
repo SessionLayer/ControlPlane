@@ -24,37 +24,32 @@ import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Mono;
 
 /**
- * The HA ownership WRITE path. A Gateway that holds a node's live agent control
- * channel heartbeats here to claim/refresh ownership, and releases it on drain
- * so a standby claims immediately. This is the mTLS-required tier: the OWNER is
- * the authenticated mTLS peer - never a request field - so a Gateway can only
- * claim, refresh, or release ownership for itself. Auto-binds via the
- * {@code List<BindableService>} injection in {@code GrpcMtlsServer}.
+ * The HA ownership write path. A Gateway holding a node's live agent control
+ * channel heartbeats here to claim or refresh ownership, and releases it on
+ * drain so a standby claims immediately. The owner is the authenticated mTLS
+ * peer, never a request field, so a Gateway can only act for itself.
  *
  * <p>
- * The request addresses the node by its stable enrollment <b>name</b>, not its
- * id: the Gateway has no database and knows its owned nodes only by the name it
- * reads from each agent certificate's dNSName SAN. The CP resolves the name to
- * the {@code runtime.node} id that keys {@code runtime.presence} (the FK is
- * intact - presence stays UUID-keyed); an unknown name fails closed.
+ * The request names the node by its enrollment <b>name</b>, not its id: the
+ * Gateway has no database and knows its nodes only by the dNSName SAN of each
+ * agent certificate. The name is resolved to the {@code runtime.node} id that
+ * keys {@code runtime.presence}; an unknown name fails closed.
  *
  * <p>
  * Ownership is recorded and returned as the owner's
- * {@code gateway_identity.name}, resolved from the authenticated
- * {@code gatewayId}. The name - not the id - is the routing/relay key the rest
- * of the HA plane speaks: the read path ({@code Authorize}
- * {@code owning_gateway_id}) hands it back so the ingress can compare it to its
- * own name, the owner subscribes to {@code sl.dialback.<name>}, and its
- * agent-facing serverAuth leaf carries that name as its dNSName. Storing the id
- * here would make every cross-Gateway route miss.
+ * {@code gateway_identity.name}, not its id: the name is the routing/relay key
+ * the rest of the HA plane speaks (the ingress compares it to its own name, the
+ * owner subscribes to {@code sl.dialback.<name>}, and its agent-facing
+ * serverAuth leaf carries it as dNSName). Storing the id would make every
+ * cross-Gateway route miss.
  *
  * <p>
- * The monotonic {@code nonce} is the anti-stale-ownership fencing token. This
- * service never writes a lower nonce: a takeover is always {@code current + 1},
- * and a concurrent claim that trips the {@code @Version} optimistic lock (or
- * the {@code presence_nonce_monotonic} DB trigger backstop) is <b>rejected as a
- * failed RPC</b> - the caller fails closed to "not owner" rather than
- * clobbering a higher nonce (per the {@code Presence} contract).
+ * The monotonic {@code nonce} is the anti-stale-ownership fencing token. A
+ * takeover is always {@code current + 1}, and a concurrent claim that trips the
+ * {@code @Version} lock (or the {@code presence_nonce_monotonic} trigger
+ * backstop) is <b>rejected as a failed RPC</b>: the caller fails closed to "not
+ * owner" rather than clobbering a higher nonce (per the {@code Presence}
+ * contract).
  */
 @Service
 public class PresenceService extends PresenceGrpc.PresenceImplBase {
@@ -101,8 +96,8 @@ public class PresenceService extends PresenceGrpc.PresenceImplBase {
 					new GatewayRequestException(GatewayRequestException.Reason.INVALID_ARGUMENT, "node name required"));
 		}
 		if (isBlank(gatewayAddr)) {
-			// gateway_addr is NOT NULL and is what a peer ingress is told to expect the
-			// relay dial-back from; a claim without one is meaningless.
+			// gateway_addr is what a peer ingress is told to expect the relay dial-back
+			// from; a claim without one is meaningless.
 			return Mono.error(new GatewayRequestException(GatewayRequestException.Reason.INVALID_ARGUMENT,
 					"gateway address required"));
 		}
@@ -121,9 +116,9 @@ public class PresenceService extends PresenceGrpc.PresenceImplBase {
 			}).switchIfEmpty(claimFresh(nodeId, owner, gatewayAddr, now));
 
 			return tx.transactional(applied)
-					// A concurrent claim tripped the optimistic lock or the monotonic trigger:
-					// the write was rejected, so fail the RPC (the Gateway treats that as "not
-					// owner"). Never retry a lower-nonce write.
+					// A concurrent claim tripped the optimistic lock or the monotonic trigger: fail
+					// the RPC (the Gateway treats that as "not owner"). Never retry a lower-nonce
+					// write.
 					.onErrorMap(PresenceService::isContention, contended -> contention())
 					.map(state -> toResponse(state, owner));
 		}));
@@ -143,12 +138,11 @@ public class PresenceService extends PresenceGrpc.PresenceImplBase {
 				if (!owner.equals(existing.owningGateway())) {
 					return Mono.just(false); // idempotent no-op: caller is not the recorded owner
 				}
-				// Relinquish by ageing last_seen far into the past: owning_gateway is NOT NULL
-				// so it cannot be cleared, and the nonce must not decrease - a stale last_seen
-				// is the release signal, so the next heartbeat from any standby claims
-				// (nonce+1)
-				// immediately, closing the planned-drain failover window while preserving the
-				// monotonic nonce chain.
+				// Relinquish by ageing last_seen to the epoch: owning_gateway is NOT NULL and
+				// the nonce must not decrease, so a stale last_seen is the release signal. The
+				// next standby heartbeat claims (nonce+1) immediately, closing the
+				// planned-drain
+				// failover window.
 				Presence relinquished = new Presence(existing.nodeId(), existing.owningGateway(),
 						existing.gatewayAddr(), existing.nonce(), existing.nonceId(), Instant.EPOCH, existing.version(),
 						existing.updatedAt());
