@@ -11,13 +11,12 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 /**
- * Deletes {@code access_lock} rows that expired more than
- * {@code sessionlayer.locks.expired-retention} ago. Nothing else removes an
- * expired lock, and every Authorize and every lock-feed snapshot reads the
- * table, so without this it only grows. Rows still inside the retention window
- * are kept: the lock-feed snapshot carries them so a lock that expired between
- * two resyncs still tears its sessions down on every replica's Gateways. Every
- * replica runs the prune; the delete is idempotent.
+ * Deletes {@code access_lock} rows expired more than
+ * {@code sessionlayer.locks.expired-retention} ago. Nothing else removes them,
+ * and every Authorize and lock-feed snapshot reads the table. Rows inside the
+ * window are kept so a lock that expired between two resyncs still tears its
+ * sessions down on every replica's Gateways. Every replica runs the prune; the
+ * delete is idempotent.
  */
 @Component
 @ConditionalOnProperty(value = "sessionlayer.locks.prune.enabled", havingValue = "true", matchIfMissing = true)

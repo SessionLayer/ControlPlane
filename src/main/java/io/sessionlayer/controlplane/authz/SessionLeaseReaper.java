@@ -12,11 +12,11 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 /**
- * The session-limit housekeeping sweep. It ends abandoned sessions - ones whose
- * Gateway crashed before sending NotifySessionEnd, so their lease lapsed (see
- * {@link SessionLifecycleService#endAbandoned}) - and then releases any other
- * lease left unreleased past its expiry. Both use the same grace past expiry,
- * so a Gateway that was only briefly cut off can still extend in time.
+ * The session-limit housekeeping sweep: ends abandoned sessions (Gateway
+ * crashed before NotifySessionEnd, lease lapsed; see
+ * {@link SessionLifecycleService#endAbandoned}), then releases any other lease
+ * unreleased past expiry. Both use the same grace, so a Gateway only briefly
+ * cut off can still extend in time.
  */
 @Component
 @ConditionalOnProperty(value = "sessionlayer.session-limits.reaper.enabled", havingValue = "true", matchIfMissing = true)

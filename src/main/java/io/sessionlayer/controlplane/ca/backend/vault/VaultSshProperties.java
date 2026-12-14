@@ -12,20 +12,20 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /**
  * HashiCorp Vault / OpenBao SSH secrets engine CA backend configuration
  * ({@code sessionlayer.ca.vault.*}). Disabled by default: an unconfigured
- * deployment keeps every {@code vault} CA refused by
+ * deployment refuses every {@code vault} CA through
  * {@link VaultSshSignerFactory}'s absence, never silently local.
  *
  * <p>
- * The address and namespace live here, in process configuration, and nowhere
- * else: a {@code ca_config.key_reference} names only a mount and a role, so a
- * database row cannot point signing at a different Vault server or namespace.
+ * The address and namespace live only here: a {@code ca_config.key_reference}
+ * names just a mount and a role, so a database row cannot point signing at
+ * another Vault server or namespace.
  *
  * <p>
  * Credentials: a token ({@code auth.token}, or {@code auth.token-file} for a
- * Vault Agent sink or a mounted secret, re-read on every call so a rotated
- * token is picked up), or AppRole ({@code auth.approle.*}). Prefer the file
- * forms: a value in a property ends up wherever the environment does. No
- * credential value is ever logged or placed in an exception message.
+ * Vault Agent sink or mounted secret, re-read on every call so rotation is
+ * picked up), or AppRole ({@code auth.approle.*}). Prefer the file forms: a
+ * property value ends up wherever the environment does. No credential value is
+ * logged or put in an exception message.
  */
 @ConfigurationProperties(prefix = "sessionlayer.ca.vault")
 public class VaultSshProperties {
@@ -47,9 +47,8 @@ public class VaultSshProperties {
 
 	private String namespace;
 
-	// Short enough that a call's every attempt fits inside
-	// sessionlayer.ca.sign-timeout
-	// (SigningDeadline checks it at startup).
+	// Every attempt must fit inside sessionlayer.ca.sign-timeout (SigningDeadline
+	// checks at startup).
 	private Duration timeout = Duration.ofSeconds(3);
 
 	private final Tls tls = new Tls();
@@ -111,9 +110,8 @@ public class VaultSshProperties {
 	}
 
 	/**
-	 * How a user certificate from a Vault-backed user-facing CA maps to a
-	 * SessionLayer identity: see {@link KeyIdMapping}. Required before a
-	 * user-facing CA can be adopted onto Vault.
+	 * See {@link KeyIdMapping}. Required before a user-facing CA can be adopted
+	 * onto Vault.
 	 */
 	public static class UserCert {
 
@@ -121,8 +119,8 @@ public class VaultSshProperties {
 		 * Anchored ({@code ^...$}) pattern over the certificate's key id with exactly
 		 * one capture group, the identity. Anchor the identity's own shape, not just
 		 * the auth mount prefix: {@code ^oidc-([^@\s]+@corp\.example)$} maps Vault OIDC
-		 * logins to the identity a Control Plane OIDC sign-in yields, and no other auth
-		 * mount whose path starts with {@code oidc-} can produce it.
+		 * logins to a Control Plane OIDC sign-in's identity, and no other auth mount
+		 * whose path starts with {@code oidc-} can produce it.
 		 */
 		private String keyIdPattern;
 
@@ -246,16 +244,14 @@ public class VaultSshProperties {
 	}
 
 	/**
-	 * Fails the application context when enabled with a configuration that cannot
-	 * reach or authenticate to Vault: otherwise the mistake would surface only at
-	 * the first adoption or signature. Pure validation - no file, network or
-	 * database access, so a Vault Agent sidecar that writes its token file after
-	 * this process starts does not crash-loop it.
+	 * Fails startup on a configuration that cannot reach or authenticate to Vault,
+	 * which would otherwise surface at the first adoption or signature. Pure: no
+	 * file, network or database access, so a Vault Agent sidecar writing its token
+	 * file after start does not crash-loop it.
 	 *
 	 * <p>
 	 * Messages never quote a credential, and quote the address only as
-	 * {@code scheme://host[:port]}: an address carrying userinfo is refused without
-	 * echoing it.
+	 * {@code scheme://host[:port]}: one carrying userinfo is refused unechoed.
 	 */
 	@PostConstruct
 	void validate() {
@@ -278,7 +274,7 @@ public class VaultSshProperties {
 	}
 
 	/**
-	 * The validated address as {@code scheme://host[:port]}, with no path, query,
+	 * The validated address as {@code scheme://host[:port]}: no path, query,
 	 * fragment or userinfo.
 	 */
 	URI normalizedAddress() {
@@ -320,10 +316,7 @@ public class VaultSshProperties {
 		return URI.create(authority);
 	}
 
-	/**
-	 * The namespace without leading or trailing slashes, or {@code null} when none
-	 * is configured.
-	 */
+	/** Without leading or trailing slashes; {@code null} when none. */
 	String normalizedNamespace() {
 		if (!present(namespace)) {
 			return null;
@@ -371,9 +364,8 @@ public class VaultSshProperties {
 	}
 
 	/**
-	 * A credential set in a property must be visible ASCII: a CR, LF or NUL would
-	 * otherwise surface later as a refused header whose JDK message quotes the
-	 * value. The value is never echoed here.
+	 * Visible ASCII only: a CR, LF or NUL would later surface as a refused header
+	 * whose JDK message quotes the value. Never echoed here.
 	 */
 	private static void requireWellFormed(String value, String property) {
 		if (present(value) && !VaultSshCredentials.wellFormed(value.trim())) {

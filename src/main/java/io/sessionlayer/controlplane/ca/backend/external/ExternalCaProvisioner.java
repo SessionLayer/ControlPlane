@@ -8,18 +8,16 @@ import io.sessionlayer.controlplane.usercert.UserCertKeyIds;
 import org.springframework.stereotype.Component;
 
 /**
- * Adopts a trust-only external user CA: a CA the Control Plane never signs
- * through, such as step-ca or a Vault SSH engine it holds no credentials for.
- * The key reference is the CA's public key itself, so adoption reads nothing
- * from anywhere. It pins that key in {@code ca_key_material}, with no private
- * half, and the rotation that persists it claims the key for the user kind
- * (CaKeyClaims), so it can never also become the session or host CA's key.
+ * Adopts a trust-only external user CA (step-ca, or a Vault SSH engine it holds
+ * no credentials for). The key reference is the public key itself, so adoption
+ * reads nothing: it pins the key in {@code ca_key_material} with no private
+ * half, and the persisting rotation claims it for the user kind
+ * ({@code CaKeyClaims}) so it can never become the session or host CA's key.
  *
  * <p>
- * Refuses anything but the user kind - the session and host CAs sign, and an
- * external CA signs nothing here - and refuses until the key-id mapping is
- * configured, because a certificate the external CA issued is resolved through
- * it and never by its key id verbatim.
+ * Refuses any kind but user (session and host CAs sign; nothing signs through
+ * an external CA), and refuses until the key-id mapping is configured, because
+ * its certificates are resolved through it, never by key id verbatim.
  */
 @Component
 public class ExternalCaProvisioner implements CaKeyProvisioner {

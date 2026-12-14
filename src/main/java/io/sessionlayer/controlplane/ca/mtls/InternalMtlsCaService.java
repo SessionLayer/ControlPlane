@@ -38,10 +38,9 @@ public class InternalMtlsCaService {
 	}
 
 	/**
-	 * Ensure the active internal mTLS CA exists (idempotent). Intended to run under
-	 * a caller-held advisory lock (cold start). Only the {@code local} backend is
-	 * auto-generated; a cloud X.509 CA is referenced via an operator-created
-	 * {@code ca_config} (its key lives in the cloud).
+	 * Idempotent; meant to run under the caller's cold-start advisory lock. Only
+	 * {@code local} is auto-generated; a cloud X.509 CA needs an operator-created
+	 * {@code ca_config}, its key living in the cloud.
 	 */
 	public Mono<Void> ensureProvisioned(String backend) {
 		return caConfigs.findByCaKindAndRotationState(InternalMtlsCaFactory.CA_KIND, "active").hasElement()

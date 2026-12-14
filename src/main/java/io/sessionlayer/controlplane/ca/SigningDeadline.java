@@ -28,21 +28,18 @@ import org.springframework.stereotype.Component;
  *
  * <p>
  * A Gateway asks for a session certificate with its own deadline
- * ({@code cp_rpc_timeout_secs}, 10 seconds by default), and the Control Plane
- * answers within {@code sessionlayer.mtls.rpc-timeout}. A signature that
- * outlives either is useless: the Gateway has given up and fails the session,
- * while the Control Plane keeps a thread waiting on the key service. So a
- * signature that has not finished within the budget fails as a retryable outage
- * ({@code UNAVAILABLE} on the gRPC plane), which a Gateway fails over and
- * retries on.
+ * ({@code cp_rpc_timeout_secs}, 10 seconds by default) and the Control Plane
+ * answers within {@code sessionlayer.mtls.rpc-timeout}. A signature outliving
+ * either is useless: the Gateway has failed the session while a thread still
+ * waits on the key service. So it fails as a retryable outage
+ * ({@code UNAVAILABLE} on the gRPC plane), which a Gateway fails over on.
  *
  * <p>
  * Two things hold the bound. Each backend's own timeouts and retries must fit
- * inside it, checked at startup: a configuration in which the key service's
- * client could still be retrying after the budget is refused. And the call
- * itself runs on a virtual thread that is interrupted at the budget, which
- * closes its sockets, so a key service that accepts a connection and never
- * answers cannot hold the caller past the budget, whatever its client does.
+ * inside it, checked at startup. And the call runs on a virtual thread
+ * interrupted at the budget, which closes its sockets, so a key service that
+ * accepts a connection and never answers cannot hold the caller past it,
+ * whatever its client does.
  */
 @Component
 public class SigningDeadline implements AutoCloseable {
@@ -139,8 +136,8 @@ public class SigningDeadline implements AutoCloseable {
 	}
 
 	/**
-	 * Runs {@code signature} and returns its result, or rethrows what it threw.
-	 * Past the budget it is interrupted and {@link SignatureTimedOut} is thrown.
+	 * Past the budget the signature is interrupted and {@link SignatureTimedOut} is
+	 * thrown.
 	 */
 	public <T> T call(Callable<T> signature) {
 		Future<T> pending = executor.submit(signature);
@@ -170,10 +167,7 @@ public class SigningDeadline implements AutoCloseable {
 		executor.shutdownNow();
 	}
 
-	/**
-	 * The key service did not produce the signature within the budget. A transient
-	 * outage: the caller fails over or retries.
-	 */
+	/** Retryable: the signature missed the budget. */
 	public static final class SignatureTimedOut extends CaSigningFailedException {
 		public SignatureTimedOut(Duration budget, Throwable cause) {
 			super("the CA did not sign within sessionlayer.ca.sign-timeout (" + budget + ")", cause, true);

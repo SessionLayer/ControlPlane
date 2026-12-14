@@ -9,14 +9,11 @@ import java.security.Signature;
 import java.security.interfaces.ECPublicKey;
 
 /**
- * The local (in-process) CA backend: it signs with an in-memory ECDSA private
- * key decrypted transiently from its KEK-wrapped form.
+ * Signs with an in-memory ECDSA key decrypted from its KEK-wrapped form.
  *
  * <p>
- * <b>Production SHOULD use KMS/KeyVault/Vault</b> so the private key is never
- * in-process: the private key is a JCA {@link PrivateKey} that cannot itself be
- * zeroized, so the resident-key exposure is inherent to a local signer and is
- * exactly why a KMS backend is preferred.
+ * <b>Production SHOULD use KMS/KeyVault/Vault.</b> A JCA {@link PrivateKey}
+ * cannot be zeroized, so resident-key exposure is inherent to a local signer.
  */
 public final class LocalCaBackend implements SignerBackend {
 

@@ -38,9 +38,8 @@ public final class DecisionContextVerifier {
 
 	private static boolean chainsTo(X509Certificate caCertificate, X509Certificate signer) {
 		try {
-			// PKIX validation anchored to mTLS CA (enforces sig/validity/constraints, no
-			// TLS EKU).
-			// Revocation off (leaf is short-lived, re-minted per boot).
+			// PKIX validation anchored to the mTLS CA (signature, validity, constraints; no
+			// TLS EKU). Revocation off: the leaf is short-lived, re-minted per boot.
 			CertPath path = CertificateFactory.getInstance("X.509").generateCertPath(List.of(signer));
 			PKIXParameters params = new PKIXParameters(Set.of(new TrustAnchor(caCertificate, null)));
 			params.setRevocationEnabled(false);

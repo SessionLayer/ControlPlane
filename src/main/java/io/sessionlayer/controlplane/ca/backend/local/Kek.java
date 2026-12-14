@@ -41,9 +41,8 @@ public final class Kek {
 	}
 
 	/**
-	 * Decrypt a wrapped blob, authenticating {@code aad}. Fails closed (throws) on
-	 * any KEK / ciphertext / <b>context</b> mismatch. The caller MUST zeroize the
-	 * returned plaintext after use.
+	 * Throws on any KEK, ciphertext or <b>context</b> (aad) mismatch. The caller
+	 * MUST zeroize the plaintext.
 	 */
 	public byte[] unwrap(byte[] iv, byte[] ciphertext, byte[] aad) {
 		try {
@@ -59,11 +58,10 @@ public final class Kek {
 	}
 
 	/**
-	 * HKDF-SHA256 (RFC 5869) a subkey for a purpose other than wrapping. The KEK is
-	 * the one secret every Control Plane replica already shares, which makes it the
-	 * only thing a second replica can derive an identical key from without
-	 * coordination - but a key used for two purposes is a key whose compromise
-	 * costs twice, so callers get a separated subkey, never these bytes.
+	 * HKDF-SHA256 (RFC 5869) subkey for a purpose other than wrapping. The KEK is
+	 * the one secret every replica shares, so replicas can derive an identical key
+	 * without coordination; a key used for two purposes costs twice when
+	 * compromised, so callers get a separated subkey, never these bytes.
 	 */
 	public byte[] derive(String info, int lengthBytes) {
 		if (lengthBytes < 1 || lengthBytes > 255 * 32) {

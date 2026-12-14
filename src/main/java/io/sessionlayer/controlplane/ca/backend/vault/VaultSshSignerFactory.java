@@ -14,16 +14,16 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * Builds {@link VaultCaCertSigner}s over one {@link VaultSshClient}. Present
- * only when {@code sessionlayer.ca.vault.enabled=true} - its absence as a bean
+ * only when {@code sessionlayer.ca.vault.enabled=true}: its absence as a bean
  * IS the "Vault support not configured" branch {@code CaSignerService} refuses
  * on, so a {@code vault} CA on an unconfigured Control Plane fails closed
  * rather than signing anywhere else.
  *
  * <p>
- * Building the client does no network I/O (an AppRole login happens on first
- * use), and neither does building a signer: only adoption and signing talk to
- * Vault. One client serves every mount and role, since both are per-request
- * path components; it owns a connection pool, so this bean closes it.
+ * Building the client or a signer does no network I/O (an AppRole login happens
+ * on first use); only adoption and signing talk to Vault. One client serves
+ * every mount and role (per-request path components); it owns a connection
+ * pool, so this bean closes it.
  */
 @Component
 @ConditionalOnBooleanProperty(name = "sessionlayer.ca.vault.enabled")
@@ -50,10 +50,10 @@ public class VaultSshSignerFactory implements AutoCloseable {
 	}
 
 	/**
-	 * The longest one signature can take before the client gives up, when the token
-	 * has to be fetched first: an AppRole login and the sign, each bounded by
-	 * {@code timeout}. A cached token the server refuses costs one login and sign
-	 * more; {@code SigningDeadline} cuts that path at its budget. It refuses a
+	 * The longest one signature takes before the client gives up when the token
+	 * must be fetched first: an AppRole login and the sign, each bounded by
+	 * {@code timeout}. A cached token the server refuses costs one more of each;
+	 * {@code SigningDeadline} cuts that path at its budget, and refuses a
 	 * configuration where this outlives {@code sessionlayer.ca.sign-timeout}.
 	 */
 	public static Duration worstCase(Duration timeout) {

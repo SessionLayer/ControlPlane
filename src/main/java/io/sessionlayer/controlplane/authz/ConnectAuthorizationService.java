@@ -141,10 +141,9 @@ public class ConnectAuthorizationService {
 	}
 
 	/**
-	 * Takes no group list: the identity's groups are resolved here from the CP's
-	 * own snapshot ({@link GroupMembershipSource}). Groups a Gateway sends are not
-	 * an input, so a Gateway can neither earn a group allow nor dodge a group deny,
-	 * lock or limit by what it claims.
+	 * Takes no group list: groups come from the CP's own snapshot
+	 * ({@link GroupMembershipSource}), so a Gateway can neither earn a group allow
+	 * nor dodge a group deny, lock or limit by what it claims.
 	 */
 	public Mono<ConnectDecision> authorize(UUID callerGatewayId, String presentedFingerprint, String rawIdentity,
 			UUID nodeId, String nodeName, String requestedPrincipal, String sourceIp, UUID sessionId,
@@ -154,25 +153,24 @@ public class ConnectAuthorizationService {
 				|| (!hasName && nodeId == null)) {
 			return denyMissingInput(callerGatewayId, rawIdentity, nodeId, sourceIp);
 		}
-		// Every outer-leg source (device flow, pin, OTP, user certificate, break-glass)
-		// converges here, so an identity that could pass for another, or a malformed
-		// service-account principal, is refused before it is folded into someone's.
+		// Every outer-leg source converges here: refuse an identity that could pass for
+		// another, or a malformed service-account principal, before it is folded into
+		// someone's.
 		String refusal = identities.refusal(rawIdentity, true);
 		if (refusal != null) {
 			return auditDeny(callerGatewayId, rawIdentity, nodeId, sourceIp,
 					DataPlaneDecision.deny(DataPlaneDecision.Reason.NO_MATCHING_ALLOW, null, null), refusal, null, null)
 					.thenReturn(ConnectDecision.denied());
 		}
-		// One spelling per principal from here on: leases, session rows and audit are
-		// keyed by it, so a case variant cannot open a second session-limit bucket.
+		// Leases, session rows and audit are keyed by this spelling, so a case variant
+		// cannot open a second session-limit bucket.
 		String identity = identities.canonical(rawIdentity);
 		Mono<Node> resolved = hasName ? nodes.findByName(nodeName) : nodes.findById(nodeId);
-		// The caller Gateway is a first-class lockable principal, so EVERY connect
-		// decision is gated on the same active-status + fingerprint pin the sign path
-		// enforces (requireActiveGateway), BEFORE any RBAC eval, break-glass/JIT
-		// consumption, or state write. A locked or superseded-cert Gateway is refused
-		// on Authorize too (else its still-valid cert stays an RBAC oracle and can
-		// consume break-glass tokens / flip JIT grants).
+		// The Gateway is a lockable principal: EVERY connect is gated on the sign
+		// path's active-status + fingerprint pin (requireActiveGateway) BEFORE any
+		// RBAC eval, break-glass/JIT consumption or state write. Otherwise a locked or
+		// superseded-cert Gateway's still-valid cert stays an RBAC oracle and can
+		// consume break-glass tokens or flip JIT grants.
 		return requireActiveGateway(callerGatewayId, presentedFingerprint)
 				.flatMap(
 						gw -> resolved
@@ -209,13 +207,10 @@ public class ConnectAuthorizationService {
 					DataPlaneDecision.deny(DataPlaneDecision.Reason.NO_MATCHING_ALLOW, null, null),
 					"node_" + node.status(), null, null).thenReturn(ConnectDecision.denied());
 		}
-		// The outer-leg credential's own login scope, applied FIRST and deny-only: it
-		// can never widen a decision, so it costs nothing to evaluate before grants,
-		// JIT and break-glass - and a scoped credential stays scoped even on a
-		// break-glass connect. The Gateway applies the same reduction locally before
-		// it ever calls here; sending the scope is what makes the refusal reach the
-		// decision log, which is the whole point. The caller still sees only the
-		// generic deny.
+		// The credential's own login scope, applied FIRST and deny-only: it never
+		// widens a decision, so a scoped credential stays scoped even on break-glass.
+		// The Gateway already reduces locally; sending the scope is what gets the
+		// refusal into the decision log. The caller sees only the generic deny.
 		if (outsideCredentialScope(credentialPrincipals, requestedPrincipal)) {
 			return auditDeny(callerGatewayId, identity, node.id(), sourceIp,
 					DataPlaneDecision.deny(DataPlaneDecision.Reason.PRINCIPAL_NOT_ALLOWED, null, null),
@@ -226,9 +221,9 @@ public class ConnectAuthorizationService {
 				.defaultIfEmpty("unknown");
 		Mono<GroupMembership> membershipMono = groupMembership.membership(identity, Instant.now());
 
-		// Read grants first, THEN locks, so the lock set is observed at a snapshot no
-		// earlier than the grant set: a concurrently-added deny/lock is never missed
-		// while an allow from the same edit is honored - deny stays dominant.
+		// Grants first, THEN locks: the lock set is no older than the grant set, so a
+		// concurrently added deny/lock is never missed while an allow from the same
+		// edit is honored.
 		return dpRules.findAll().collectList().flatMap(grants -> accessLocks.findAll().collectList()
 				.flatMap(locks -> Mono.zip(epochMono, gwNameMono, membershipMono).flatMap(meta -> {
 					long epoch = meta.getT1();
@@ -257,11 +252,9 @@ public class ConnectAuthorizationService {
 			JitRequest grant, long epoch, Instant now) {
 		DpRule jitRule = grant == null ? null : syntheticJitRule(grant, request.identity(), now);
 		List<DpRule> augmented = jitRule == null ? grants : withJitRule(grants, jitRule);
-		// THE security decision: one evaluate() over standing ∪ JIT (or over
-		// standing alone when no usable grant exists). Lock-wins/deny-overrides are
-		// checked before the principal/allow logic inside the engine, so they are
-		// terminal regardless of whether the JIT rule is present - deny/Lock beat JIT
-		// unconditionally, by construction, not by a guard here.
+		// THE security decision: one evaluate() over standing ∪ JIT. The engine checks
+		// lock-wins/deny-overrides before any allow logic, so deny/Lock beat JIT by
+		// construction, not by a guard here.
 		DataPlaneDecision union = engine.evaluate(request, augmented, locks, now);
 		if (!union.allowed()) {
 			String note = jitRule == null ? null : "jit";
@@ -282,15 +275,10 @@ public class ConnectAuthorizationService {
 					null, union.grantTtlSeconds(), epoch, now);
 		}
 
-		// Attribution ONLY - this never gates the security decision above,
-		// which is already final. A second, pure, in-memory evaluate() over standing
-		// alone (cheap - no I/O) tells us whether the grant actually changed THIS
-		// connect's outcome. allowedLogins can't differ between the two calls here:
-		// union.allowed() already proved the requested login is in scope, and the
-		// synthetic rule's principal is always exactly the requested one
-		// (findUsableGrant filters on it) - so if standing alone also allows it,
-		// standing's own allowedLogins already contained it. Only the capability set
-		// (gated per grant, per the engine's own algebra) can differ.
+		// Attribution ONLY; the decision above is already final. A second in-memory
+		// evaluate() over standing alone tells whether the grant changed THIS
+		// connect's outcome. Logins cannot differ (the synthetic rule's principal is
+		// exactly the requested one), so only the capability set can.
 		DataPlaneDecision standingAlone = engine.evaluate(request, grants, locks, now);
 		boolean loadBearing = !standingAlone.allowed()
 				|| !standingAlone.sortedCapabilities().equals(union.sortedCapabilities());
@@ -300,11 +288,9 @@ public class ConnectAuthorizationService {
 					MODEL_STANDING, null, null, standingAlone.grantTtlSeconds(), epoch, now);
 		}
 		// The grant was load-bearing: consume it (APPROVED → ACTIVE, idempotent) and
-		// audit the real union outcome. matchedRuleId snapshots a REAL config.dp_rule
-		// row only (runtime.ssh_session carries no FK there) - the synthetic rule is
-		// in-memory-only and never persisted, so when it IS the representative (no
-		// standing rule also contributed), record null rather than a dangling id; the
-		// jitRequestId column already carries the provenance.
+		// audit the union outcome. matchedRuleId must be a REAL config.dp_rule row
+		// (ssh_session has no FK), and the synthetic rule is never persisted, so when
+		// it is the representative record null; jitRequestId carries the provenance.
 		boolean representativeIsSynthetic = jitRule.id().equals(union.matchedRuleId());
 		UUID matchedRuleId = representativeIsSynthetic ? null : union.matchedRuleId();
 		return jit.markActive(grant)
@@ -315,9 +301,8 @@ public class ConnectAuthorizationService {
 
 	/**
 	 * Whether this deny exists only because membership was unknown: the same
-	 * evaluation over the last-known groups alone would not reach the same deny
-	 * rule or lock. Pure and in-memory, like the JIT attribution above; it never
-	 * changes the decision, only what the decision log says about it.
+	 * evaluation over last-known groups alone would not reach it. Like the JIT
+	 * attribution, it only affects what the decision log says.
 	 */
 	private boolean unknownMembershipDenied(AuthorizationRequest request, List<DpRule> grants,
 			Collection<AccessLock> locks, DataPlaneDecision denied, Instant now) {
@@ -385,9 +370,9 @@ public class ConnectAuthorizationService {
 	private Mono<ConnectDecision> onValidBreakglass(UUID callerGatewayId, Node node, String gatewayName,
 			AuthorizationRequest request, UUID sessionId, BreakglassToken token, Collection<AccessLock> locks,
 			long epoch, Instant now) {
-		// A valid token is a genuine break-glass event: create the activation + raise
-		// the high-priority alert UNCONDITIONALLY, BEFORE the allow/deny decision, so
-		// a locked target still leaves a durable, reviewable record.
+		// A valid token is a genuine break-glass event: persist the activation
+		// UNCONDITIONALLY, BEFORE the allow/deny decision, so a locked target still
+		// leaves a reviewable record.
 		return firstBreakglassPolicy().flatMap(policyOpt -> {
 			BreakglassPolicy policy = policyOpt.orElse(null);
 			BreakglassActivation activation = BreakglassActivation.activate(request.identity(),
@@ -404,9 +389,8 @@ public class ConnectAuthorizationService {
 									.sourceIp(auditableIp(request.sourceIp())).accessModel(MODEL_BREAKGLASS)
 									.nodeLabels(labelsOf(node.resolvedLabels())).correlationId(saved.id()).build())
 							.thenReturn(saved)));
-			// The high-priority alert already fired at authentication (ResolveBreakglass*),
-			// so this path does NOT re-alert; the persisted activation is the durable,
-			// mandatory-review compensating control.
+			// The alert already fired at authentication (ResolveBreakglass*), so this path
+			// does NOT re-alert; the activation is the mandatory-review control.
 			return persisted.flatMap(saved -> decideBreakglass(callerGatewayId, node, gatewayName, request, sessionId,
 					token, saved, locks, epoch, now));
 		});
@@ -458,26 +442,22 @@ public class ConnectAuthorizationService {
 		String requestedPrincipal = request.requestedPrincipal();
 		String sourceIp = request.sourceIp();
 		int ttlSeconds = effectiveGrantTtl(grantTtlSeconds);
-		// identity/groups/node-labels are signed into the context so the Gateway
-		// matches identity/group/label locks against trusted data; the access model is
-		// signed too, so the Gateway forces strict recording for break-glass and picks
-		// the per-model mid-session-expiry behaviour.
-		// The signed groups are the CP's last-known ones, never the Gateway's. Unknown
-		// membership is covered on the lock feed, where a group lock names the live
-		// identities whose membership is unknown (see GroupLockExpansion).
+		// Identity, groups and node labels are signed in so the Gateway matches locks
+		// against trusted data; the access model is signed so it forces strict
+		// recording for break-glass and picks the mid-session-expiry behaviour. The
+		// groups are the CP's last-known ones; unknown membership is covered on the
+		// lock feed (see GroupLockExpansion).
 		List<String> identityGroups = request.membership().sortedRestrictiveGroups();
 		List<String> nodeLabels = sortedLabelStrings(node.resolvedLabels());
 
 		return resolveNodeConnection(node).flatMap(nodeConnection -> {
-			// The ssh_session read-then-upsert, the lease probe/acquire, the cap gate, the
-			// tokens, and the allow audit are ALL one transaction (mirrors
-			// SessionLifecycleService.endSession's read-inside-the-tx shape) - a lost
-			// @Version race on a genuinely concurrent re-Authorize of the SAME session_id
-			// surfaces as an OptimisticLockingFailureException, which the outer
-			// onErrorResume in authorize() already fails closed on. The session row is
-			// read first because the context carries its anchored deadline, so the
-			// context is signed inside the transaction: the deadline it carries is the one
-			// this transaction persists, or the transaction fails and nothing is returned.
+			// The ssh_session read-then-upsert, lease probe/acquire, cap gate, tokens and
+			// allow audit are ALL one transaction. A lost @Version race on a concurrent
+			// re-Authorize of the SAME session_id surfaces as an
+			// OptimisticLockingFailureException, which authorize()'s onErrorResume fails
+			// closed on. The row is read first because the context carries its anchored
+			// deadline and is signed inside the transaction: the deadline it carries is
+			// the one persisted, or nothing is returned.
 			Mono<ConnectDecision> body = sshSessions.findById(sessionId).map(java.util.Optional::of)
 					.defaultIfEmpty(java.util.Optional.empty()).flatMap(existing -> {
 						Instant deadline = existing.isPresent()
@@ -522,15 +502,13 @@ public class ConnectAuthorizationService {
 							ConnectDecision.TraceInfo trace = new ConnectDecision.TraceInfo(accessModel, node.id(),
 									session.correlationId());
 							boolean leased = !MODEL_BREAKGLASS.equals(accessModel);
-							// Try to refresh THIS session_id's own live lease in
-							// place FIRST - a plain UPDATE, a harmless no-op for a fresh session or a
-							// break-glass one (which never holds a lease). A hit means this is a
+							// Refresh THIS session_id's own live lease in place FIRST (a harmless no-op
+							// for a fresh or break-glass session, which holds none). A hit is a
 							// mid-session re-Authorize of an already-counted session: skip the cap gate
-							// entirely (a re-auth at cap must never deny itself) and go straight to
-							// mint. A miss (first Authorize, break-glass, or a self-heal after a reaped
-							// lease) falls through to the ordinary count-then-acquire cap gate,
-							// unchanged. Both outcomes resolve from the SAME statement's row count, all
-							// inside one tx - no separate check-then-act race.
+							// (a re-auth at cap must never deny itself). A miss (first Authorize,
+							// break-glass, or self-heal after a reaped lease) takes the ordinary
+							// count-then-acquire gate. One statement's row count decides, inside one
+							// tx, so there is no check-then-act race.
 							Mono<Integer> reauthorizeProbe = leased
 									? sessionLeases.reauthorizeBySessionId(sessionId, grantExpiry)
 									: Mono.just(0);
@@ -561,11 +539,10 @@ public class ConnectAuthorizationService {
 	}
 
 	/**
-	 * The hard end of a session at its first allow: that instant plus the resolved
-	 * maximum duration. Null (signed as 0) when no maximum applies. It is computed
-	 * once, persisted with the session, and carried unchanged by every
-	 * re-authorization, so neither elapsed time, a longer grant nor a policy edit
-	 * can move it.
+	 * The hard end of a session: first allow plus the resolved maximum duration;
+	 * null (signed as 0) when none applies. Persisted with the session and carried
+	 * unchanged by every re-authorization, so no elapsed time, longer grant or
+	 * policy edit can move it.
 	 */
 	private static Instant firstSessionDeadline(Instant firstAllow, SessionCeilings ceilings) {
 		return ceilings.maxSessionSeconds() == null ? null : firstAllow.plusSeconds(ceilings.maxSessionSeconds());
@@ -577,9 +554,12 @@ public class ConnectAuthorizationService {
 	}
 
 	// A session at or past its hard end gets no new allow: the CP never signs a
-	// grant that is already over. The Gateway ends the session at the deadline
-	// whatever it is told, so this refuses the channel a re-authorize would open;
-	// the caller sees the generic deny.
+	// grant
+	// that is already over. The Gateway ends the session at the deadline
+	// regardless;
+	// this closes the channel a re-authorize would open. The caller sees the
+	// generic
+	// deny.
 	private Mono<ConnectDecision> denySessionDeadline(UUID callerGatewayId, AuthorizationRequest request, UUID nodeId,
 			UUID sessionId, String accessModel, Instant deadline) {
 		Map<String, String> detail = new HashMap<>();
@@ -609,15 +589,13 @@ public class ConnectAuthorizationService {
 				.switchIfEmpty(mint);
 	}
 
-	// Serialize concurrent Authorizes for one identity within their allow
-	// transactions
-	// (Postgres xact advisory lock, same connection as the tx; auto-released at
-	// commit/rollback). Consistent lock order everywhere: per-identity BEFORE the
-	// audit
-	// chain lock, so it cannot deadlock with the audit-append lock. A hashtext()
-	// collision between two DIFFERENT identities only makes them share this lock -
-	// harmless extra serialization; the count itself filters by exact identity
-	// text.
+	// Serializes concurrent Authorizes for one identity within their allow
+	// transactions (xact advisory lock on the tx's connection, released at
+	// commit/rollback). Lock order everywhere: per-identity BEFORE the audit chain
+	// lock, so it cannot deadlock with the audit-append lock. A hashtext()
+	// collision
+	// between different identities only shares the lock; the count filters by exact
+	// identity text.
 	private Mono<Void> lockIdentity(String identity) {
 		return db.sql("SELECT pg_advisory_xact_lock(hashtext(:identity))").bind("identity", identity).fetch()
 				.rowsUpdated().then();
@@ -646,11 +624,10 @@ public class ConnectAuthorizationService {
 		static final SessionCeilings NONE = new SessionCeilings(null, null, false);
 	}
 
-	// FR-SESS-3 exempts break-glass from the concurrency cap only, and emergency
-	// access is never shaped by a per-identity policy. It is not exempt from the
-	// cluster bounds: a break-glass session gets the operator default deadline and
-	// the operator default idle timeout, so an abandoned emergency shell ends like
-	// any other.
+	// FR-SESS-3 exempts break-glass from the concurrency cap only, and per-identity
+	// policy never shapes it. It keeps the cluster bounds (operator default
+	// deadline
+	// and idle timeout), so an abandoned emergency shell ends like any other.
 	private Mono<SessionCeilings> breakglassCeilings() {
 		return operatorSettings.findSingleton()
 				.map(settings -> new SessionCeilings(positiveOrNull(settings.defaultMaxSessionSeconds()),
@@ -755,8 +732,8 @@ public class ConnectAuthorizationService {
 		return hostKeys.findByNodeId(node.id()).collectList().flatMap(rows -> {
 			List<byte[]> pinned = rows.stream().filter(row -> "pinned_key".equals(row.source()))
 					.map(row -> wireBlob(row.publicKey())).filter(Objects::nonNull).toList();
-			// The node's enrollment host cert(s): russh negotiates only the plain host key
-			// at KEX (never the live cert), so the CP hands over the stored cert to verify.
+			// russh negotiates only the plain host key at KEX, never the live cert, so the
+			// CP hands over the stored enrollment cert(s) to verify.
 			List<byte[]> hostCerts = rows.stream().filter(row -> "host_ca".equals(row.source()))
 					.map(row -> wireBlob(row.hostCertRef())).filter(Objects::nonNull).toList();
 			if (hostCerts.isEmpty()) {
@@ -765,11 +742,10 @@ public class ConnectAuthorizationService {
 			return caRotation.trustedCaKeys("host").map(caLines -> {
 				List<byte[]> caKeys = caLines.stream().map(ConnectAuthorizationService::wireBlob)
 						.filter(Objects::nonNull).toList();
-				// Advertise the host-CA path only as a complete triple - trusted CA key(s) to
-				// check the signature, the cert, and the expected principal. Missing any leg
-				// the Gateway can't verify (no TOFU), so emit none and let pinned / the
-				// empty-warn handle it (upholds the proto invariant: host_certificates
-				// non-empty whenever host_ca_keys is set).
+				// Advertise the host-CA path only as a complete triple (CA keys, cert,
+				// expected principal): with any leg missing the Gateway cannot verify, so
+				// emit none and let pinned/empty-warn handle it. Upholds the proto invariant
+				// that host_certificates is non-empty whenever host_ca_keys is set.
 				if (caKeys.isEmpty()) {
 					return nodeConnection(node, model, dial, List.of(), List.of(), pinned, List.of());
 				}
@@ -871,8 +847,7 @@ public class ConnectAuthorizationService {
 		if (decision.matchedRuleName() != null) {
 			detail.put("matched_rule", decision.matchedRuleName());
 		}
-		// A lock deny names the exact lock, so the row can be tied to the lock.create
-		// (and lock.release) rows of that lock rather than to "some lock".
+		// Ties the row to the lock.create and lock.release rows of that exact lock.
 		if (decision.reason() == DataPlaneDecision.Reason.LOCKED && decision.matchedRuleId() != null) {
 			detail.put("lock_id", decision.matchedRuleId().toString());
 		}
@@ -901,12 +876,11 @@ public class ConnectAuthorizationService {
 		});
 	}
 
-	// source_ip carries a DB CHECK (is_ip_or_cidr == ::inet); a value that ::inet
-	// would reject is dropped from the COLUMN (kept in detail for forensics) so a
-	// malformed source can never fail the audit insert - which on the allow path
-	// would roll the connect back to a fail-closed deny, and on the deny path would
-	// lose the decision-log row. AuditSourceIp is strict AND non-resolving (no DNS
-	// on the event loop).
+	// source_ip has a DB CHECK (::inet); a value it would reject is dropped from
+	// the
+	// COLUMN (kept in detail for forensics) so it cannot fail the audit insert,
+	// which would roll an allow back to a deny or lose a deny's decision-log row.
+	// AuditSourceIp is strict AND non-resolving (no DNS on the event loop).
 	private static String auditableIp(String sourceIp) {
 		return AuditSourceIp.isCanonicalLiteral(sourceIp) ? sourceIp : null;
 	}
@@ -915,9 +889,10 @@ public class ConnectAuthorizationService {
 		return callerGatewayId == null ? "unknown" : callerGatewayId.toString();
 	}
 
-	// An EMPTY scope means the credential is unscoped, not that it permits
-	// nothing - the wire cannot distinguish "no scope" from "an empty scope", and
-	// reading absence as a total refusal would deny every unscoped connect.
+	// An EMPTY scope means unscoped, not "permits nothing": the wire cannot tell
+	// "no
+	// scope" from "empty scope", and the latter reading would deny every unscoped
+	// connect.
 	private static boolean outsideCredentialScope(List<String> credentialPrincipals, String requestedPrincipal) {
 		return credentialPrincipals != null && !credentialPrincipals.isEmpty()
 				&& !credentialPrincipals.contains(requestedPrincipal);

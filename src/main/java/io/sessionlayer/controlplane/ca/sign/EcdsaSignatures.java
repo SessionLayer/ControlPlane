@@ -65,11 +65,9 @@ public final class EcdsaSignatures {
 	}
 
 	/**
-	 * DER-encode {@code (r, s)} as {@code SEQUENCE { INTEGER r, INTEGER s }} - the
-	 * inverse of {@link #fromDer}, for feeding a JCA {@code Signature.verify} when
-	 * verifying an OpenSSH-format ECDSA signature (whose {@code (r, s)} arrive as
-	 * mpints, not DER). {@link BigInteger#toByteArray()} already yields the minimal
-	 * signed big-endian form that is exactly a DER INTEGER's content.
+	 * The inverse of {@link #fromDer}, for a JCA {@code Signature.verify} of an
+	 * OpenSSH-format signature, whose {@code (r, s)} arrive as mpints.
+	 * {@link BigInteger#toByteArray()} is already a DER INTEGER's content.
 	 */
 	public static byte[] toDer(RS rs) {
 		byte[] r = derInteger(rs.r());

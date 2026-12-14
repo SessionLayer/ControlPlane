@@ -14,19 +14,18 @@ public class LockFeedProperties {
 	private int streamBufferCapacity = 512;
 
 	/**
-	 * How often every open lock stream is re-sent a full snapshot read from the
-	 * database. A replica's live deltas reach only the Gateways streaming from that
-	 * replica; this resync is what carries a lock created or released on another
-	 * replica to them, so it bounds cross-replica propagation.
+	 * How often every open lock stream is re-sent a full snapshot from the
+	 * database. Live deltas reach only the Gateways on that replica, so this resync
+	 * is what carries a lock created or released on another replica: it bounds
+	 * cross-replica propagation.
 	 */
 	private Duration resyncInterval = Duration.ofSeconds(10);
 
 	/**
-	 * How long a lock stays in snapshots (and in the table) after it expires. It
-	 * must outlast a resync interval, so a lock that expires between two snapshots
-	 * still reaches every Gateway and tears its sessions down, and it covers the
-	 * Gateway's own expiry skew, so a resync never drops a lock the Gateway still
-	 * honours. Rows expired for longer are pruned.
+	 * How long an expired lock stays in snapshots and the table. It must outlast a
+	 * resync interval, so a lock expiring between snapshots still reaches every
+	 * Gateway and tears its sessions down, and cover the Gateway's expiry skew, so
+	 * a resync never drops a lock the Gateway still honours. Older rows are pruned.
 	 */
 	private Duration expiredRetention = Duration.ofSeconds(60);
 

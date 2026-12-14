@@ -9,15 +9,13 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
  * AWS KMS CA backend configuration ({@code sessionlayer.ca.aws.*}). Disabled by
- * default: an unconfigured deployment keeps every {@code aws_kms} CA refused by
+ * default: an unconfigured deployment refuses every {@code aws_kms} CA through
  * {@link AwsKmsSignerFactory}'s absence, never silently local.
  *
  * <p>
- * There is no credential property. The SDK's {@code DefaultCredentialsProvider}
- * already spans every deployment shape this platform runs in (IRSA, instance
- * profile, environment, shared profile), so a selector here could only narrow
- * it. No credential, token, secret or key material belongs in this
- * configuration.
+ * There is no credential property: the SDK's {@code DefaultCredentialsProvider}
+ * already spans IRSA, instance profile, environment and shared profile, so a
+ * selector could only narrow it. No credential or key material belongs here.
  */
 @ConfigurationProperties(prefix = "sessionlayer.ca.aws")
 public class AwsKmsProperties {
@@ -42,9 +40,8 @@ public class AwsKmsProperties {
 
 	private boolean allowInsecureEndpoint = false;
 
-	// Short enough that a call's every attempt fits inside
-	// sessionlayer.ca.sign-timeout
-	// (SigningDeadline checks it at startup).
+	// Every attempt must fit inside sessionlayer.ca.sign-timeout (SigningDeadline
+	// checks at startup).
 	private Duration timeout = Duration.ofSeconds(3);
 
 	public boolean isEnabled() {
@@ -112,11 +109,9 @@ public class AwsKmsProperties {
 	}
 
 	/**
-	 * Fails the application context when enabled with a configuration that cannot
-	 * anchor a key ARN: a missing or malformed region, account or partition would
-	 * otherwise surface only at the first sign attempt, mid-certificate-issuance.
-	 * Pure string validation - no network or database access, so this cannot become
-	 * a blocking {@code ApplicationReadyEvent} listener that crash-loops startup.
+	 * Fails startup on a region, account or partition that cannot anchor a key ARN,
+	 * which would otherwise surface at the first signature. Pure string validation:
+	 * no network or database access, so it cannot crash-loop startup.
 	 */
 	@PostConstruct
 	void validate() {
@@ -140,29 +135,24 @@ public class AwsKmsProperties {
 	}
 
 	/**
-	 * An endpoint override sends every KMS call this Control Plane makes to a host
-	 * of the operator's choosing, so the gated decision is whether one is set at
-	 * all - not which scheme it uses. Both halves of that matter, and only the
-	 * second is obvious:
+	 * An override sends every KMS call to a host of the operator's choosing, so
+	 * what is gated is whether one is set at all, not its scheme:
 	 *
 	 * <ul>
-	 * <li>The <b>host</b> becomes the CA's trust root. The public key pinned at
-	 * adoption is read through the override, and every later signature is verified
-	 * against that pin, so an endpoint that answers {@code GetPublicKey} and
-	 * {@code Sign} consistently satisfies every check in {@link AwsKmsSigner} - the
-	 * pinning bounds a compromised KMS <i>response</i>, never a redirected
-	 * <i>endpoint</i>.</li>
-	 * <li>The <b>credentials</b> go with it. SigV4 sends the signed
-	 * {@code Authorization} header and, under IRSA or an instance profile, a live
-	 * {@code X-Amz-Security-Token}, to whoever answers. A redirect therefore turns
-	 * a Control Plane configuration write into AWS credentials, which is not
-	 * something the ability to write that configuration otherwise implies.</li>
+	 * <li>The <b>host</b> becomes the CA's trust root. The key pinned at adoption
+	 * is read through the override and later signatures are verified against that
+	 * pin, so an endpoint answering {@code GetPublicKey} and {@code Sign}
+	 * consistently passes every check in {@link AwsKmsSigner}: pinning bounds a
+	 * compromised KMS <i>response</i>, never a redirected <i>endpoint</i>.</li>
+	 * <li>The <b>credentials</b> go with it. SigV4 sends the {@code Authorization}
+	 * header and, under IRSA or an instance profile, a live
+	 * {@code X-Amz-Security-Token} to whoever answers, so a redirect turns a
+	 * configuration write into AWS credentials.</li>
 	 * </ul>
 	 *
 	 * So an override requires {@code allow-endpoint-override=true}, and a plaintext
-	 * one additionally requires {@code allow-insecure-endpoint=true} - the same
-	 * shape as the dev KEK, where the shortcut has to be asked for rather than
-	 * arrived at by omission.
+	 * one also {@code allow-insecure-endpoint=true}: like the dev KEK, the shortcut
+	 * has to be asked for.
 	 */
 	private void validateEndpointOverride() {
 		if (endpointOverride == null || endpointOverride.isBlank()) {

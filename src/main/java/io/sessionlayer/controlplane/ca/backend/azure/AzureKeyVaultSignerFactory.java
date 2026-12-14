@@ -27,21 +27,19 @@ import org.springframework.stereotype.Component;
 
 /**
  * Builds {@link KeyVaultSigner}s and resolves adoption-time public keys.
- * Present only when {@code sessionlayer.ca.azure.enabled=true} - its absence as
+ * Present only when {@code sessionlayer.ca.azure.enabled=true}: its absence as
  * a bean IS the "Azure support not configured" branch {@code CaSignerService}
- * refuses on, so there is nothing here that quietly degrades.
+ * refuses on, so nothing here quietly degrades.
  *
  * <p>
- * The {@link TokenCredential} and the JDK {@link HttpClient} are built once, at
- * bean construction, and building them does no I/O - the SDK resolves the
- * credential chain and opens no connection until a request is made (proven by
- * {@code AzureCredentialsSmokeTest}). One exception: {@code WORKLOAD_IDENTITY}
- * validates its AKS-injected properties (tenant id, federated token file path)
- * eagerly and throws if they are absent, still without touching the network -
- * off an actual Workload-Identity-Federated pod this fails the bean at
- * construction, which is the correct fail-closed shape for that credential, not
- * a defect. Signer construction ({@link #signerFor}) is likewise I/O-free: only
- * {@link #fetchPublicKey}, used solely at CA adoption, talks to the vault.
+ * The {@link TokenCredential} and JDK {@link HttpClient} are built once at bean
+ * construction, with no I/O (the SDK resolves credentials and connects only on
+ * a request; see {@code AzureCredentialsSmokeTest}). One exception:
+ * {@code WORKLOAD_IDENTITY} eagerly validates its AKS-injected properties
+ * (tenant id, federated token file path) and throws if absent, still without
+ * network access; off a Workload-Identity pod that fails the bean, the correct
+ * fail-closed shape. {@link #signerFor} is I/O-free: only
+ * {@link #fetchPublicKey}, used at CA adoption, talks to the vault.
  */
 @Component
 @ConditionalOnBooleanProperty(name = "sessionlayer.ca.azure.enabled")
@@ -68,10 +66,10 @@ public class AzureKeyVaultSignerFactory {
 	}
 
 	/**
-	 * The longest one Key Vault call can take before its client gives up:
-	 * {@link #ATTEMPTS} attempts of {@code timeout} each (connect and response
-	 * headers share one timer per attempt in the JDK client) and the pause between
-	 * them. {@code SigningDeadline} refuses a configuration where this outlives
+	 * The longest one Key Vault call takes before its client gives up:
+	 * {@link #ATTEMPTS} attempts of {@code timeout} (connect and response headers
+	 * share one timer per attempt in the JDK client) plus the pause.
+	 * {@code SigningDeadline} refuses a configuration where it outlives
 	 * {@code sessionlayer.ca.sign-timeout}.
 	 */
 	public static Duration worstCase(Duration timeout) {
@@ -84,9 +82,9 @@ public class AzureKeyVaultSignerFactory {
 
 	public KeyVaultSigner signerFor(KeyVaultKeyReference ref, ECPublicKey pinnedPublicKey) {
 		CryptographyClient client = cryptographyClients.computeIfAbsent(ref.keyIdentifier(),
-				// disableKeyCaching: without it the client first GETs the key, to sign locally
-				// when it can. A Key Vault EC private key never leaves the vault, so that GET
-				// is a second call, with its own retries, before every first signature.
+				// disableKeyCaching: otherwise the client first GETs the key to try signing
+				// locally, which a Key Vault EC key never allows: a wasted second call, with
+				// its own retries, before every first signature.
 				keyIdentifier -> new CryptographyClientBuilder().keyIdentifier(keyIdentifier).credential(credential)
 						.httpClient(httpClient).retryOptions(RETRY).disableKeyCaching().buildClient());
 		return new AzureKeyVaultSigner(client, pinnedPublicKey, ref.keyIdentifier());
@@ -104,12 +102,11 @@ public class AzureKeyVaultSignerFactory {
 	}
 
 	/**
-	 * The result of {@link #fetchPublicKey} becomes the pinned public key persisted
-	 * into {@code ca_key_material}, so this is the one hop in the whole design that
-	 * is not otherwise verified: a vault, proxy, or redirect returning a different
-	 * key (or a different <b>version</b> of the same key) would silently pin the CA
-	 * to a key the operator never chose, and every later signature would then
-	 * verify against it perfectly.
+	 * The {@link #fetchPublicKey} result becomes the pinned key in
+	 * {@code ca_key_material}, the one hop in the design not otherwise verified: a
+	 * vault, proxy or redirect returning a different key (or <b>version</b>) would
+	 * pin the CA to a key the operator never chose, and every later signature would
+	 * verify against it.
 	 */
 	static void assertRequestedKeyReturned(KeyVaultKeyReference ref, KeyVaultKey key) {
 		if (!ref.keyIdentifier().equals(key.getId())) {

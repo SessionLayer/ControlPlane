@@ -12,16 +12,15 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
 /**
- * Exports the active internal mTLS CA certificate - the trust anchor a Gateway
- * pins. Public material only.
+ * Exports the active internal mTLS CA certificate, the trust anchor a Gateway
+ * pins.
  *
  * <p>
- * This deliberately does NOT go through {@link InternalMtlsCaService}: loading
- * a backend unwraps the KEK-wrapped private key, which an export of public
- * material has no business doing. The projection below selects
- * {@code ca_certificate} and nothing else, so "no sibling column is read" is
- * provable from the SQL - {@code wrapped_key}, {@code iv} and
- * {@code kek_reference} are never in the result set.
+ * Deliberately does NOT go through {@link InternalMtlsCaService}, whose load
+ * unwraps the KEK-wrapped private key. The projection selects
+ * {@code ca_certificate} only, so "no sibling column is read" is provable from
+ * the SQL: {@code wrapped_key}, {@code iv} and {@code kek_reference} are never
+ * in the result set.
  */
 @Service
 public class MtlsTrustAnchorService {

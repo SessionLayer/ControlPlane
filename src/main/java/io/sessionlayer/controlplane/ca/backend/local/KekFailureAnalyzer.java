@@ -5,14 +5,13 @@ import org.springframework.boot.diagnostics.FailureAnalysis;
 
 /**
  * Prints the dev-KEK refusal as Spring Boot's APPLICATION FAILED TO START
- * block, which is the last thing on stdout before the process exits and so the
- * first thing {@code kubectl logs --tail} shows.
+ * block, the last thing on stdout before exit and so the first in
+ * {@code kubectl logs --tail}.
  *
  * <p>
- * The action names the environment variable as well as the property: an
- * operator sets this through a Kubernetes Secret key, and a message that names
- * only {@code sessionlayer.ca.local.kek-base64} does not tell them which key of
- * theirs is wrong.
+ * The action names the environment variable as well as the property: operators
+ * set this through a Kubernetes Secret key, which the property name alone does
+ * not map to.
  */
 public class KekFailureAnalyzer extends AbstractFailureAnalyzer<InsecureKekException> {
 

@@ -23,7 +23,6 @@ public record DecisionContext(UUID nodeId, String nodeName, List<String> allowed
 		nodeLabels = List.copyOf(nodeLabels);
 	}
 
-	/** A session decision. */
 	public DecisionContext(UUID nodeId, String nodeName, List<String> allowedLogins, List<String> capabilities,
 			String principal, Instant grantExpiry, long policyEpoch, Duration decisionTtl, UUID gatewayId,
 			UUID sessionId, String sourceAddress, Instant issuedAt, String identity, List<String> identityGroups,

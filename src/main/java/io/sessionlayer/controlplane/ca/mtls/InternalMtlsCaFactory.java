@@ -117,9 +117,8 @@ public class InternalMtlsCaFactory {
 	}
 
 	/**
-	 * The AAD binding a wrapped CA key to its row ({@code caConfigId | keyType |
-	 * kekReference}) - identical on wrap and unwrap (same scheme as the SSH local
-	 * CA), so a wrapped blob cannot be substituted across rows.
+	 * Same AAD scheme as the SSH local CA: a wrapped blob cannot be substituted
+	 * across rows.
 	 */
 	private static byte[] aad(UUID caConfigId, String keyTypeName, String kekReference) {
 		return (caConfigId + "|" + keyTypeName + "|" + kekReference).getBytes(StandardCharsets.UTF_8);

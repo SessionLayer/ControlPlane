@@ -6,12 +6,11 @@ package io.sessionlayer.controlplane.ca.backend.vault;
  *
  * <p>
  * The message may carry Vault's own {@code errors} text ("Unknown role",
- * "extensions [...] are not on allowed list"), because that is what tells an
- * operator which role setting is wrong. That text is untrusted: it is stripped
- * of control characters, capped in length, and has every credential this
- * process holds for Vault removed before it is kept, so a server - or anything
- * impersonating one - that echoes a request back cannot place a token or secret
- * id into a log line or an exception chain.
+ * "extensions [...] are not on allowed list"), which tells an operator which
+ * role setting is wrong. It is untrusted: stripped of control characters,
+ * length-capped, and scrubbed of every Vault credential this process holds, so
+ * a server (or impostor) echoing a request back cannot put a token or secret id
+ * into a log line or exception chain.
  */
 public final class VaultSshException extends RuntimeException {
 

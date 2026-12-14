@@ -63,10 +63,9 @@ public class DenyOverridesPolicyEngine implements PolicyEngine {
 			return DataPlaneDecision.deny(DataPlaneDecision.Reason.PRINCIPAL_NOT_ALLOWED, null, null);
 		}
 
-		// Capabilities/TTL are gated per grant: scope them to the allows that grant
-		// the CHOSEN login, so capabilities from a different login's grant never
-		// bleed onto this connect. The null-principal ("what may I do") case keeps
-		// the union across all allows.
+		// Capabilities/TTL are scoped to the allows granting the CHOSEN login, so
+		// another login's capabilities never bleed onto this connect. The
+		// null-principal ("what may I do") case keeps the union.
 		List<DpRule> contributing = requested == null
 				? allows
 				: allows.stream().filter(r -> principals(r).contains(requested)).toList();
@@ -84,10 +83,10 @@ public class DenyOverridesPolicyEngine implements PolicyEngine {
 	}
 
 	private static boolean applies(DpRule rule, AuthorizationRequest request, IdentityMatching identities) {
-		// A group selects an allow only on fresh membership; a deny also selects on
-		// the last-known groups and, under the deny stale policy, on unknown
-		// membership (allow may fail open, deny fails closed). An identity selects an
-		// allow only as named, a deny in any spelling that may be the subject.
+		// A group selects an allow only on fresh membership; a deny also on last-known
+		// groups and, under the deny stale policy, unknown membership (allow may fail
+		// open, deny fails closed). An identity selects an allow only as named, a deny
+		// in any spelling that may be the subject.
 		boolean subject = isAllow(rule)
 				? Selectors.allowSubjectMatches(rule.identitySelector(), request.identity(), request.membership(),
 						identities)
@@ -96,9 +95,8 @@ public class DenyOverridesPolicyEngine implements PolicyEngine {
 		if (!subject || !Selectors.labelMatches(rule.nodeLabelSelector(), request.nodeLabels())) {
 			return false;
 		}
-		// Source IP is DENY-ONLY: may suppress ALLOW but never removes DENY
-		// (fail-closed).
-		// Deny applies on identity ∧ node-label regardless of source.
+		// Source IP is DENY-ONLY: it may suppress an ALLOW, never a DENY, which applies
+		// on identity ∧ node-label regardless of source.
 		return !isAllow(rule) || Selectors.sourceIpPasses(rule.sourceIpCondition(), request.sourceIp());
 	}
 

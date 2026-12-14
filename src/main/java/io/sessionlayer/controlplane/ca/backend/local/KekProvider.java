@@ -4,24 +4,22 @@ import java.security.MessageDigest;
 import java.util.Base64;
 
 /**
- * Sources the local-CA KEK: the 32-byte key-encryption key comes from operator
- * configuration / the environment, <b>never hardcoded and never from the
- * database</b>. A fresh {@link Kek} is minted per operation and the caller
- * {@link Kek#destroy() destroys} it after use (transient plaintext).
+ * Sources the 32-byte local-CA KEK from operator configuration, <b>never
+ * hardcoded and never from the database</b>. A fresh {@link Kek} is minted per
+ * operation and the caller {@link Kek#destroy() destroys} it.
  *
  * <p>
- * The KEK must be <b>stable across restarts</b> for cold start to be idempotent
- * (the same KEK must unwrap a previously-wrapped CA key), so it is sourced from
- * a durable operator secret, not generated per boot.
+ * It must be <b>stable across restarts</b> (the same KEK must unwrap a
+ * previously wrapped CA key), so it comes from a durable operator secret, not a
+ * per-boot value.
  *
  * <p>
  * <b>Fail-closed default:</b> the built-in dev/test KEK is a public constant,
- * so wrapping a CA key under it is a no-op against a DB-only compromise. The
- * provider therefore <b>refuses to start</b> when the dev default is in effect
- * unless {@code allowDevDefault} is explicitly set
- * ({@code sessionlayer.ca.local.allow-dev-kek=true}) - a dev/test-only opt-in
- * that production must never set. The dev-default check compares the <b>decoded
- * bytes</b> (a re-encoding cannot smuggle the insecure key past it).
+ * so wrapping under it protects nothing against a DB-only compromise. The
+ * provider <b>refuses to start</b> on it unless
+ * {@code sessionlayer.ca.local.allow-dev-kek=true}, which production must never
+ * set. The check compares the <b>decoded bytes</b>, so a re-encoding cannot
+ * smuggle the insecure key past it.
  */
 public final class KekProvider {
 

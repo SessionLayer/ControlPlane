@@ -16,16 +16,14 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 /**
- * CA rotation without fleet downtime, in three operator-driven steps over
- * {@code ca_config.rotation_state} ({@code incoming → active → outgoing →
- * expired}), with the partial-unique active-per-kind and incoming-per-kind
- * indexes as backstops. A rotation stores the new key as {@code incoming},
- * where it is trusted but signs nothing; {@link #promote} makes it
- * {@code active} once the operator has distributed it; {@link #drain} retires
- * the {@code outgoing} key once certificates it signed have expired. The
- * trusted set (what nodes trust via {@code TrustedUserCAKeys}, and clients via
- * {@code @cert-authority}) is every incoming, active and outgoing key;
- * {@code expired} keys drop out of it.
+ * CA rotation without fleet downtime: {@code ca_config.rotation_state} moves
+ * {@code incoming → active → outgoing → expired}, with the partial-unique
+ * active-per-kind and incoming-per-kind indexes as backstops. An
+ * {@code incoming} key is trusted but signs nothing until {@link #promote},
+ * once the operator has distributed it; {@link #drain} retires the
+ * {@code outgoing} key once certificates it signed have expired. The trusted
+ * set ({@code TrustedUserCAKeys}, {@code @cert-authority}) is every incoming,
+ * active and outgoing key.
  */
 @Service
 public class CaRotationService {
@@ -53,11 +51,10 @@ public class CaRotationService {
 	}
 
 	/**
-	 * No {@link CaKeyProvisioner} is registered for the requested backend: every
-	 * key-service provisioner exists only when its {@code sessionlayer.ca.*}
-	 * support is enabled. Rotation refuses rather than provisioning anywhere else,
-	 * because a CA the operator believes is in a key service must never get a
-	 * database key by fallback.
+	 * No {@link CaKeyProvisioner} for the backend: key-service provisioners exist
+	 * only when their {@code sessionlayer.ca.*} support is enabled. Rotation
+	 * refuses rather than fall back, so a CA the operator believes is in a key
+	 * service never gets a database key.
 	 */
 	public static final class NoProvisionerForBackend extends RuntimeException {
 		public NoProvisionerForBackend(String backend) {
@@ -67,13 +64,10 @@ public class CaRotationService {
 	}
 
 	/**
-	 * A {@link CaKeyProvisioner} did not complete within {@link #provisionTimeout}
-	 * ({@code sessionlayer.ca.provision-timeout}). The HTTP client's own
-	 * connect/response timeouts are not sufficient alone - a stalled connection
-	 * between response headers and body can outlive them, and a provisioner need
-	 * not be an HTTP client at all - so this is an independent wall-clock bound
-	 * across every backend. Fails closed, naming the key reference rather than
-	 * surfacing a bare {@link TimeoutException}.
+	 * A {@link CaKeyProvisioner} outran {@link #provisionTimeout}. An independent
+	 * wall-clock bound across every backend: a stalled connection between response
+	 * headers and body can outlive the HTTP client's own timeouts, and a
+	 * provisioner need not be an HTTP client at all. Fails closed.
 	 */
 	public static final class ProvisionTimedOut extends RuntimeException {
 		public ProvisionTimedOut(String backend, String caKind) {
@@ -83,24 +77,21 @@ public class CaRotationService {
 		}
 	}
 
-	/**
-	 * The incoming key is, or once was, a CA of a different kind's key. Each kind
-	 * needs its own key because each is trusted by a different party for a
-	 * different purpose: nodes trust only the session CA, and a user-facing key
-	 * that was also the session key would let every certificate a user can obtain
-	 * log in to nodes directly, past the Gateway. Retiring the other CA does not
-	 * make the key reusable: a key service keeps signing with it for whoever its
-	 * own policy still allows, and certificates it issued earlier stay valid. With
-	 * a key service that holds one CA key per mount (Vault), naming the same mount
-	 * for two kinds is exactly this.
-	 */
-	/** The kind has no {@code incoming} CA, so a promote has nothing to move. */
 	public static final class NothingToPromote extends RuntimeException {
 		public NothingToPromote(String kind) {
 			super("no incoming " + kind + " CA to promote");
 		}
 	}
 
+	/**
+	 * The incoming key is, or once was, another kind's CA key. Each kind is trusted
+	 * by a different party: nodes trust only the session CA, so a user-facing key
+	 * that was also the session key would let every certificate a user can obtain
+	 * log in to nodes directly, past the Gateway. Retiring the other CA does not
+	 * free the key: the key service keeps signing with it for whoever its policy
+	 * allows, and earlier certificates stay valid. Naming one Vault mount for two
+	 * kinds is exactly this.
+	 */
 	public static final class KeyBacksAnotherKind extends RuntimeException {
 		public KeyBacksAnotherKind(String kind, String otherKind) {
 			super("the incoming key for the '" + kind + "' CA is, or was, the '" + otherKind + "' CA's key; a CA key"
@@ -115,7 +106,6 @@ public class CaRotationService {
 		}
 	}
 
-	/** A trusted CA key as an authorized-key line, and the backend holding it. */
 	public record TrustedCa(String authorizedKey, String backend) {
 	}
 
@@ -132,18 +122,11 @@ public class CaRotationService {
 	}
 
 	/**
-	 * Runs the {@link CaKeyProvisioner} registered for {@code backend} - selected
-	 * by backend id rather than branched on, so a key-service backend is a new
-	 * implementation rather than a new case here - off the event loop and bounded
-	 * by {@link #provisionTimeout}. Deliberately has <b>no transaction</b>:
-	 * provisioning does real network I/O for a key-service backend (the one vault
-	 * read at adoption) or CPU-bound keygen for local, but it writes nothing, so it
-	 * has no atomicity need with anything else. Holding a database transaction open
-	 * across a call to an external service would pin an R2DBC connection on that
-	 * service's silence for no reason; a fixed boundedElastic pool is why the call
-	 * is off the event loop rather than merely why it is not blocking. Callers
-	 * persist the result themselves ({@link #persistIncoming}), inside whatever
-	 * transaction they need.
+	 * Runs the provisioner registered for {@code backend}, off the event loop and
+	 * bounded by {@link #provisionTimeout}. Deliberately has <b>no transaction</b>:
+	 * it writes nothing, and a transaction held open across a call to an external
+	 * service would pin an R2DBC connection on that service's silence. Callers
+	 * persist the result ({@link #persistIncoming}) in their own transaction.
 	 */
 	public Mono<CaKeyProvisioner.Provisioned> provisionIncoming(String kind, String newName, String backend,
 			String keyReference, String algorithm) {
@@ -151,10 +134,8 @@ public class CaRotationService {
 				.fromCallable(() -> provisionerFor(backend)
 						.provision(new CaKeyProvisioner.Request(kind, newName, "incoming", keyReference, algorithm)))
 				.subscribeOn(Schedulers.boundedElastic()).timeout(provisionTimeout)
-				// The kind, not the key reference: nothing maps this exception, so it reaches
-				// the framework's default handler and is logged there - and for a key service
-				// the reference carries an account identifier. The kind is what an operator
-				// needs to know which rotation stalled.
+				// The kind, not the key reference: this exception reaches the default handler
+				// and is logged, and a key service's reference carries an account identifier.
 				.onErrorMap(TimeoutException.class, e -> new ProvisionTimedOut(backend, kind));
 	}
 
@@ -166,11 +147,10 @@ public class CaRotationService {
 	}
 
 	/**
-	 * Claims the incoming key, and its key container when it has one, for this kind
-	 * in {@link CaKeyClaims}, refusing it when another kind claimed either first.
-	 * Runs inside the persisting transaction, so a refused or failed adoption
-	 * leaves no claim, and a concurrent adoption of the same key or mount for
-	 * another kind waits for this one and is then refused.
+	 * Claims the incoming key, and its container if any, for this kind in
+	 * {@link CaKeyClaims}; refused if another kind claimed either first. Runs in
+	 * the persisting transaction, so a failed adoption leaves no claim and a
+	 * concurrent adoption for another kind waits, then is refused.
 	 */
 	private Mono<Void> claim(CaKeyProvisioner.Provisioned provisioned) {
 		CaConfig incoming = provisioned.config();
@@ -191,10 +171,10 @@ public class CaRotationService {
 	}
 
 	/**
-	 * Refuses an incoming key that a CA of another kind uses or used - the same key
-	 * bytes, or the same key container (a Vault mount, whose issuers can be swapped
-	 * underneath a role) - in <b>any</b> rotation state. This covers rows that
-	 * predate their claims; the claims cover rows since deleted.
+	 * Refuses an incoming key whose bytes, or key container (a Vault mount, whose
+	 * issuers can be swapped under a role), another kind's CA uses in <b>any</b>
+	 * rotation state. Covers rows that predate their claims; claims cover rows
+	 * since deleted.
 	 */
 	private Mono<Void> requireNotUsedByAnotherKind(CaKeyProvisioner.Provisioned provisioned) {
 		CaConfig incoming = provisioned.config();
@@ -239,8 +219,8 @@ public class CaRotationService {
 	}
 
 	/**
-	 * Moves one {@code outgoing} CA to {@code expired}. The version check of the
-	 * save refuses a row that changed since {@code outgoing} was read.
+	 * Moves one {@code outgoing} CA to {@code expired}; the save's version check
+	 * refuses a changed row.
 	 */
 	public Mono<CaConfig> drain(CaConfig outgoing) {
 		if (!"outgoing".equals(outgoing.rotationState())) {

@@ -52,9 +52,8 @@ public final class AwsKmsSigner implements KmsSigner {
 			throw new KmsSigningException(key.redacted(),
 					"signature was produced with " + response.signingAlgorithm() + ", not ECDSA_SHA_256");
 		}
-		// The SDK models the signature as optional, so an absent one is a null here
-		// rather than an exception - checked so it fails as a signing refusal and not
-		// as a NullPointerException with no key in its message.
+		// The SDK returns an absent signature as null; fail as a signing refusal, not
+		// an NPE with no key in its message.
 		if (response.signature() == null) {
 			throw new KmsSigningException(key.redacted(), "the response carried no signature");
 		}
@@ -66,11 +65,10 @@ public final class AwsKmsSigner implements KmsSigner {
 		return signature;
 	}
 
-	// The digest is verified as the message under NONEwithECDSA, which is also
-	// what refuses a P1363 r||s signature in the DER position: the JCA verifier
-	// reads DER, so an unwrapped pair fails to decode and fails closed. That
-	// discrimination is the whole point of KmsCaBackend's fromDer normalization,
-	// so it cannot be left to a shape check that both encodings would pass.
+	// The digest is verified as the message under NONEwithECDSA. That also refuses
+	// a P1363 r||s signature in the DER position: the JCA verifier reads DER, so
+	// it fails to decode and fails closed. KmsCaBackend's fromDer normalization
+	// depends on this; a shape check would pass both encodings.
 	private boolean verifiesAgainstPinnedKey(byte[] derSignature, byte[] digest) {
 		try {
 			Signature verifier = Signature.getInstance("NONEwithECDSA");
@@ -83,15 +81,12 @@ public final class AwsKmsSigner implements KmsSigner {
 	}
 
 	/**
-	 * Fail-closed signing failure. {@code getMessage()} never carries KMS response
-	 * content - only the <b>account-redacted</b> key reference and the failure's
-	 * class name - so it is safe wherever a message alone is surfaced. That matters
-	 * more here than it reads: {@code GrpcErrors} logs this message at WARN on
-	 * every signing refusal, so an unredacted ARN would write the AWS account id
-	 * into the Control Plane's logs on exactly the failure an operator is most
-	 * likely to paste into a ticket. The constructors take the redacted form rather
-	 * than redacting here, so a caller cannot pass the full ARN by reaching for the
-	 * obvious field.
+	 * {@code getMessage()} carries no KMS response content, only the
+	 * <b>account-redacted</b> key reference and the cause's class name.
+	 * {@code GrpcErrors} logs it at WARN on every signing refusal, so an unredacted
+	 * ARN would put the AWS account id in the logs, on the failure an operator is
+	 * likeliest to paste into a ticket. The constructors take the redacted form so
+	 * a caller cannot pass the full ARN by reaching for the obvious field.
 	 */
 	public static final class KmsSigningException extends CaSigningFailedException {
 		KmsSigningException(String redactedKeyArn, Throwable cause) {
@@ -100,11 +95,9 @@ public final class AwsKmsSigner implements KmsSigner {
 		}
 
 		/**
-		 * KMS never answered (a client-side failure: connect, TLS, timeout), or
-		 * answered that it is overloaded or failing (throttling, 5xx such as
-		 * {@code KMSInternalException} or {@code DependencyTimeoutException}). A
-		 * disabled or deleted key, a denied policy or a wrong key usage is a 4xx
-		 * refusal and is not retried.
+		 * Retry only when KMS never answered (connect, TLS, timeout) or is overloaded
+		 * or failing (throttling, 5xx). A disabled or deleted key, denied policy or
+		 * wrong key usage is a 4xx refusal.
 		 */
 		static boolean retryable(Throwable cause) {
 			if (cause instanceof SdkClientException) {

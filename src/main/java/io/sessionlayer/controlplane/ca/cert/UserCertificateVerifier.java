@@ -17,33 +17,28 @@ import java.util.List;
 
 /**
  * Validates a presented OpenSSH <b>user</b> certificate against the user-facing
- * CA (the outer-leg Vault-user-cert path). A pure function over the certificate
- * bytes and the currently-trusted user-CA keys - no I/O, no reactive context.
- * The outcome is a single generic {@link Verdict#fail} for ANY reason
- * (untrusted CA / expired / wrong type / malformed / wrong source), so the
- * outer-leg auth surface leaks no existence; the reason is for the server-side
- * decision log only.
+ * CA (the outer-leg Vault-user-cert path). Pure: no I/O, no reactive context.
+ * Every failure (untrusted CA, expired, wrong type, malformed, wrong source) is
+ * a single generic {@link Verdict#fail}, so the outer-leg auth surface leaks no
+ * existence; the reason is for the server-side decision log only.
  *
  * <p>
  * Trust follows OpenSSH semantics: the certificate's embedded signature-key
- * field must byte-equal one of the trusted user-CA keys
- * ({@code TrustedUserCAKeys} from
- * {@link io.sessionlayer.controlplane.ca.CaRotationService#trustedCaKeys}), and
- * the CA signature must verify over the certificate's to-be-signed bytes. The
- * certified user key itself is not re-verified here - the SSH transport proved
- * possession of its private key on the Gateway; this answers only "is this a
- * valid, trusted, in-window user cert, and who is it?". SessionLayer's user CA
- * is ECDSA (P-256/384/521), so only an ECDSA CA signature is verifiable; any
- * other CA-key type fails closed.
+ * field must byte-equal a trusted user-CA key
+ * ({@link io.sessionlayer.controlplane.ca.CaRotationService#trustedCaKeys}) and
+ * the CA signature must verify over the to-be-signed bytes. The certified user
+ * key is not re-verified: the SSH transport proved possession on the Gateway.
+ * Only an ECDSA CA signature (P-256/384/521) is verifiable; any other CA-key
+ * type fails closed.
  */
 public final class UserCertificateVerifier {
 
 	/**
-	 * The one critical option this resolver enforces: {@code source-address},
-	 * deny-only. OpenSSH refuses a certificate carrying a critical option it will
-	 * not enforce, and so does this. {@code force-command} gets its own refusal
-	 * because nothing downstream would enforce it: a certificate its CA restricted
-	 * to one command would otherwise open a full shell and port forwards.
+	 * The one critical option enforced: {@code source-address}, deny-only. As in
+	 * OpenSSH, a critical option this does not enforce refuses the certificate.
+	 * {@code force-command} is refused by name because nothing downstream would
+	 * enforce it: a certificate restricted to one command would open a full shell
+	 * and port forwards.
 	 */
 	private static final String OPT_SOURCE_ADDRESS = "source-address";
 	private static final String OPT_FORCE_COMMAND = "force-command";
@@ -52,8 +47,8 @@ public final class UserCertificateVerifier {
 	}
 
 	/**
-	 * @param trustedCa
-	 *            the trusted-CA line the certificate chained to, when resolved
+	 * {@code trustedCa} is the trusted-CA line the certificate chained to, when
+	 * resolved.
 	 */
 	public record Verdict(boolean resolved, String identity, List<String> principals, String reason, String trustedCa) {
 

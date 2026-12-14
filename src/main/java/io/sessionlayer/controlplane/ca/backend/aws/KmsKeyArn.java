@@ -5,29 +5,25 @@ import java.util.regex.Pattern;
 /**
  * A parsed, validated {@code ca_config.key_reference} for the {@code aws_kms}
  * backend: {@code arn:<partition>:kms:<region>:<account-id>:key/<key-id>}.
- * Parsing is pure - no network access - so the security properties it enforces
- * are testable without KMS:
+ * Parsing is pure (no network), so the security properties are testable without
+ * KMS:
  *
  * <ul>
- * <li><b>Pinned.</b> Only a key ARN is accepted. An <b>alias</b> - in ARN form
- * or bare - is refused: {@code kms:UpdateAlias} repoints an alias to a
- * different key without touching anything SessionLayer can see, so a CA
- * referencing one would silently start signing with a key whose public half is
- * in no node's {@code TrustedUserCAKeys}. KMS asymmetric key material never
- * rotates (key rotation is symmetric-only), so a key ARN is itself the pinned
- * version - there is no version segment to require.</li>
+ * <li><b>Pinned.</b> Only a key ARN is accepted; an <b>alias</b>, in ARN form
+ * or bare, is refused: {@code kms:UpdateAlias} repoints it with nothing visible
+ * to SessionLayer, so the CA would start signing with a key no node's
+ * {@code TrustedUserCAKeys} holds. Asymmetric KMS keys never rotate, so a key
+ * ARN is itself the pinned version.</li>
  * <li><b>Full ARN required.</b> A bare key id carries no partition, region or
- * account, so the anchor below could not be applied and the reference would
- * resolve against whatever the process happens to be pointed at.</li>
- * <li><b>Allow-listed anchor.</b> The ARN's partition, region and account id
- * must equal the configured {@code sessionlayer.ca.aws.*} values; a
- * {@code ca_config} row written by a compromised database cannot redirect
- * signing to another account, region or partition, because the anchor lives in
- * process configuration.</li>
- * <li><b>Allow-listed key-id characters.</b> The key id is matched against the
- * two shapes KMS actually issues rather than merely required to be non-empty -
- * a value that occupies the position without being a real key id has nowhere to
- * hide in a string that is persisted and later rendered in audit diffs.</li>
+ * account to apply the anchor to, and would resolve against whatever the
+ * process is pointed at.</li>
+ * <li><b>Allow-listed anchor.</b> Partition, region and account id must equal
+ * the configured {@code sessionlayer.ca.aws.*} values, so a {@code ca_config}
+ * row written via a compromised database cannot redirect signing elsewhere: the
+ * anchor lives in process configuration.</li>
+ * <li><b>Allow-listed key-id characters.</b> The key id must match one of the
+ * two shapes KMS issues, so nothing else can hide in a string that is persisted
+ * and rendered in audit diffs.</li>
  * </ul>
  */
 public final class KmsKeyArn {
@@ -57,20 +53,17 @@ public final class KmsKeyArn {
 
 	public record Anchor(String partition, String region, String accountId) {
 		public Anchor {
-			// AwsKmsProperties already refuses to start with any of these missing or
-			// malformed, so reaching here means that guard was bypassed, not that a
-			// key_reference is bad.
+			// AwsKmsProperties already refuses to start on bad values, so reaching here
+			// means that guard was bypassed, not that a key_reference is bad.
 			require(partition, PARTITION, "partition");
 			require(region, REGION, "region");
 			require(accountId, ACCOUNT_ID, "account-id");
 		}
 
 		/**
-		 * A record's generated {@code toString()} prints every component, and this one
-		 * holds the account id - so an anchor reaching a log line, a span or a debugger
-		 * would undo the redaction the rest of this class enforces. The masking lives
-		 * on the value rather than at each site that renders it, for the same reason
-		 * {@link KmsKeyArn#redacted()} does.
+		 * The generated {@code toString()} would print the account id, undoing the
+		 * redaction the rest of this class enforces if an anchor reaches a log, span or
+		 * debugger; masked on the value, as in {@link KmsKeyArn#redacted()}.
 		 */
 		@Override
 		public String toString() {
@@ -85,16 +78,12 @@ public final class KmsKeyArn {
 	}
 
 	/**
-	 * Refused for every way a {@code key_reference} can fail validation.
-	 *
-	 * <p>
-	 * It carries two renderings because it is thrown from two places with opposite
-	 * safety properties. At the write path the reference is the caller's own
-	 * submitted string and echoing it is what makes a {@code 422} useful. At sign
-	 * time and at rotation the same string comes out of {@code ca_config}, and
-	 * those messages reach the Control Plane's log - so a caller there must have
-	 * something to say that names the rule without the value. Both exist so that
-	 * neither caller has to remember which case it is in.
+	 * Every way a {@code key_reference} can fail validation. It carries two
+	 * renderings because it is thrown where echoing the value is opposite in
+	 * safety: on the write path it is the caller's own string and makes a
+	 * {@code 422} useful; at sign time and rotation it comes out of
+	 * {@code ca_config} and the message reaches the log, so there {@link #rule()}
+	 * names the rule without the value.
 	 */
 	public static final class InvalidKeyReference extends RuntimeException {
 
@@ -151,10 +140,9 @@ public final class KmsKeyArn {
 		return new KmsKeyArn(anchor, keyId);
 	}
 
-	// The referenced value is echoed because it is the caller's own submitted
-	// string; the configured one never is. Naming both would make a 422 the way to
-	// read this deployment's AWS account id out of a Control Plane that only
-	// answers "not that one".
+	// Only the referenced value is echoed (the caller's own string), never the
+	// configured one: naming both would let a 422 read out this deployment's AWS
+	// account id.
 	private static void requireAnchored(String keyReference, String configured, String referenced, String property) {
 		if (!configured.equals(referenced)) {
 			throw new InvalidKeyReference(
@@ -183,13 +171,10 @@ public final class KmsKeyArn {
 	}
 
 	/**
-	 * The ARN with the account id masked - the only form that may appear in a log
-	 * line, a span attribute, a metric tag or an exception message. A KMS ARN
-	 * carries the AWS account id, and a CA signing failure is exactly the moment a
-	 * Control Plane writes its key reference somewhere an operator will read it, so
-	 * the redaction has to live on the value rather than at each site that renders
-	 * it. What is left still identifies the key uniquely for anyone who already
-	 * holds the account.
+	 * The ARN with the account id masked: the only form allowed in a log line, span
+	 * attribute, metric tag or exception message. Signing failures are when the
+	 * reference gets written somewhere readable, so the redaction lives on the
+	 * value. It still identifies the key uniquely to anyone holding the account.
 	 */
 	public String redacted() {
 		return "arn:" + anchor.partition() + ":kms:" + anchor.region() + ":***:" + KEY_RESOURCE_PREFIX + keyId;
