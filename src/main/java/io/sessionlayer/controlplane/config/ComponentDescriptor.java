@@ -4,14 +4,10 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * Identity of this Control Plane build: the fixed formal component name and the
- * SemVer build version.
- *
- * <p>
  * The version is filtered from the Maven project version into
- * {@code application.version} at package time, so it tracks the artifact
- * automatically. Injected by both the gRPC {@code Handshake} service and the
- * REST {@code /v1/version} endpoint so they report one identity.
+ * {@code application.version} at package time. Shared by the gRPC
+ * {@code Handshake} service and REST {@code /v1/version} so they report one
+ * identity.
  */
 @Component
 public class ComponentDescriptor {

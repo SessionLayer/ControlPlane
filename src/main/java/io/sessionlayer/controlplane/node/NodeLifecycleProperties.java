@@ -6,10 +6,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public class NodeLifecycleProperties {
 
 	/**
-	 * Whether agentless enrollment requires operator approval. When on, a
-	 * newly-registered node starts {@code pending} and is excluded from targeting
-	 * until activated. Default OFF - a pure-API provisioning flow (autoscaler /
-	 * config-mgmt) activates immediately.
+	 * When on, a newly registered agentless node starts {@code pending} and is
+	 * excluded from targeting until activated. Default OFF: a pure-API flow
+	 * (autoscaler / config-mgmt) activates immediately.
 	 */
 	private boolean enrollmentApprovalRequired = false;
 

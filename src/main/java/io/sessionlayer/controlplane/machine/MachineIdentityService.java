@@ -75,7 +75,6 @@ public class MachineIdentityService {
 		}
 	}
 
-	/** The JWS algorithms a private_key_jwt assertion may be signed with. */
 	public static final List<String> ASSERTION_SIGNING_ALGORITHMS = ClientAssertions.SIGNING_ALGORITHMS;
 
 	public record IssuedToken(String accessToken, long expiresInSeconds) {

@@ -10,9 +10,7 @@ import java.util.regex.Pattern;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * The ProxyJump host-certificate path ({@code sessionlayer.proxy-jump.*}). A
- * host certificate is signed only against a hop decision, for the node's
- * registered name and the aliases these suffixes make of it.
+ * The ProxyJump host-certificate path ({@code sessionlayer.proxy-jump.*}).
  */
 @ConfigurationProperties(prefix = "sessionlayer.proxy-jump")
 public class ProxyJumpProperties {

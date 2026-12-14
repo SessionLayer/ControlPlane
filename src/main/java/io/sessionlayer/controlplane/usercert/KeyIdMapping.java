@@ -149,7 +149,6 @@ public final class KeyIdMapping {
 		return pattern != null;
 	}
 
-	/** The property an operator sets to configure this mapping. */
 	public String patternProperty() {
 		return source.patternProperty();
 	}

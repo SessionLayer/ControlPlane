@@ -10,10 +10,9 @@ import org.springframework.web.reactive.function.client.WebClient;
 import reactor.netty.http.client.HttpClient;
 
 /**
- * The one {@link WebClient} every call to the identity provider goes through:
- * OIDC discovery, the JWKS and the token endpoint. With
- * {@code sessionlayer.oidc.tls.ca-file} set it trusts the certificates in that
- * bundle alone, so the bundle must cover every host the discovery document
+ * The one {@link WebClient} for discovery, the JWKS and the token endpoint.
+ * With {@code sessionlayer.oidc.tls.ca-file} set it trusts the certificates in
+ * that bundle alone, so the bundle must cover every host the discovery document
  * names, and nothing else in the process trusts them. Unset, it keeps the JVM's
  * default trust.
  */
@@ -31,10 +30,8 @@ public class IdpWebClient {
 	}
 
 	/**
-	 * A {@link WebClient} from {@code builder} that trusts the certificates of
-	 * {@code trust} alone, or the builder's own client when {@code trust} is
-	 * {@code null}. For any OIDC client given its own CA bundle
-	 * ({@link OidcTlsTrust#forBundle}).
+	 * Trusts the certificates of {@code trust} alone, or the builder's own client
+	 * when {@code trust} is {@code null} ({@link OidcTlsTrust#forBundle}).
 	 */
 	public static WebClient build(WebClient.Builder builder, TrustManagerFactory trust) {
 		if (trust != null) {

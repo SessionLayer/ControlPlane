@@ -35,7 +35,6 @@ public class IdTokenValidator {
 
 	public static final class InvalidIdToken extends RuntimeException {
 
-		/** The identity claim the CP is configured to key principals by is absent. */
 		public static final String IDENTITY_CLAIM_MISSING = "identity_claim_missing";
 		/** {@code identity-claim=email}, and the IdP did not vouch for the address. */
 		public static final String EMAIL_NOT_VERIFIED = "email_not_verified";

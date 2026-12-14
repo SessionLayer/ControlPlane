@@ -1,12 +1,10 @@
 package io.sessionlayer.controlplane.usercert;
 
 /**
- * The key-id mappings for the user-CA backends whose certificates the Control
- * Plane does not sign: a certificate from a Vault-backed or external user CA
- * names its subject however that CA is configured to, so its key id goes
- * through the operator's mapping. A certificate from a CA the Control Plane
- * signs with itself ({@code local}, or a key service it holds) is taken as it
- * is.
+ * Key-id mappings for the user-CA backends the Control Plane does not sign: a
+ * Vault-backed or external CA names its subject however it is configured to, so
+ * its key id goes through the operator's mapping. A CA the Control Plane signs
+ * with itself ({@code local}, or a key service it holds) is taken as is.
  */
 public record UserCertKeyIds(KeyIdMapping vault, KeyIdMapping external) {
 

@@ -34,9 +34,8 @@ public class AuthProperties {
 	}
 
 	/**
-	 * Fails the application context when the OTP entropy is set below the floor: a
-	 * weaker setting would otherwise mint guessable one-time passwords quietly from
-	 * the first request on. Pure value validation, no I/O.
+	 * Fails startup below the floor: a weaker setting would quietly mint guessable
+	 * one-time passwords from the first request on.
 	 */
 	@PostConstruct
 	void validate() {

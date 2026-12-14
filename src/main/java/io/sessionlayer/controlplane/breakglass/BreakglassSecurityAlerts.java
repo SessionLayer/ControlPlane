@@ -23,9 +23,9 @@ public class BreakglassSecurityAlerts {
 	}
 
 	/**
-	 * A registered break-glass key whose signature lacked user verification or
-	 * presence. The login was refused; the audit row is the caller's. Counted, so
-	 * the SecurityAlertRaised rule pages.
+	 * A registered key signed without user verification or presence. The login was
+	 * refused and the audit row is the caller's; counted, so SecurityAlertRaised
+	 * pages.
 	 */
 	public Mono<Void> unverified(String identity, String reason) {
 		return Mono.fromRunnable(() -> {
