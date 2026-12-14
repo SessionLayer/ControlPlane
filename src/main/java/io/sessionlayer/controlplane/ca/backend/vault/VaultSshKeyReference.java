@@ -10,11 +10,11 @@ package io.sessionlayer.controlplane.ca.backend.vault;
  *
  * <p>
  * Parsing is pure. Every segment is allow-listed (letters, digits, {@code _},
- * {@code -}, {@code .}, {@code @}; never {@code .} or {@code ..} alone), so the
- * mount and role can be placed in a request path without escaping and cannot
- * climb out of {@code /v1/<mount>/}. The server and namespace are not part of
- * the reference at all - they come from {@code sessionlayer.ca.vault.*} - so a
- * row cannot redirect signing to a Vault the operator did not configure.
+ * {@code -}, {@code .}, {@code @}; never {@code .} or {@code ..} alone), so
+ * mount and role go into a request path unescaped and cannot climb out of
+ * {@code /v1/<mount>/}. Server and namespace come from
+ * {@code sessionlayer.ca.vault.*}, not the reference, so a row cannot redirect
+ * signing to another Vault.
  */
 public record VaultSshKeyReference(String mount, String role) {
 

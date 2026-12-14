@@ -24,16 +24,15 @@ import java.util.TreeMap;
  * for, field by field, before anything leaves this process.
  *
  * <p>
- * For the raw-signing backends the Control Plane assembles every byte it signs,
- * so the profile is correct by construction. Vault assembles the certificate
- * itself, from the request <b>and the role</b>: a role with
- * {@code default_extensions} adds extensions to a request that asked for none,
- * {@code allow_user_key_ids=false} replaces the key id, a
- * {@code not_before_duration} of Vault's default 30 s back-dates too little,
- * and a key replaced on the mount signs with a key no node trusts. Each of
- * those yields a certificate that is valid, signed, and wrong. Nothing here
- * trusts the role to be configured as documented; the certificate has to match
- * the request exactly, and be signed by the key pinned when the CA was adopted.
+ * For the raw-signing backends the profile is correct by construction, since
+ * the Control Plane assembles every byte. Vault assembles from the request
+ * <b>and the role</b>: {@code default_extensions} adds extensions to a request
+ * that asked for none, {@code allow_user_key_ids=false} replaces the key id,
+ * Vault's default {@code not_before_duration} of 30 s back-dates too little,
+ * and a key replaced on the mount signs with a key no node trusts. Each yields
+ * a certificate that is valid, signed and wrong. Nothing here trusts the role
+ * to be configured as documented: the certificate must match the request
+ * exactly and be signed by the key pinned at adoption.
  */
 final class VaultSshCertificateCheck {
 
@@ -42,9 +41,8 @@ final class VaultSshCertificateCheck {
 	static final Duration MAX_BACKDATE = Duration.ofMinutes(5);
 
 	/**
-	 * How far Vault's clock may sit from this process's. Vault derives both
-	 * validity bounds from its own clock, so a skewed Vault shifts the whole
-	 * window; NTP-synchronised hosts are well inside this.
+	 * How far Vault's clock may sit from this process's; Vault derives both
+	 * validity bounds from its own, so skew shifts the whole window.
 	 */
 	static final Duration MAX_CLOCK_SKEW = Duration.ofSeconds(30);
 
@@ -170,10 +168,9 @@ final class VaultSshCertificateCheck {
 	}
 
 	/**
-	 * Vault sets {@code valid_before} to its now plus the requested TTL, and
-	 * {@code valid_after} to its now minus the role's {@code not_before_duration},
-	 * from the same clock reading. So its signing instant, and the back-dating it
-	 * applied, are both exactly recoverable.
+	 * Vault sets {@code valid_before} to now plus the TTL and {@code valid_after}
+	 * to now minus {@code not_before_duration}, from one clock reading, so its
+	 * signing instant and back-dating are exactly recoverable.
 	 */
 	private static void requireValidity(long validAfter, long validBefore, long ttlSeconds, Instant sentAt,
 			Instant receivedAt) {

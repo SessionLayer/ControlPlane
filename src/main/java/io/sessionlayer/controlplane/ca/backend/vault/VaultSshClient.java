@@ -82,7 +82,7 @@ public final class VaultSshClient implements VaultSshEngine, AutoCloseable {
 		this.credentials = credentials;
 	}
 
-	/** Builds a client from validated properties; does no network I/O. */
+	/** No network I/O. */
 	public static VaultSshClient create(VaultSshProperties properties, ObjectMapper json, Clock clock) {
 		properties.validate();
 		HttpClient.Builder builder = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY)

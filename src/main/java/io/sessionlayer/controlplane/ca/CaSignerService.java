@@ -72,9 +72,7 @@ public class CaSignerService {
 
 	public Mono<SshCertSigner> signerFor(CaConfig config) {
 		return Mono.defer(() -> {
-			// Same predicate the write path refuses on (CaBackendCapabilities.validate),
-			// so a backend/algorithm pair the API accepts and one this can sign with
-			// cannot become different sets.
+			// The write path's predicate, so accepted and signable pairs cannot diverge.
 			CaBackendCapabilities.validate(config.backend(), config.algorithm());
 			return switch (config.backend()) {
 				case "local" -> localSigner(config);
@@ -83,9 +81,8 @@ public class CaSignerService {
 				case "azure_keyvault" -> azureSigner(config).map(deadline::bound);
 				case "aws_kms" -> awsKmsSigner(config).map(deadline::bound);
 				case "vault" -> vaultSigner(config).map(deadline::bound);
-				// Trusted only: the key's private half is the external CA's, and nothing here
-				// signs with it. Only the user kind can hold one, and nothing asks the user
-				// CA to sign; refused all the same, never answered by another key.
+				// Trusted only: the private half is the external CA's. Nothing asks the user
+				// CA to sign, but refuse anyway rather than answer with another key.
 				case CaBackendCapabilities.EXTERNAL -> Mono.error(new NoSignerAvailable("CA '" + config.name()
 						+ "' is an external CA the Control Plane only trusts; it never signs with it"));
 				// Defensive only: CaBackendCapabilities.forBackend refuses an unknown
@@ -103,12 +100,10 @@ public class CaSignerService {
 				.map(material -> localCaFactory.load(config, material));
 	}
 
-	// No path here ever reaches localCaFactory: a CA the operator configured for
-	// Key Vault must never silently sign from the database instead. A missing
-	// bean / malformed key_reference / missing key material all fail closed as
-	// NoSignerAvailable; an actual vault I/O failure (unreachable, credential
-	// rejected, key disabled) propagates unwrapped from AzureKeyVaultSigner at
-	// sign time.
+	// No path here reaches localCaFactory: a Key Vault CA must never silently sign
+	// from the database. A missing bean, malformed key_reference or missing key
+	// material fails closed as NoSignerAvailable; vault I/O failures propagate
+	// unwrapped from AzureKeyVaultSigner at sign time.
 	private Mono<SshCertSigner> azureSigner(CaConfig config) {
 		AzureKeyVaultSignerFactory factory = azureSignerFactory.getIfAvailable();
 		if (factory == null) {
@@ -142,11 +137,10 @@ public class CaSignerService {
 					try {
 						return Mono.just(buildAwsKmsSigner(config, material, factory));
 					} catch (KmsKeyArn.InvalidKeyReference malformed) {
-						// The rule, never the reference. Here the string is the STORED
-						// key_reference, not the caller's own submission, and this message is
-						// logged on every certificate request the CA takes - so echoing it
-						// would write the AWS account id into the log at request volume. The
-						// 422 on the write path is where an operator sees their own value.
+						// The rule, never the reference: this is the STORED key_reference, and
+						// the message is logged on every certificate request, so echoing it
+						// would write the AWS account id to the log at request volume. The
+						// write path's 422 is where an operator sees their own value.
 						return Mono.error(new NoSignerAvailable(
 								"CA '" + config.name() + "' has an unusable KMS key_reference: " + malformed.rule()));
 					} catch (RuntimeException malformed) {
@@ -157,9 +151,8 @@ public class CaSignerService {
 				});
 	}
 
-	// Same shape as the key-service signers above: no path reaches localCaFactory,
-	// and nothing here talks to Vault. The pinned CA public key comes from
-	// ca_key_material, never from a live read, so what nodes trust and what every
+	// As above, no path reaches localCaFactory. The pinned CA public key comes from
+	// ca_key_material, never a live Vault read, so what nodes trust and what every
 	// returned certificate is checked against are the same bytes; a sealed or
 	// unreachable Vault surfaces from VaultCaCertSigner at sign time.
 	private Mono<SshCertSigner> vaultSigner(CaConfig config) {

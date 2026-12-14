@@ -23,10 +23,10 @@ import java.util.Locale;
  * {@code Kate@corp.example} the principal of {@code kate@corp.example}. An
  * accepted address is case-folded ({@link Locale#ROOT}) and NFC-composed by
  * {@link #fold}, so a lock, deny rule or limit written for one spelling holds
- * for every other. Only case and composition are folded: provider aliases
- * ({@code +tags}, Gmail's dots), a Unicode domain and its {@code xn--} form are
- * different strings and different principals; {@code identity-claim=sub} is the
- * strict choice. Which comparisons fold is {@link IdentityMatching}'s decision.
+ * for every other. Only case and composition fold: provider aliases
+ * ({@code +tags}, Gmail's dots) and a Unicode domain versus its {@code xn--}
+ * form are different principals; {@code identity-claim=sub} is the strict
+ * choice. Which comparisons fold is {@link IdentityMatching}'s decision.
  */
 public final class Identities {
 

@@ -1,11 +1,10 @@
 package io.sessionlayer.controlplane.ca.backend.local;
 
 /**
- * The local-CA KEK in effect is the built-in dev default. Its own type so
- * {@link KekFailureAnalyzer} can turn it into a boxed startup failure: wrapped
- * in Spring's bean-creation chain, the sentence explaining it lands some
- * fifteen hundred characters into an exception message, which is not where an
- * operator reading {@code kubectl logs} on a crash-looping pod finds it.
+ * The local-CA KEK is the built-in dev default. Its own type so
+ * {@link KekFailureAnalyzer} can box it: wrapped in Spring's bean-creation
+ * chain the explanation lands ~1500 characters into the message, where an
+ * operator reading {@code kubectl logs} on a crash-looping pod won't find it.
  */
 public class InsecureKekException extends IllegalStateException {
 

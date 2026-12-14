@@ -4,24 +4,21 @@ import java.io.IOException;
 import java.util.concurrent.TimeoutException;
 
 /**
- * A {@link SignerBackend} could not produce a signature. The interface already
- * requires implementations to throw rather than return a wrong or empty
- * signature; this gives that requirement a type, so the signing path can audit
- * and report a backend failure without knowing which backend failed.
+ * A {@link SignerBackend} could not produce a signature. Gives the interface's
+ * fail-closed requirement a type, so the signing path can audit a backend
+ * failure without knowing which backend failed.
  *
  * <p>
- * Distinct from a missing signer: that means no CA of the kind is usable at
- * all, whereas this means the CA exists and either could not be reached or
- * refused. The two carry different reasons in the audit trail because they send
- * an operator to different places.
+ * Distinct from a missing signer (no usable CA of the kind): here the CA exists
+ * but could not be reached or refused. The audit trail records them with
+ * different reasons because they send an operator to different places.
  *
  * <p>
- * {@link #retryable()} separates the two outcomes of reaching for a key
- * service. A backend that is sealed, unreachable, timing out, failing TLS or
- * answering 5xx/throttled is a transient outage: the caller should fail over or
- * retry, exactly as for an absent signer. A backend that answered and refused -
- * a policy denial, a disabled key, a certificate or signature that fails the
- * Control Plane's checks - is not; retrying elsewhere yields the same refusal.
+ * {@link #retryable()}: a sealed, unreachable, timing-out, TLS-failing or
+ * 5xx/throttled backend is a transient outage, so the caller fails over or
+ * retries as for an absent signer. A backend that answered and refused (policy
+ * denial, disabled key, a certificate or signature failing the Control Plane's
+ * checks) is not retryable; elsewhere yields the same refusal.
  *
  * <p>
  * Subclasses MUST keep their message free of anything a key service returned -
@@ -54,10 +51,9 @@ public class CaSigningFailedException extends RuntimeException {
 	}
 
 	/**
-	 * Whether {@code failure} or anything in its cause chain is a transport-level
-	 * failure: an I/O error (refused, reset, TLS, timeout) or a timeout. The
-	 * key-service SDKs wrap these in their own exception types, so the chain is
-	 * what tells "never got an answer" from "got a refusal".
+	 * Whether the cause chain holds an I/O error or timeout. The key-service SDKs
+	 * wrap these in their own types; the chain is what tells "never got an answer"
+	 * from "got a refusal".
 	 */
 	protected static boolean transportFailure(Throwable failure) {
 		for (Throwable t = failure; t != null; t = t.getCause()) {

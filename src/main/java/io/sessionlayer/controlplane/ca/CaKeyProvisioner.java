@@ -27,12 +27,11 @@ public interface CaKeyProvisioner {
 	}
 
 	/**
-	 * The key service was asked about the referenced key and it cannot back this
-	 * CA: the key is of the wrong type, the signing policy around it would produce
-	 * certificates outside the profile, or the service could not be read. An
-	 * operator fixes it in the key service, not in the request, so it is a conflict
-	 * with the backend's state rather than a malformed request. The message names
-	 * what to fix and carries no text the key service returned.
+	 * The referenced key cannot back this CA: wrong type, a signing policy that
+	 * would produce certificates outside the profile, or an unreadable service. An
+	 * operator fixes it in the key service, not the request, so it is a conflict
+	 * rather than a malformed request. The message names what to fix and carries no
+	 * text the key service returned.
 	 */
 	final class KeyRefused extends RuntimeException {
 		public KeyRefused(String message) {

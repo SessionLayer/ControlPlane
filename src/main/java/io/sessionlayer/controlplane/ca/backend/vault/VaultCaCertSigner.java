@@ -16,18 +16,16 @@ import java.time.Duration;
 import java.time.Instant;
 
 /**
- * A CA whose private key lives in a Vault (or OpenBao) SSH secrets engine.
- * Unlike the raw-signing backends it overrides {@link #signCertificate}
- * wholesale: Vault assembles and signs the certificate itself, so the Control
- * Plane sends the subject's <b>public</b> key and the certificate parameters to
- * {@code POST /v1/<mount>/sign/<role>}, and checks what comes back
- * ({@link VaultSshCertificateCheck}) before returning it.
+ * A CA whose key lives in a Vault (or OpenBao) SSH secrets engine. Unlike the
+ * raw-signing backends it overrides {@link #signCertificate} wholesale: Vault
+ * assembles and signs, so the Control Plane sends the subject's <b>public</b>
+ * key and the parameters to {@code POST /v1/<mount>/sign/<role>} and checks the
+ * result ({@link VaultSshCertificateCheck}) before returning it.
  *
  * <p>
- * The CA public key is the one pinned in {@code ca_key_material} when the CA
- * was adopted; this signer never reads it from Vault, so what nodes trust and
- * what every returned certificate is checked against are the same bytes.
- * Construction does no I/O.
+ * The CA public key is the one pinned in {@code ca_key_material} at adoption,
+ * never read from Vault, so what nodes trust and what every returned
+ * certificate is checked against are the same bytes. Construction does no I/O.
  */
 public final class VaultCaCertSigner implements SshCertSigner {
 
@@ -109,8 +107,7 @@ public final class VaultCaCertSigner implements SshCertSigner {
 			throw new VaultSigningException(reference,
 					"Vault returned a certificate that was refused: " + mismatch.getMessage());
 		}
-		// The line is rebuilt from the checked bytes, in the same shape every other
-		// backend returns, rather than passed through as Vault formatted it.
+		// Rebuilt from the checked bytes, not passed through as Vault formatted it.
 		String line = assembler.toCertificateLine(keyType, verified.blob(), params.keyId());
 		return new OpenSshCertificate(keyType, verified.blob(), line, verified.serial(), params.keyId(),
 				verified.validAfter(), verified.validBefore());
@@ -131,9 +128,8 @@ public final class VaultCaCertSigner implements SshCertSigner {
 	}
 
 	/**
-	 * Vault did not produce a certificate this Control Plane will hand out: it was
-	 * sealed, unreachable, slow or failing (retryable), or it refused or returned
-	 * one that failed a check (not retryable). The message names the key reference
+	 * Vault sealed, unreachable, slow or failing is retryable; a refusal or a
+	 * certificate that failed a check is not. The message names the key reference
 	 * and a fixed reason; Vault's own error text, scrubbed of credentials, stays in
 	 * the cause for the log.
 	 */
@@ -149,8 +145,7 @@ public final class VaultCaCertSigner implements SshCertSigner {
 		}
 
 		/**
-		 * An outage - nothing answered, or Vault answered that it cannot serve (sealed
-		 * or standby, 5xx) - rather than a refusal of this request.
+		 * An outage (no answer, sealed or standby, 5xx), not a refusal of this request.
 		 */
 		static boolean retryable(VaultSshException.Kind kind) {
 			return switch (kind) {

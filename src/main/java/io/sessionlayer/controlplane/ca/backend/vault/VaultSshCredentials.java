@@ -49,11 +49,10 @@ abstract sealed class VaultSshCredentials {
 	}
 
 	/**
-	 * Whether {@code value} can be a Vault credential: visible ASCII only, at most
-	 * 4096 characters. Vault tokens, AppRole role and secret ids are all of that
-	 * shape. Anything else - a CR, LF or NUL above all - is refused before it can
-	 * reach a request header, where the JDK's own refusal would quote the whole
-	 * value into an exception message.
+	 * Visible ASCII, at most 4096 characters, which every Vault token and AppRole
+	 * id is. Anything else, above all CR, LF or NUL, is refused before reaching a
+	 * request header, where the JDK's refusal would quote the whole value into an
+	 * exception message.
 	 */
 	static boolean wellFormed(String value) {
 		return value != null && !value.isEmpty() && value.length() <= 4096
@@ -64,8 +63,8 @@ abstract sealed class VaultSshCredentials {
 	abstract String token(Login login);
 
 	/**
-	 * Called when Vault refused {@code usedToken}. Returns whether a retry with a
-	 * fresh token can succeed where this one failed.
+	 * Called when Vault refused {@code usedToken}; whether a retry with a fresh
+	 * token can succeed.
 	 */
 	abstract boolean refreshAfterDenied(String usedToken);
 
@@ -243,15 +242,14 @@ abstract sealed class VaultSshCredentials {
 	}
 
 	/**
-	 * A credential re-read from a file on every use. The path is configuration and
-	 * may be named in a message; the content never is.
+	 * A credential re-read from a file on every use. The path may be named in a
+	 * message; the content never is.
 	 *
 	 * <p>
-	 * A file any local user can read is refused: the token in it is the Control
-	 * Plane's authority to sign certificates. A group-readable file is used with a
-	 * warning, once, since that is Vault Agent's default sink mode ({@code 0640})
-	 * and the group may be the agent's own; {@code 0600} or {@code 0400} is
-	 * recommended. On a filesystem without POSIX permissions nothing is checked.
+	 * A world-readable file is refused: the token is the Control Plane's authority
+	 * to sign certificates. A group-readable one is used with a one-time warning,
+	 * as that is Vault Agent's default sink mode ({@code 0640}); {@code 0600} or
+	 * {@code 0400} is recommended. Without POSIX permissions nothing is checked.
 	 */
 	static final class FileValue implements CredentialValue {
 

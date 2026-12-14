@@ -40,9 +40,8 @@ public final class SshEcdsaPublicKeys {
 	}
 
 	/**
-	 * The OpenSSH {@code SHA256:...} fingerprint of a public-key wire blob, as
-	 * {@code ssh-keygen -l} prints it: base64 without padding over SHA-256 of the
-	 * exact wire bytes.
+	 * The {@code SHA256:...} fingerprint as {@code ssh-keygen -l} prints it:
+	 * unpadded base64 of SHA-256 over the wire bytes.
 	 */
 	public static String fingerprint(byte[] blob) {
 		try {

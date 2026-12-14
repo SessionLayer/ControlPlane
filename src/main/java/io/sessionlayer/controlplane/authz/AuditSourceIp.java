@@ -5,17 +5,15 @@ import java.net.InetAddress;
 /**
  * Strict literal validator for the audit {@code source_ip} column, matching
  * Postgres {@code ::inet} (the {@code runtime.is_ip_or_cidr} CHECK) exactly.
- * Non-resolving (never a DNS lookup) so it is safe on the reactive event loop.
+ * Never does a DNS lookup, so it is safe on the reactive event loop.
  *
  * <p>
- * The audit writer keeps only values this accepts and drops the rest to
- * {@code null}: a value {@code ::inet} would reject must never reach the
- * column, or the INSERT's CHECK violation would roll back the enclosing
- * transaction - on the allow path that turns a successful connect into a
- * fail-closed deny, and on the deny path it silently loses the decision-log
- * row. {@link Cidrs} (the source-IP deny-only reducer) is intentionally NOT
- * tightened here - its leniency is a separate concern with its own fail-closed
- * semantics.
+ * The audit writer keeps only values this accepts and nulls the rest: a value
+ * {@code ::inet} rejects would fail the INSERT's CHECK and roll back the
+ * enclosing transaction, turning a successful connect into a deny, or silently
+ * losing the decision-log row on the deny path. {@link Cidrs} (the source-IP
+ * deny-only reducer) is intentionally NOT tightened here: its leniency has its
+ * own fail-closed semantics.
  */
 public final class AuditSourceIp {
 

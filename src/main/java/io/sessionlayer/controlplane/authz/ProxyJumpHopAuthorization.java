@@ -33,19 +33,18 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * The ProxyJump hop decision (authz.proto, AuthorizePurpose): may this identity
  * reach this node at all? The client checks the Gateway's host certificate
- * during the inner hop's key exchange, before it names the login it wants, so
- * the Gateway asks this first and gets a certificate only against an allowed
- * hop. The inner hop's own Authorize, with the real login, still decides the
- * session.
+ * during the inner hop's key exchange, before naming a login, so the Gateway
+ * asks this first and gets a certificate only for an allowed hop. The inner
+ * hop's own Authorize, with the real login, still decides the session.
  *
  * <p>
- * The evaluation is a connect's, made for no particular login: standing grants
- * and every usable JIT grant on the node, deny rules, and Locks, where a Lock
- * on any login the identity may use there denies the hop. It allows when at
- * least one login survives, within the outer-leg credential's scope when that
- * is set. An allowed hop changes nothing but its own record - the single-use
- * {@link ProxyJumpHops} row and its {@code authz.decision} audit row: no
- * session row, no lease, no token, and a JIT grant it counts is not activated.
+ * The evaluation is a connect's, for no particular login: standing grants and
+ * every usable JIT grant on the node, deny rules, and Locks, where a Lock on
+ * any login the identity may use there denies the hop. It allows when at least
+ * one login survives, within the outer-leg credential's scope if set. An
+ * allowed hop changes nothing but its single-use {@link ProxyJumpHops} row and
+ * its {@code authz.decision} audit row: no session row, lease or token, and a
+ * JIT grant it counts is not activated.
  */
 @Service
 public class ProxyJumpHopAuthorization {
@@ -94,12 +93,9 @@ public class ProxyJumpHopAuthorization {
 	}
 
 	/**
-	 * One hop request, as the Gateway sent it.
-	 *
 	 * @param carriesSessionInputs
 	 *            the request set a login, a break-glass token or a pin field, none
-	 *            of which a hop may carry; it is denied and none of them is
-	 *            consumed
+	 *            of which a hop may carry; it is denied and none is consumed
 	 */
 	public record HopRequest(UUID callerGatewayId, String presentedFingerprint, String identity, String nodeName,
 			String sourceIp, List<String> credentialPrincipals, boolean carriesSessionInputs) {
@@ -117,8 +113,7 @@ public class ProxyJumpHopAuthorization {
 			return deny(caller, rawIdentity, null, sourceIp, DataPlaneDecision.Reason.EVALUATION_ERROR,
 					"hop_carries_session_input");
 		}
-		// The same identity rules a connect applies: an identity that could pass for
-		// another, or a malformed service-account principal, is refused unfolded.
+		// Same identity rules as a connect: refused unfolded.
 		String refusal = identities.refusal(rawIdentity, true);
 		if (refusal != null) {
 			return deny(caller, rawIdentity, null, sourceIp, DataPlaneDecision.Reason.NO_MATCHING_ALLOW, refusal);
@@ -139,8 +134,8 @@ public class ProxyJumpHopAuthorization {
 	}
 
 	/**
-	 * The calling Gateway must be active and present the certificate pinned for it,
-	 * as for a connect.
+	 * As for a connect: the Gateway must be active and present its pinned
+	 * certificate.
 	 */
 	private Mono<GatewayIdentity> requireActiveGateway(UUID callerGatewayId, String presentedFingerprint) {
 		if (presentedFingerprint == null) {
@@ -162,8 +157,8 @@ public class ProxyJumpHopAuthorization {
 		Mono<Long> epochMono = policyEpochs.findSingleton().map(e -> e.epoch()).defaultIfEmpty(0L);
 		Mono<GroupMembership> membershipMono = groupMembership.membership(identity, now);
 		Mono<List<JitRequest>> jitGrants = jit.findUsableGrants(identity, node.id(), now);
-		// Grants first, then locks, as for a connect: the lock set is observed no
-		// earlier than the grant set, so a lock added with a grant is never missed.
+		// Grants first, then locks, as for a connect, so a lock added with a grant is
+		// never missed.
 		return dpRules.findAll().collectList().flatMap(grants -> accessLocks.findAll().collectList()
 				.flatMap(locks -> Mono.zip(epochMono, membershipMono, jitGrants).flatMap(meta -> {
 					AuthorizationRequest evaluated = new AuthorizationRequest(identity, meta.getT2(), node.id(),
@@ -199,8 +194,8 @@ public class ProxyJumpHopAuthorization {
 					detail.put("matched_rule", decision.matchedRuleName() == null ? "" : decision.matchedRuleName());
 					detail.put("policy_epoch", Long.toString(epoch));
 					detail.put("group_membership", request.membership().label());
-					// The decision row is written in the hop's transaction, so a hop that is
-					// not audited is not recorded either, and cannot be used.
+					// Same transaction as the hop: an unaudited hop is not recorded and cannot be
+					// used.
 					return audit
 							.record(AuditRecord
 									.builder(caller.toString(), request.identity(), DECISION_ACTION, "success")

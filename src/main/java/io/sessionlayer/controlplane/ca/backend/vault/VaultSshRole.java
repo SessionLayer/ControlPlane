@@ -41,11 +41,10 @@ public record VaultSshRole(String keyType, boolean allowUserCertificates, boolea
 	}
 
 	/**
-	 * The issuer this role is pinned to, when it is pinned to one other than the
-	 * mount's default. Such a role signs with a key {@code config/ca} does not
-	 * report, so the adoption has to read that issuer's key instead. A role that
-	 * floats on {@code default} follows whichever issuer the mount's default is
-	 * moved to.
+	 * The issuer this role is pinned to, when not the mount's default. Such a role
+	 * signs with a key {@code config/ca} does not report, so adoption must read
+	 * that issuer's key. A role floating on {@code default} follows wherever the
+	 * default is moved.
 	 */
 	public String pinnedIssuer() {
 		if (issuerRef == null || issuerRef.isBlank() || "default".equals(issuerRef)) {

@@ -8,24 +8,20 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 
 /**
- * Refuses to start, before the server accepts a request, when a table that is
- * looked up by a person's identity holds an email in other than its canonical
- * spelling ({@link IdentityMatching#canonical}). Only a database written by a
- * build that predates identity folding holds one, and exact lookups would
+ * Refuses to start when a table looked up by a person's identity holds an email
+ * not in its canonical spelling ({@link IdentityMatching#canonical}). Only a
+ * database written before identity folding holds one, and exact lookups would
  * silently miss it: a pin revocation that revokes nothing, a break-glass
- * credential or OTP no longer found, a session limit split across spellings.
- * 1.0 is a fresh install; this makes an upgrade from such a database fail
- * closed rather than half work.
+ * credential or OTP not found, a session limit split across spellings. 1.0 is a
+ * fresh install; this makes such an upgrade fail closed rather than half work.
  *
  * <p>
- * Only live rows are read: unrevoked, unused and unexpired credentials, open
- * leases and sessions, unexpired device flows. Those are what an exact lookup
- * acts on (a revocation, a limit, a grant), and they stay few however long the
- * install has run, so the check costs the same on every boot. History (ended
- * sessions, spent codes, break-glass activations) is only listed, and listings
- * match both spellings. Only columns every writer canonicalizes are checked: a
- * JIT requester or an audit actor can legitimately be a Basic or
- * service-account name kept exactly.
+ * Only live rows are read (unrevoked, unused, unexpired credentials, open
+ * leases and sessions, unexpired device flows): those are what an exact lookup
+ * acts on, and they stay few however old the install, so the boot cost is
+ * constant. History is only listed, and listings match both spellings. Only
+ * columns every writer canonicalizes are checked: a JIT requester or audit
+ * actor can legitimately be a Basic or service-account name kept exactly.
  */
 @Component
 class StoredIdentityGuard implements SmartInitializingSingleton {
@@ -46,8 +42,7 @@ class StoredIdentityGuard implements SmartInitializingSingleton {
 					"used IS NOT TRUE AND revoked_at IS NULL AND expires_at > now()"),
 			new Checked("breakglass_token", "identity", "used IS NOT TRUE AND expires_at > now()"),
 			new Checked("device_flow", "identity", "expires_at > now()"),
-			// As the session limit counts them: a lease with no expiry is live until
-			// released.
+			// As the session limit counts them: no expiry is live until released.
 			new Checked("session_lease", "identity",
 					"released_at IS NULL AND (expires_at IS NULL OR expires_at > now())"),
 			new Checked("ssh_session", "identity", "ended_at IS NULL"));

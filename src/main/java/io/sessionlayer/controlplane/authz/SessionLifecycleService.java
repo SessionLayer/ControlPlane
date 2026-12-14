@@ -28,24 +28,20 @@ public class SessionLifecycleService {
 
 	private static final Logger LOG = LoggerFactory.getLogger(SessionLifecycleService.class);
 
-	/**
-	 * The actor of the session.end row written for a session no Gateway reported
-	 * ending.
-	 */
+	/** Actor of the session.end row for a session no Gateway reported ending. */
 	public static final String REAPER_ACTOR = "system:session-reaper";
 
 	static final String ABANDONED = "abandoned";
 
 	private static final int MAX_ABANDONED_BATCH = 500;
 
-	// A session is abandoned when nothing can still report its end: it never ended,
-	// and either every lease it held expired before the cutoff (the Gateway extends
-	// a live session's lease ahead of expiry, so a lease left to lapse means its
-	// Gateway is gone), or it never held one - break-glass, which the Gateway
-	// always time-boxes - and its grant expired before the cutoff. The end time
-	// recorded is that expiry: the last moment its Gateway still vouched for it.
-	// One conditional UPDATE with SKIP LOCKED, so a late NotifySessionEnd and a
-	// second replica's sweep both stay consistent.
+	// Abandoned: never ended, and either every lease it held expired before the
+	// cutoff (a Gateway extends a live session's lease ahead of expiry, so a lapse
+	// means it is gone) or it never held one (break-glass, which the Gateway always
+	// time-boxes) and its grant expired before the cutoff. The end time is that
+	// expiry, the last moment its Gateway vouched for it. One conditional UPDATE
+	// with SKIP LOCKED keeps a late NotifySessionEnd and another replica's sweep
+	// consistent.
 	private static final String END_ABANDONED = """
 			UPDATE runtime.ssh_session s
 			   SET ended_at = GREATEST(s.started_at, COALESCE(
@@ -105,9 +101,8 @@ public class SessionLifecycleService {
 					.flatMap(released -> auditEnd(callerGatewayId, session, reason, stamped, released > 0)
 							.thenReturn(released > 0));
 		});
-		// A lost @Version race with FinalizeRecording's end-stamp retries once: the
-		// re-read sees the session already ended, skips the stamp, and releases the
-		// lease idempotently.
+		// A lost @Version race with FinalizeRecording's end-stamp retries once; the
+		// re-read sees it ended, skips the stamp and releases the lease idempotently.
 		return tx.transactional(body)
 				.retryWhen(Retry.max(1).filter(OptimisticLockingFailureException.class::isInstance));
 	}
@@ -137,13 +132,10 @@ public class SessionLifecycleService {
 	}
 
 	/**
-	 * Ends one batch of abandoned sessions as of {@code now}: sessions whose
-	 * Gateway crashed before sending NotifySessionEnd, so nothing else ever would.
-	 * Each gets an end time, end reason {@code abandoned}, its lease released (so
-	 * it stops counting toward the concurrency limit, if its expiry had not already
-	 * excluded it) and a {@code session.end} audit row, all in one transaction.
-	 * {@code cutoff} is the reaper's grace: a lease that expired later than that
-	 * may still be extended by a Gateway that was only briefly cut off.
+	 * Ends one batch of sessions whose Gateway crashed before NotifySessionEnd: end
+	 * time, reason {@code abandoned}, lease released and a {@code session.end}
+	 * audit row, in one transaction. {@code cutoff} is the reaper's grace: a lease
+	 * that expired later may still be extended by a Gateway only briefly cut off.
 	 */
 	public Mono<Long> endAbandoned(Instant now, Instant cutoff) {
 		Mono<Long> batch = db.sql(END_ABANDONED).bind("now", now).bind("cutoff", cutoff)

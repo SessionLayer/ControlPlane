@@ -12,16 +12,16 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * <ul>
  * <li><b>default-max-concurrent</b> / <b>default-max-session-seconds</b> /
  * <b>default-idle-timeout-seconds</b> - deployment pins for the cluster-default
- * session-limit knobs stored in {@code operator_settings.default_*}. A fresh
- * install seeds that row with 10 concurrent sessions per identity, a 900 s idle
- * timeout and a 28800 s maximum session (the {@code DEFAULT_*} constants of
- * {@link io.sessionlayer.controlplane.data.config.OperatorSettings}), so unset
- * here means those values, or whatever an operator has since set through the
- * API. Set ⇒ reconciled into that column at bootstrap and authoritative on each
- * boot (the API then refuses to change it). A set value must be positive: "no
- * limit" is a cleared column, which the API's omit-to-clear writes and which a
- * decision context carries as 0, never a configured 0. Per-identity overrides
- * live in {@code config.session_limit_policy}.</li>
+ * knobs in {@code operator_settings.default_*}. A fresh install seeds 10
+ * concurrent sessions per identity, a 900 s idle timeout and a 28800 s maximum
+ * session (the {@code DEFAULT_*} constants of
+ * {@link io.sessionlayer.controlplane.data.config.OperatorSettings}); unset
+ * here means those, or whatever an operator has since set through the API. Set
+ * ⇒ reconciled into the column at bootstrap, authoritative on each boot (the
+ * API then refuses to change it). It must be positive: "no limit" is a cleared
+ * column (the API's omit-to-clear), carried in a decision context as 0, never a
+ * configured 0. Per-identity overrides live in
+ * {@code config.session_limit_policy}.</li>
  * <li><b>lease-extension</b> - the SERVER-authoritative window
  * {@code ExtendSessionLease} re-stamps a live lease's {@code expires_at} to
  * (exact accounting: a RunToTtl session outliving grant_expiry keeps its slot
@@ -80,8 +80,8 @@ public class SessionLimitProperties {
 		}
 	}
 
-	// Refused at startup rather than at the column CHECK during the bootstrap
-	// reconcile, where it would surface as an opaque constraint violation.
+	// Refused here, not at the column CHECK during bootstrap reconcile, where it
+	// would be an opaque constraint violation.
 	private static void requirePositive(String property, Integer value) {
 		if (value != null && value <= 0) {
 			throw new IllegalStateException("sessionlayer.session-limits." + property + "=" + value

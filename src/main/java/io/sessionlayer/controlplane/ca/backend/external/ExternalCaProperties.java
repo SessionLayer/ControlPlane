@@ -5,10 +5,9 @@ import jakarta.annotation.PostConstruct;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * Trust-only external user CA settings ({@code sessionlayer.ca.external.*}). An
- * external CA needs no connection - the Control Plane never signs through it
- * and reads nothing from it - so the only settings are how the key ids of its
- * certificates map to identities.
+ * Trust-only external user CA settings ({@code sessionlayer.ca.external.*}).
+ * Nothing is signed through or read from it, so the only settings map its
+ * certificates' key ids to identities.
  */
 @ConfigurationProperties(prefix = "sessionlayer.ca.external")
 public class ExternalCaProperties {
@@ -20,9 +19,8 @@ public class ExternalCaProperties {
 	}
 
 	/**
-	 * How the key id of a certificate the external CA issued maps to a SessionLayer
-	 * identity: see {@link KeyIdMapping}. Required before the user CA can move onto
-	 * the external backend.
+	 * See {@link KeyIdMapping}. Required before the user CA can move onto the
+	 * external backend.
 	 */
 	public static class UserCert {
 

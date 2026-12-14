@@ -7,9 +7,9 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * What the Control Plane knows about an identity's IdP groups at decision time.
- * Never taken from a Gateway: it comes from the CP's own per-identity snapshot
- * of the groups the IdP asserted at the identity's last OIDC login.
+ * What the Control Plane knows about an identity's IdP groups at decision time:
+ * its own per-identity snapshot of the groups asserted at the last OIDC login,
+ * never a Gateway's claim.
  *
  * <p>
  * The two sides of a decision read it differently (D26: allow may fail open,
@@ -65,9 +65,9 @@ public record GroupMembership(Status status, Set<String> groups, Instant asserte
 	}
 
 	/**
-	 * A freshly asserted membership, for the evaluator's own tests. Package-private
-	 * on purpose: production code gets membership only from a
-	 * {@link GroupMembershipSource}, never by declaring a list fresh.
+	 * For the evaluator's own tests. Package-private on purpose: production gets
+	 * membership only from a {@link GroupMembershipSource}, never by declaring a
+	 * list fresh.
 	 */
 	static GroupMembership known(Collection<String> groups) {
 		return new GroupMembership(Status.FRESH, groups == null ? Set.of() : Set.copyOf(groups), null, null, false);
@@ -89,9 +89,9 @@ public record GroupMembership(Status status, Set<String> groups, Instant asserte
 	}
 
 	/**
-	 * The groups a deny, lock or limit selects on before the unknown rule: the
-	 * last-known assertion, however old. An old "member" is still matched; only an
-	 * old "not a member" is in doubt, and {@link #restrictUnknown()} covers it.
+	 * What a deny, lock or limit selects on before the unknown rule: the last
+	 * assertion, however old. An old "member" still matches; only an old "not a
+	 * member" is in doubt, which {@link #restrictUnknown()} covers.
 	 */
 	public Set<String> restrictiveGroups() {
 		return groups;
@@ -103,9 +103,8 @@ public record GroupMembership(Status status, Set<String> groups, Instant asserte
 	}
 
 	/**
-	 * The same membership with the unknown rule switched off: only last-known
-	 * groups count. Used for break-glass, which must not depend on the IdP, and to
-	 * tell whether unknown membership was what caused a deny.
+	 * The unknown rule switched off. For break-glass, which must not depend on the
+	 * IdP, and to tell whether unknown membership caused a deny.
 	 */
 	public GroupMembership lastKnownOnly() {
 		return restrictUnknown ? new GroupMembership(status, groups, assertedAt, source, false) : this;

@@ -43,20 +43,14 @@ public final class X509Certificates {
 	}
 
 	/**
-	 * Build a {@code CN=<value>} subject via {@link X500NameBuilder}: the builder
-	 * RDN-escapes the value, so a name is never string-concatenated into the DN.
-	 * Callers additionally allowlist-validate the value (gateway names, configured
-	 * server hostnames).
+	 * {@link X500NameBuilder} RDN-escapes the value, so a name is never
+	 * string-concatenated into the DN. Callers also allowlist-validate it.
 	 */
 	private static X500Name cn(String commonName) {
 		return new X500NameBuilder(BCStyle.INSTANCE).addRDN(BCStyle.CN, commonName).build();
 	}
 
-	/**
-	 * Self-sign an internal CA certificate over {@code caKeyPair}. BasicConstraints
-	 * CA=true with pathLen 0 (it signs only leaves), KeyUsage
-	 * {@code keyCertSign|cRLSign}, and a Subject Key Identifier.
-	 */
+	/** pathLen 0: the CA signs only leaves. */
 	public static X509Certificate selfSignCa(String commonName, PublicKey caPublicKey, PrivateKey caPrivateKey,
 			BigInteger serial, Instant notBefore, Instant notAfter) {
 		try {
@@ -131,10 +125,9 @@ public final class X509Certificates {
 	}
 
 	/**
-	 * Build a PKIX {@link X509TrustManager} anchored on a single CA certificate -
-	 * used by the {@code AuthInterceptor} to independently re-validate a presented
-	 * client-cert chain against the internal CA (not relying solely on the
-	 * TLS-layer toggle, per the trust model in VERSIONING.md §7).
+	 * PKIX trust manager anchored on one CA certificate. {@code AuthInterceptor}
+	 * uses it to re-validate a presented client chain independently of the
+	 * TLS-layer toggle (trust model: VERSIONING.md §7).
 	 */
 	public static X509TrustManager trustManagerFor(X509Certificate caCertificate) {
 		try {

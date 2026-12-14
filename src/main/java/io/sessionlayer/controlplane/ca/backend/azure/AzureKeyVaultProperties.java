@@ -12,12 +12,11 @@ public class AzureKeyVaultProperties {
 	/**
 	 * Which {@code azure-identity} credential builds the vault's
 	 * {@code TokenCredential}. {@code CLIENT_SECRET} is deliberately absent: the
-	 * SDK's {@code ClientSecretCredentialBuilder} takes the secret as a builder
-	 * argument with no environment-sourced variant, so offering it here would mean
-	 * either a secret in this configuration (refused - no credential, token, or key
-	 * material belongs in config) or silently duplicating what {@code DEFAULT}
-	 * already does via {@code EnvironmentCredential}
-	 * (AZURE_CLIENT_ID/AZURE_CLIENT_SECRET/AZURE_TENANT_ID).
+	 * SDK takes the secret as a builder argument with no environment-sourced
+	 * variant, so offering it would mean a secret in this configuration (refused)
+	 * or duplicating what {@code DEFAULT} already does via
+	 * {@code EnvironmentCredential} (AZURE_CLIENT_ID/AZURE_CLIENT_SECRET/
+	 * AZURE_TENANT_ID).
 	 */
 	public enum Credential {
 		DEFAULT, MANAGED_IDENTITY, WORKLOAD_IDENTITY
@@ -31,9 +30,8 @@ public class AzureKeyVaultProperties {
 
 	private String clientId;
 
-	// Short enough that a call's every attempt fits inside
-	// sessionlayer.ca.sign-timeout
-	// (SigningDeadline checks it at startup).
+	// Every attempt must fit inside sessionlayer.ca.sign-timeout (SigningDeadline
+	// checks at startup).
 	private Duration timeout = Duration.ofSeconds(3);
 
 	public boolean isEnabled() {
@@ -77,11 +75,9 @@ public class AzureKeyVaultProperties {
 	}
 
 	/**
-	 * Fails the application context when enabled with an unusable vault-uri: a
-	 * missing, unparseable, or non-HTTPS URI would otherwise surface only at the
-	 * first sign attempt, mid-certificate-issuance. Pure string validation - no
-	 * network or database access, so this cannot become a blocking
-	 * {@code ApplicationReadyEvent} listener that crash-loops startup.
+	 * Fails startup on a missing, unparseable or non-HTTPS vault-uri, which would
+	 * otherwise surface at the first signature. Pure string validation: no network
+	 * or database access, so it cannot crash-loop startup.
 	 */
 	@PostConstruct
 	void validate() {

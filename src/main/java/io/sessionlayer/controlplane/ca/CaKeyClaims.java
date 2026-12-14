@@ -38,10 +38,9 @@ public class CaKeyClaims {
 	}
 
 	/**
-	 * Claims {@code claim} for {@code caKind} unless it is already claimed, and
-	 * returns the kind that owns it: {@code caKind} itself, or the kind that
-	 * claimed it first. Run it inside the transaction that adopts the key, so a
-	 * refused or failed adoption leaves no claim behind.
+	 * Claims {@code claim} unless already claimed, and returns the owning kind
+	 * (possibly another). Run it inside the adopting transaction, so a refused
+	 * adoption leaves no claim.
 	 */
 	public Mono<String> claim(String claim, String caKind, UUID caConfigId) {
 		return db.sql(CLAIM).bind("claim", claim).bind("caKind", caKind).bind("caConfigId", caConfigId).fetch()

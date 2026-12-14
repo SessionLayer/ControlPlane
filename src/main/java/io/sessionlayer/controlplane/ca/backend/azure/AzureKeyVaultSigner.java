@@ -48,11 +48,9 @@ public final class AzureKeyVaultSigner implements KeyVaultSigner {
 
 	private boolean verifiesAgainstPinnedKey(byte[] p1363Signature, byte[] digest) {
 		try {
-			// ECDSA_NISTP256 is hardcoded, not carried on this signer, because
-			// CaBackendCapabilities.forBackend("azure_keyvault") permits only P-256
-			// today; if that table ever widens, this constant must move with it or
-			// a wider key type verifies with the wrong coordinate length (fails
-			// closed, but confusingly).
+			// ECDSA_NISTP256 is hardcoded because CaBackendCapabilities permits only P-256
+			// for azure_keyvault. If that widens, this must move with it, or a wider key
+			// verifies with the wrong coordinate length (fails closed, confusingly).
 			EcdsaSignatures.RS rs = EcdsaSignatures.fromP1363(p1363Signature, CaKeyType.ECDSA_NISTP256);
 			byte[] der = EcdsaSignatures.toDer(rs);
 			Signature verifier = Signature.getInstance("NONEwithECDSA");
@@ -71,9 +69,9 @@ public final class AzureKeyVaultSigner implements KeyVaultSigner {
 		}
 
 		/**
-		 * Key Vault never answered (connect, TLS, timeout anywhere in the cause chain),
-		 * or answered that it is overloaded or failing (408, 429, 5xx). A 401/403/404
-		 * or a disabled key is a refusal and is not retried.
+		 * Retry only when Key Vault never answered (connect, TLS, timeout anywhere in
+		 * the cause chain) or is overloaded or failing (408, 429, 5xx). A 401/403/404
+		 * or disabled key is a refusal.
 		 */
 		static boolean retryable(Throwable cause) {
 			if (cause instanceof HttpResponseException response && response.getResponse() != null) {

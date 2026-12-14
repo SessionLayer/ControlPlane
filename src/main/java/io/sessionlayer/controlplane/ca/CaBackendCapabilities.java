@@ -19,12 +19,11 @@ public final class CaBackendCapabilities {
 	}
 
 	/**
-	 * What each backend's key can be. For a backend that signs, what it can sign.
-	 * The key services sign ECDSA P-256 only: it is the curve every one of them
-	 * offers (Azure Key Vault has no Ed25519, and the Vault/OpenBao SSH engine is
-	 * used with an {@code ec}/256 CA), and the default the platform assembles. For
-	 * {@link #EXTERNAL}, which never signs, the curves of the CA signatures the
-	 * user-certificate verifier checks.
+	 * What each backend's key can be. The key services sign ECDSA P-256 only: the
+	 * curve all of them offer (Azure Key Vault has no Ed25519; the Vault/OpenBao
+	 * SSH engine is used with an {@code ec}/256 CA) and the platform default. For
+	 * {@link #EXTERNAL}, which never signs, the curves the user-certificate
+	 * verifier checks.
 	 */
 	public static SignerCapabilities forBackend(String backend) {
 		return switch (backend) {
@@ -36,11 +35,10 @@ public final class CaBackendCapabilities {
 	}
 
 	/**
-	 * Write-path gate, and the same predicate {@code CaSignerService.signerFor}
-	 * asks before dispatch, so a backend/algorithm pair the API accepts and one a
-	 * signer can be built for cannot become different sets. The contract enum and
-	 * the {@code ca_config} CHECK admit only algorithms some backend can sign with;
-	 * this narrows them to what the named backend can produce.
+	 * Write-path gate; also the predicate {@code CaSignerService.signerFor} asks,
+	 * so the pairs the API accepts and the pairs a signer can be built for cannot
+	 * diverge. The contract enum and {@code ca_config} CHECK only admit algorithms
+	 * some backend signs with; this narrows to the named backend.
 	 */
 	public static void validate(String backend, String algorithm) {
 		if (!forBackend(backend).supports(algorithm)) {

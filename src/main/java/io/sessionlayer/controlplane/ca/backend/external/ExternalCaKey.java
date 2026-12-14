@@ -8,30 +8,24 @@ import java.util.Base64;
 import java.util.regex.Pattern;
 
 /**
- * The public key of an external CA, as an operator pastes it: one OpenSSH
- * public-key line, {@code <key type> <base64> [comment]}, such as step-ca's
- * {@code ssh_user_ca_key.pub} or a Vault SSH engine's {@code public_key}.
+ * The public key of an external CA, as pasted: one OpenSSH public-key line,
+ * {@code <key type> <base64> [comment]} (step-ca's {@code ssh_user_ca_key.pub},
+ * a Vault SSH engine's {@code public_key}).
  *
  * <p>
- * Only an ECDSA key on P-256, P-384 or P-521 is accepted: those are the CA
- * signatures the user-certificate verifier checks. The base64 must decode to
- * exactly the canonical wire encoding of a point on the named curve, so what is
- * stored, published and matched against a certificate's signature key is one
- * byte string. The comment is dropped; it is the CA's label, not its key.
+ * Only ECDSA P-256, P-384 or P-521 is accepted: the CA signatures the
+ * user-certificate verifier checks. The base64 must be exactly the canonical
+ * wire encoding of a point on the named curve, so the stored, published and
+ * matched key is one byte string. The comment is dropped.
  */
 public record ExternalCaKey(CaKeyType keyType, ECPublicKey publicKey, String line) {
 
-	/**
-	 * Far above any ECDSA key line; bounds the work an oversized paste can cause.
-	 */
+	/** Far above any ECDSA key line; bounds the work an oversized paste causes. */
 	static final int MAX_LINE_LENGTH = 4096;
 
 	private static final Pattern KEY_TYPE_NAME = Pattern.compile("[a-z0-9@.-]{1,64}");
 
-	/**
-	 * The text is not a usable external CA key. The message names what is wrong and
-	 * quotes at most the key type, never the key or comment.
-	 */
+	/** The message quotes at most the key type, never the key or comment. */
 	public static final class InvalidKey extends RuntimeException {
 		InvalidKey(String message) {
 			super(message);

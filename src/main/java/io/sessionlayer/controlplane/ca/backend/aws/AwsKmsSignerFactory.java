@@ -29,24 +29,21 @@ import software.amazon.awssdk.services.kms.model.SigningAlgorithmSpec;
 
 /**
  * Builds {@link KmsSigner}s and resolves adoption-time public keys. Present
- * only when {@code sessionlayer.ca.aws.enabled=true} - its absence as a bean IS
+ * only when {@code sessionlayer.ca.aws.enabled=true}: its absence as a bean IS
  * the "AWS KMS support not configured" branch {@code CaSignerService} refuses
- * on, so there is nothing here that quietly degrades.
+ * on, so nothing here quietly degrades.
  *
  * <p>
- * The credential chain, the HTTP client and the {@link KmsClient} are all built
- * once, at bean construction, and building them does no I/O - the SDK resolves
- * credentials and opens no connection until a request is made (proven by
- * {@code AwsKmsCredentialsSmokeTest}). Signer construction ({@link #signerFor})
- * is likewise I/O-free: only {@link #fetchPublicKey}, used solely at CA
+ * The credential chain, HTTP client and {@link KmsClient} are built once at
+ * bean construction, with no I/O (the SDK resolves credentials and connects
+ * only on a request; see {@code AwsKmsCredentialsSmokeTest}).
+ * {@link #signerFor} is I/O-free too: only {@link #fetchPublicKey}, used at CA
  * adoption, talks to KMS.
  *
  * <p>
- * One client serves every key, because KMS takes the key id as a per-request
- * parameter rather than binding it into the client - there is nothing per-key
- * to cache, and a pool per CA would be pure overhead. That pool is a real
- * resource, so this bean owns the whole chain's lifecycle: the SDK does not
- * close an HTTP client or a credentials provider it did not itself create.
+ * One client serves every key, since KMS takes the key id per request. This
+ * bean owns the whole chain's lifecycle: the SDK does not close an HTTP client
+ * or credentials provider it did not create.
  */
 @Component
 @ConditionalOnBooleanProperty(name = "sessionlayer.ca.aws.enabled")
@@ -87,10 +84,10 @@ public class AwsKmsSignerFactory implements AutoCloseable {
 	}
 
 	/**
-	 * The longest one KMS call can take before its client gives up:
-	 * {@link #ATTEMPTS} attempts of {@code timeout} each and the pause between
-	 * them. It is also the call's whole-call bound. {@code SigningDeadline} refuses
-	 * a configuration where it outlives {@code sessionlayer.ca.sign-timeout}.
+	 * The longest one KMS call takes before its client gives up, and its whole-call
+	 * bound: {@link #ATTEMPTS} attempts of {@code timeout} plus the pauses.
+	 * {@code SigningDeadline} refuses a configuration where it outlives
+	 * {@code sessionlayer.ca.sign-timeout}.
 	 */
 	public static Duration worstCase(Duration timeout) {
 		return timeout.multipliedBy(ATTEMPTS).plus(RETRY_DELAY.multipliedBy(ATTEMPTS - 1));
@@ -111,18 +108,16 @@ public class AwsKmsSignerFactory implements AutoCloseable {
 	}
 
 	/**
-	 * Package-visible for {@code AwsKmsSignerFactoryTest}: these checks are pure,
-	 * so they are proven without KMS, independent of the network call in
-	 * {@link #fetchPublicKey}.
+	 * Package-visible so {@code AwsKmsSignerFactoryTest} can prove these pure
+	 * checks without KMS.
 	 *
 	 * <p>
-	 * The result of {@link #fetchPublicKey} becomes the pinned public key persisted
-	 * into {@code ca_key_material}, so this is the one hop in the whole design that
-	 * is not otherwise verified: an endpoint, proxy or redirect returning a
-	 * different key would silently pin the CA to a key the operator never chose,
-	 * and every later signature would then verify against it perfectly. A key that
-	 * cannot do {@code ECDSA_SHA_256} is refused here rather than at the first
-	 * certificate, because {@code DescribeKey} is deliberately not in this seam's
+	 * The {@link #fetchPublicKey} result becomes the pinned key in
+	 * {@code ca_key_material}, the one hop in the design not otherwise verified: an
+	 * endpoint, proxy or redirect returning a different key would pin the CA to a
+	 * key the operator never chose, and every later signature would verify against
+	 * it. A key that cannot do {@code ECDSA_SHA_256} is refused here, not at the
+	 * first certificate, because {@code DescribeKey} is deliberately not in the
 	 * required IAM surface.
 	 */
 	static void validateSigningKey(GetPublicKeyResponse response, String keyArn, String redactedKeyArn) {
@@ -141,10 +136,8 @@ public class AwsKmsSignerFactory implements AutoCloseable {
 		if (!response.signingAlgorithms().contains(SigningAlgorithmSpec.ECDSA_SHA_256)) {
 			throw new IllegalStateException("KMS key '" + redactedKeyArn + "' does not offer ECDSA_SHA_256");
 		}
-		// The SDK models the public key as optional, so an absent one arrives as null
-		// rather than as an exception. Checked here so adoption fails naming the key,
-		// the same way a signature-less Sign response does, instead of throwing a
-		// NullPointerException that says nothing about which key was being adopted.
+		// The SDK returns an absent public key as null; fail naming the key, not an
+		// NPE.
 		if (response.publicKey() == null) {
 			throw new IllegalStateException("KMS key '" + redactedKeyArn + "' returned no public key");
 		}
@@ -152,10 +145,10 @@ public class AwsKmsSignerFactory implements AutoCloseable {
 
 	/**
 	 * Package-visible for the same reason as {@link #validateSigningKey}. The curve
-	 * is checked against the JCA's own P-256 parameters rather than trusted from
-	 * {@code keySpec}: the SPKI is what gets persisted and what every certificate
-	 * this CA issues carries, so a response whose declared spec and actual key
-	 * disagree must not be the one that wins.
+	 * is checked against the JCA's P-256 parameters, not trusted from
+	 * {@code keySpec}: the SPKI is what is persisted and carried by every
+	 * certificate, so a response whose declared spec and actual key disagree must
+	 * not win.
 	 */
 	static ECPublicKey decodeP256PublicKey(byte[] spki, String redactedKeyArn) {
 		ECPublicKey publicKey;
@@ -181,9 +174,8 @@ public class AwsKmsSignerFactory implements AutoCloseable {
 			SdkHttpClient httpClient) {
 		KmsClientBuilder builder = KmsClient.builder().region(Region.of(properties.getRegion()))
 				.credentialsProvider(credentialsProvider).httpClient(httpClient)
-				// The HTTP client's own timeouts bound a stalled connect or a silent
-				// socket; neither bounds a response that trickles bytes forever, which
-				// is why the per-attempt and whole-call bounds are set as well.
+				// The HTTP client's timeouts don't bound a response that trickles bytes
+				// forever, hence the per-attempt and whole-call bounds.
 				.overrideConfiguration(override -> override.apiCallAttemptTimeout(properties.getTimeout())
 						.apiCallTimeout(worstCase(properties.getTimeout()))
 						.retryStrategy(retry -> retry.maxAttempts(ATTEMPTS)

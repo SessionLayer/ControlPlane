@@ -27,9 +27,7 @@ public class LocalCaFactory implements CaKeyProvisioner {
 	private final LocalCaKeyStore keyStore;
 	private final OpenSshCertificateAssembler assembler;
 	private final CaConfigRepository caConfigs;
-	// The CAs this process has already warned about. load() runs on every
-	// signature, so warning there unconditionally repeated the line per signed
-	// certificate and buried it.
+	// load() runs on every signature; this keeps the warning to once per CA.
 	private final Set<UUID> warnedCas = ConcurrentHashMap.newKeySet();
 
 	public LocalCaFactory(KekProvider kekProvider, LocalCaKeyStore keyStore, OpenSshCertificateAssembler assembler,
@@ -41,10 +39,9 @@ public class LocalCaFactory implements CaKeyProvisioner {
 	}
 
 	/**
-	 * Warns once at startup for every local CA still in use, so the warning is in
-	 * the boot log whether or not anything is signed. Fire-and-forget: a slow or
-	 * failed read must not hold up or abort startup, and the first signature still
-	 * warns for a CA this missed.
+	 * Puts the local-CA warning in the boot log whether or not anything is signed.
+	 * Fire-and-forget: a slow or failed read must not hold up startup, and the
+	 * first signature still warns for a CA this missed.
 	 */
 	@EventListener(ApplicationReadyEvent.class)
 	public void warnForLocalCasAtStartup() {
@@ -119,10 +116,8 @@ public class LocalCaFactory implements CaKeyProvisioner {
 		}
 	}
 
-	// Once per CA per process: on generation, at startup, or on the first load of
-	// a CA this process has not seen (one another replica generated), never per
-	// signature. A restart only ever loads; the startup pass keeps the warning in
-	// every boot log.
+	// Once per CA per process: on generation, at startup, or on first load of a CA
+	// another replica generated.
 	private void warnOnce(UUID caConfigId, String kind) {
 		if (!warnedCas.add(caConfigId)) {
 			return;

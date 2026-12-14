@@ -13,28 +13,24 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
 /**
- * Exports an SSH CA kind's PUBLIC keys - the active key, and every key the kind
- * trusts, which is the material a node installs into {@code TrustedUserCAKeys}.
- * Public material only.
+ * Exports an SSH CA kind's PUBLIC keys: the active key and every key the kind
+ * trusts (what a node installs into {@code TrustedUserCAKeys}).
  *
  * <p>
  * Like the mTLS trust-anchor export, this deliberately does NOT go through the
- * CA backend: loading one unwraps the KEK-wrapped private key, which an export
- * of public material has no business doing. The projection below selects
- * {@code public_key} and three config columns and nothing else, so "no private
- * material is read" is provable from the SQL - {@code wrapped_key}, {@code iv}
+ * CA backend, whose load unwraps the KEK-wrapped private key. The projection
+ * selects {@code public_key} and three config columns only, so "no private
+ * material is read" is provable from the SQL: {@code wrapped_key}, {@code iv}
  * and {@code kek_reference} are never in the result set.
  */
 @Service
 public class CaPublicKeyService {
 
-	// key_type comes from ca_key_material, NOT from ca_config.algorithm. The key
-	// bytes are write-once; the config column can be updated in place, so the two
-	// diverge on any edit and labelling P-256 bytes with the config's later
-	// nistp521 emits a well-formed line for the wrong key type. Every node then
-	// rejects the certificate at session time with nothing pointing back here.
-	//
-	// Every trusted key of the kind, active first, then incoming, then outgoing.
+	// key_type comes from ca_key_material, NOT ca_config.algorithm: the key bytes
+	// are write-once but the config column can be edited in place, and labelling
+	// P-256 bytes nistp521 yields a well-formed line for the wrong type that every
+	// node rejects at session time with nothing pointing back here.
+	// Order: active, incoming, outgoing.
 	private static final String TRUSTED_PUBLIC_KEYS_SQL = """
 			SELECT k.public_key AS public_key, k.key_type AS key_type, c.name AS name,
 			       c.rotation_state AS rotation_state
@@ -55,9 +51,8 @@ public class CaPublicKeyService {
 	}
 
 	/**
-	 * The active key, and every key the kind trusts: what a node's
-	 * {@code TrustedUserCAKeys} or a client's {@code @cert-authority} entries must
-	 * hold through a rotation.
+	 * Everything a node's {@code TrustedUserCAKeys} or a client's
+	 * {@code @cert-authority} must hold through a rotation.
 	 */
 	public record ExportedCaPublicKeys(ExportedCaPublicKey active, List<ExportedCaPublicKey> trusted) {
 	}
@@ -89,11 +84,10 @@ public class CaPublicKeyService {
 				SshEcdsaPublicKeys.toAuthorizedKey(publicKey, keyType, name), SshEcdsaPublicKeys.fingerprint(wire));
 	}
 
-	// A mislabelled authorized-key line fails at every node, at session time, with
-	// no obvious cause - so a key type this Control Plane cannot assemble is
-	// refused here rather than emitted under an ECDSA key-type name. Reachable on
-	// an upgraded deployment: the CHECK admits algorithms CaKeyType does not
-	// implement and is deliberately never narrowed.
+	// Refused rather than emitted under an ECDSA name: a mislabelled line fails at
+	// every node at session time with no obvious cause. Reachable on an upgraded
+	// deployment: the CHECK admits algorithms CaKeyType lacks and is never
+	// narrowed.
 	private static CaKeyType assemblableKeyType(String storedKeyType, String caKind) {
 		try {
 			return CaKeyType.fromKeyTypeName(storedKeyType);

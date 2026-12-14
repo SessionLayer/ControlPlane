@@ -7,29 +7,24 @@ import java.util.regex.Pattern;
 /**
  * A parsed, validated {@code ca_config.key_reference} for the
  * {@code azure_keyvault} backend:
- * {@code https://<vault>/keys/<name>/<version>}. Parsing is pure - no network
- * access - so the two security properties it enforces are testable without a
- * vault:
+ * {@code https://<vault>/keys/<name>/<version>}. Parsing is pure (no network),
+ * so the security properties are testable without a vault:
  *
  * <ul>
  * <li><b>Pinned.</b> A version-less reference is refused: floating the signing
- * key underneath a running CA would silently start emitting certificates no
- * node trusts, since the CA's public half is already distributed to every
- * node's trusted set at the pinned version. The version segment is also
- * allow-listed to Key Vault's real grammar (32 lowercase hex characters), not
- * merely required to be present - a present-but-fake value like {@code v1} used
- * to satisfy the "is there a fourth segment" check without ever being a real
- * Key Vault version.</li>
- * <li><b>Allow-listed authority.</b> The reference's authority (scheme, host,
- * and port, with default-port normalization) must equal the configured
- * {@code sessionlayer.ca.azure.vault-uri}; a {@code ca_config} row cannot
- * redirect signing to a vault the operator did not configure - the anchor lives
- * in process configuration, which a compromised database row cannot reach.</li>
+ * key under a running CA would emit certificates no node trusts, since the CA's
+ * public half is distributed at the pinned version. The version is also
+ * allow-listed to Key Vault's grammar (32 lowercase hex characters), so a fake
+ * like {@code v1} cannot satisfy the "has a fourth segment" check.</li>
+ * <li><b>Allow-listed authority.</b> Scheme, host and port (default-port
+ * normalized) must equal the configured
+ * {@code sessionlayer.ca.azure.vault-uri}, so a {@code ca_config} row cannot
+ * redirect signing to another vault: the anchor lives in process configuration,
+ * out of a compromised database's reach.</li>
  * <li><b>Allow-listed name/version characters.</b> Both segments are matched
- * against Key Vault's own naming grammar rather than merely excluded from a few
- * known-bad shapes (blank, {@code .}/{@code ..}) - a control character
- * surviving {@code java.net.URI}'s percent-decoding has nowhere to hide in a
- * value nothing downstream re-escapes.</li>
+ * against Key Vault's naming grammar, not merely screened for known-bad shapes,
+ * so a control character surviving {@code java.net.URI}'s percent-decoding has
+ * nowhere to hide in a value nothing downstream re-escapes.</li>
  * </ul>
  */
 public final class KeyVaultKeyReference {
@@ -62,12 +57,10 @@ public final class KeyVaultKeyReference {
 		}
 		URI uri = parseAbsoluteHttps(keyReference);
 		if (uri.getRawUserInfo() != null) {
-			// Not a shape Key Vault ever produces, and a URL with userinfo in the
-			// authority is exactly the pattern that has fooled naive host checks
-			// elsewhere (the part before '@' looks like a host to a careless
-			// reader/parser even though java.net.URI resolves the real one
-			// correctly) - refused outright rather than trusted to parse the same
-			// way everywhere this string travels.
+			// Key Vault never produces userinfo, and it is the classic way to fool naive
+			// host checks (the part before '@' looks like a host). java.net.URI resolves
+			// it correctly, but refuse it rather than trust every parser this string
+			// travels through to agree.
 			throw new InvalidKeyReference("CA key_reference '" + keyReference + "' must not contain userinfo");
 		}
 		URI allowed = parseAllowedVaultUri(allowedVaultUri);
@@ -100,10 +93,9 @@ public final class KeyVaultKeyReference {
 			throw new InvalidKeyReference(
 					"CA key_reference path '" + uri.getRawPath() + "' has unexpected extra segments");
 		}
-		// Preserved as written (not port-normalized): this is what is handed to the
-		// Key Vault SDK as the vault URL, and Key Vault identifiers never carry an
-		// explicit default port, so there is no reason to introduce one here. Only
-		// the authority COMPARISON above is port-normalized.
+		// As written, not port-normalized: this is the SDK's vault URL, and Key Vault
+		// identifiers never carry an explicit default port. Only the comparison above
+		// is port-normalized.
 		String vaultUrl = uri.getScheme() + "://" + uri.getHost() + (uri.getPort() == -1 ? "" : ":" + uri.getPort());
 		return new KeyVaultKeyReference(vaultUrl, name, segments[3]);
 	}
@@ -144,9 +136,8 @@ public final class KeyVaultKeyReference {
 			}
 			return allowed;
 		} catch (URISyntaxException e) {
-			// AzureKeyVaultProperties already refuses to start with an unusable
-			// vault-uri, so reaching here means that guard was bypassed, not a bad
-			// key_reference.
+			// AzureKeyVaultProperties already refuses to start on this, so reaching here
+			// means that guard was bypassed, not a bad key_reference.
 			throw new IllegalStateException(
 					"sessionlayer.ca.azure.vault-uri '" + allowedVaultUri + "' is not a usable absolute URI", e);
 		}
@@ -154,11 +145,10 @@ public final class KeyVaultKeyReference {
 
 	private static String[] splitPath(URI uri, String keyReference) {
 		String path = uri.getPath();
-		// A leading "/keys/..." splits to ["", "keys", name, version, ...]. Not
-		// normalized: a ".."-bearing path either grows past 4 segments (caught
-		// below) or survives as a literal ".."/"." name or version, which the
-		// KEY_NAME/KEY_VERSION allow-list below rejects (neither character is in
-		// either pattern) - it is never silently resolved into a different key.
+		// "/keys/..." splits to ["", "keys", name, version, ...]. Deliberately not
+		// normalized: a ".." path either grows past 4 segments or survives as a
+		// literal ".."/"." name or version, which KEY_NAME/KEY_VERSION reject, so it
+		// never resolves into a different key.
 		String[] segments = (path == null ? "" : path).split("/");
 		if (segments.length < 3) {
 			throw new InvalidKeyReference(

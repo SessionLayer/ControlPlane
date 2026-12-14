@@ -7,16 +7,15 @@ import java.util.Set;
 
 /**
  * The Control Plane's whole use of a Vault (or OpenBao) SSH secrets engine:
- * three reads and one {@code sign}. Production binds it to the HTTP API
- * ({@link VaultSshClient}); tests bind doubles.
+ * three reads and one {@code sign}. Production binds {@link VaultSshClient};
+ * tests bind doubles.
  *
  * <p>
- * There is deliberately <b>no issue operation</b>. {@code POST /<mount>/sign/
- * <role>} certifies a public key the caller presents; {@code /issue/<role>}
- * would mint a key pair and hand back its private half. The Gateway generates
- * the inner-leg key pair and sends only the public key, so the Control Plane
- * never needs - and with this interface cannot obtain - an inner-leg private
- * key.
+ * There is deliberately <b>no issue operation</b>: {@code /sign/<role>}
+ * certifies a public key the caller presents, whereas {@code /issue/<role>}
+ * would mint a key pair and return its private half. The Gateway generates the
+ * inner-leg key pair and sends only the public key, so the Control Plane never
+ * needs, and with this interface cannot obtain, an inner-leg private key.
  *
  * <p>
  * Every method throws {@link VaultSshException} when Vault cannot be reached,

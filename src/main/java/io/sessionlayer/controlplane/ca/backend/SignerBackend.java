@@ -6,15 +6,14 @@ import io.sessionlayer.controlplane.ca.sign.EcdsaSignatures;
 import java.security.interfaces.ECPublicKey;
 
 /**
- * The injectable raw-signer seam. A backend holds (or references) a CA key and
- * turns to-be-signed bytes into a <b>normalized</b> ECDSA {@code (r, s)} - each
- * backend converts its native signature shape (Java/KMS DER, Azure P1363) to
- * {@code (r, s)} so the shared assembler is backend-agnostic.
+ * The raw-signer seam: to-be-signed bytes in, a <b>normalized</b> ECDSA
+ * {@code (r, s)} out. Each backend converts its native shape (Java/KMS DER,
+ * Azure P1363) so the shared assembler is backend-agnostic.
  *
  * <p>
- * Implementations MUST fail closed (throw) if they cannot sign - never return a
- * wrong or empty signature. The Vault SSH-engine path does not use this seam
- * (it returns a signed cert directly).
+ * Implementations MUST fail closed (throw), never return a wrong or empty
+ * signature. The Vault SSH-engine path does not use this seam (it returns a
+ * signed cert directly).
  */
 public interface SignerBackend {
 
