@@ -15,30 +15,28 @@ import org.springframework.stereotype.Component;
 
 /**
  * Refuses to start while a database password is one this repository publishes,
- * unless the deployment has said it is a development one with
- * {@code sessionlayer.ca.local.allow-dev-kek=true} - the same flag, and the
- * same posture, as the dev KEK.
+ * unless {@code sessionlayer.ca.local.allow-dev-kek=true} (the dev KEK's flag)
+ * says it is a development deployment.
  *
  * <p>
  * Published means a shipped default ({@value #DEV_RUNTIME_PASSWORD} for the
  * {@code cp_runtime} role, {@value #DEV_OWNER_PASSWORD} for the owner role) or
  * a deploy example's {@value #PLACEHOLDER_PREFIX}... placeholder left in place.
  * The comparison ignores case and surrounding white space: a Secret made with
- * {@code --from-file} ends in a newline, and Postgres would store that one-edit
- * variant of the published value as the password.
+ * {@code --from-file} ends in a newline, and Postgres would store that variant
+ * of the published value as the password.
  *
  * <p>
- * Three properties carry a database password: the Flyway placeholder the first
- * migration sets the {@code cp_runtime} role's password from, the R2DBC
- * password the Control Plane logs in with, and the owner role's Flyway
- * password. The owner can disable the audit table's append-only trigger, so it
- * matters most. The two Flyway values are only read when Flyway is enabled.
+ * Three properties carry a password: the Flyway placeholder the first migration
+ * sets the {@code cp_runtime} password from, the R2DBC password, and the owner
+ * role's Flyway password (the most sensitive: the owner can disable the audit
+ * table's append-only trigger). The Flyway values are read only when Flyway is
+ * enabled.
  *
  * <p>
  * A bean-factory post-processor so it runs before any bean is created: the
- * placeholder is applied on the first migration only, so a check that ran after
- * Flyway would refuse to start only once the role already had the published
- * password.
+ * placeholder is applied on the first migration only, so a later check would
+ * refuse only after the role already had the published password.
  */
 @Component
 class DevDatabasePasswordGuard implements BeanFactoryPostProcessor, EnvironmentAware, PriorityOrdered {

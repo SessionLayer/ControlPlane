@@ -61,28 +61,21 @@ public class AuthorizationService extends AuthorizationGrpc.AuthorizationImplBas
 		MtlsPeer peer = MtlsContext.peer();
 		io.opentelemetry.context.Context traceParent = CpTracing.OTEL_PARENT.get();
 		UUID caller = peer == null ? null : peer.gatewayId();
-		// The presented client-cert fingerprint gates the caller Gateway's
-		// active/pinned
-		// status in the handler - a locked or superseded-cert Gateway is refused on
-		// Authorize too, not only at Sign (same pin the sign path enforces).
+		// The fingerprint gates the caller Gateway's active/pinned status, so a locked
+		// or superseded-cert Gateway is refused on Authorize too, not only at Sign.
 		String callerFingerprint = (peer == null || peer.certificate() == null)
 				? null
 				: CertificateFingerprints.sha256Hex(peer.certificate());
-		// The break-glass token (field 8) is carried through: when present the CP
-		// consumes
-		// it atomically, raises the activation + alert, and evaluates the break-glass
-		// allow
-		// subject to the Lock. The AUTHENTICATED caller is the mTLS peer, never a
-		// field.
-		// node_name (field 9) is server-side authoritative when set: the CP resolves it
-		// via findByName and ignores node_id.
-		// credential_principals (field 10) is the outer-leg credential's login scope,
-		// applied by the CP as a deny-only reducer. The Gateway already refuses an
-		// out-of-scope login locally, so this can never be the only thing standing
-		// between a caller and an allow - carrying it is what puts the refusal in the
-		// decision log.
-		// identity_groups (field 2) is deliberately NOT read: group membership comes
-		// from the CP's own per-identity snapshot, so a Gateway cannot assert groups.
+		// Break-glass token (field 8): consumed atomically, raises the activation and
+		// alert, and the break-glass allow is still subject to the Lock. The caller is
+		// the mTLS peer, never a field.
+		// node_name (field 9) is authoritative when set: resolved by name, node_id
+		// ignored.
+		// credential_principals (field 10) is the outer-leg login scope, applied as a
+		// deny-only reducer. The Gateway already refuses an out-of-scope login, so it
+		// is never the only barrier; carrying it puts the refusal in the decision log.
+		// identity_groups (field 2) is deliberately not read: groups come from the
+		// Control Plane's own per-identity snapshot, so a Gateway cannot assert them.
 		AuthorizePurpose purpose = request.getPurpose();
 		if (purpose == AuthorizePurpose.AUTHORIZE_PURPOSE_PROXY_JUMP_HOP) {
 			authorizeHop(request, caller, callerFingerprint, traceParent, observer);
@@ -101,9 +94,9 @@ public class AuthorizationService extends AuthorizationGrpc.AuthorizationImplBas
 						blankToNull(request.getNodeName()), blankToNull(request.getRequestedPrincipal()),
 						blankToNull(request.getSourceIp()), parseUuid(request.getSessionId()),
 						blankToNull(request.getBreakglassToken()), request.getCredentialPrincipalsList())
-				// The auto-pin step (fields 11-12) runs once the decision is final and its
-				// transaction committed. It consumes the pin token whatever the decision,
-				// may pin on an ALLOW, and never changes or fails the decision it follows.
+				// The auto-pin step (fields 11-12) runs after the decision is final and
+				// committed. It consumes the pin token whatever the decision, may pin on an
+				// ALLOW, and never changes or fails the decision.
 				.flatMap(decided -> autoPins
 						.afterDecision(caller, request.getPinToken(), request.getPinPublicKeyFingerprint(),
 								request.getIdentity(), blankToNull(request.getSourceIp()), decided)
@@ -206,8 +199,8 @@ public class AuthorizationService extends AuthorizationGrpc.AuthorizationImplBas
 		NodeConnection.Builder builder = NodeConnection.newBuilder()
 				.setConnectorKind(connectorKind(info.connectorKind())).setNodeName(info.nodeName())
 				.setDialAddress(info.dialAddress()).setHostVerification(verification.build());
-		// HA owner fields ride only when a fresh presence owner exists (agent nodes);
-		// empty otherwise so the ingress Gateway fails closed to "node offline".
+		// Owner fields only when a fresh presence owner exists (agent nodes); empty
+		// otherwise so the ingress Gateway fails closed to "node offline".
 		if (info.hasOwner()) {
 			builder.setOwningGatewayId(info.owningGatewayId()).setOwningGatewayAddr(info.owningGatewayAddr())
 					.setOwnerNonce(info.ownerNonce()).setOwnerNonceId(info.ownerNonceId());

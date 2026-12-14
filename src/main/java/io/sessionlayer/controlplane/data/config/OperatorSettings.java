@@ -19,24 +19,20 @@ public record OperatorSettings(@Id UUID id, boolean singleton, String kekReferen
 		@CreatedDate Instant createdAt, @LastModifiedDate Instant updatedAt) {
 
 	/**
-	 * The cluster-default maximum session duration a fresh install starts with (8
-	 * h, FR-SESS-3): the hard deadline from session start.
+	 * Default maximum session duration (8 h, FR-SESS-3): a hard deadline from
+	 * session start.
 	 */
 	public static final int DEFAULT_MAX_SESSION_SECONDS = 28_800;
 
-	/** The cluster-default idle timeout a fresh install starts with (15 min). */
+	/** Default idle timeout (15 min). */
 	public static final int DEFAULT_IDLE_TIMEOUT_SECONDS = 900;
 
-	/**
-	 * The cluster-default cap on concurrent sessions per identity a fresh install
-	 * starts with, counted fleet-wide.
-	 */
+	/** Default cap on concurrent sessions per identity, counted fleet-wide. */
 	public static final int DEFAULT_MAX_CONCURRENT_SESSIONS = 10;
 
 	/**
-	 * Cold-start defaults (365d retention, governance WORM, local CA, and the
-	 * session limits above). Recording key deliberately unset until operator
-	 * provisioned; BeginRecording fails closed.
+	 * Recording key is deliberately unset until the operator provisions one;
+	 * BeginRecording fails closed.
 	 */
 	public static OperatorSettings defaults() {
 		return new OperatorSettings(Uuids.v7(), true, null, "local", 365, "governance", 120,

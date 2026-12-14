@@ -23,8 +23,8 @@ public class SessionLeaseAdminService {
 
 	public static final String ACTION_RELEASE = "session_lease.release";
 
-	// The reason reaches the audit stream, so bound it behind the contract's
-	// maxLength the way SessionManagementService bounds a terminate reason.
+	// The reason reaches the audit stream; bounded to the contract's maxLength, as
+	// SessionManagementService does for a terminate reason.
 	private static final int MAX_REASON_LENGTH = 4096;
 
 	private final SessionLeaseRepository leases;
@@ -60,10 +60,9 @@ public class SessionLeaseAdminService {
 	}
 
 	/**
-	 * Release exactly one lease. There is no bulk or by-identity form anywhere in
-	 * this service: the cap is a hard security limit, and releasing every lease for
-	 * an identity trades a bounded over-count for an under-count that lets the
-	 * identity exceed it for as long as its real sessions run.
+	 * Releases exactly one lease. There is deliberately no bulk or by-identity
+	 * form: the cap is a hard security limit, and releasing every lease for an
+	 * identity would let it exceed the cap for as long as its real sessions run.
 	 */
 	public Mono<SessionLease> release(UUID id, String actor, String reason) {
 		String trimmed = reason == null ? "" : reason.strip();
@@ -82,9 +81,9 @@ public class SessionLeaseAdminService {
 	}
 
 	/**
-	 * Whether the cap counts this lease right now - the exact predicate
-	 * {@code SessionLeaseRepository.countLiveByIdentity} applies, evaluated against
-	 * the same clock, so the flag can never disagree with enforcement.
+	 * Whether the cap counts this lease now: the same predicate as
+	 * {@code SessionLeaseRepository.countLiveByIdentity}, so the flag cannot
+	 * disagree with enforcement.
 	 */
 	public static boolean countsTowardCap(SessionLease lease, Instant now) {
 		return lease.releasedAt() == null && (lease.expiresAt() == null || lease.expiresAt().isAfter(now));

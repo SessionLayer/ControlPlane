@@ -9,14 +9,10 @@ import org.bouncycastle.asn1.ASN1Sequence;
 import org.bouncycastle.asn1.pkcs.PrivateKeyInfo;
 
 /**
- * Guards the one submission this endpoint most owes a clear answer to: an
- * operator pasting the PRIVATE half of the customer recording key.
- *
- * <p>
- * {@link CustomerPublicKeys#isValid} would already refuse it - a PKCS#8
- * {@code PrivateKeyInfo} is not an SPKI - but only as "not a valid public key",
- * which does not tell an operator that they have just put private key material
- * on the wire. These checks run first so the error can name it.
+ * Detects an operator pasting the PRIVATE half of the customer recording key.
+ * {@link CustomerPublicKeys#isValid} would refuse it only as "not a valid
+ * public key", which does not say that private key material was just put on the
+ * wire, so these checks run first and the error can name it.
  */
 public final class SubmittedRecordingKey {
 
@@ -63,13 +59,11 @@ public final class SubmittedRecordingKey {
 	}
 
 	/**
-	 * SEC1 {@code ECPrivateKey} is
-	 * {@code SEQUENCE { INTEGER 1, OCTET STRING, ... }} and is matched structurally
-	 * rather than by handing the sequence to a parser.
-	 * {@code ECPrivateKey.getInstance} accepts a well-formed SubjectPublicKeyInfo -
-	 * it reads the members positionally without checking their types - so using it
-	 * here refused every legitimate public key with the message reserved for the
-	 * one mistake this guard exists to name.
+	 * SEC1 {@code ECPrivateKey} ({@code SEQUENCE { INTEGER 1, OCTET STRING, ... }})
+	 * is matched structurally: {@code ECPrivateKey.getInstance} reads members
+	 * positionally without checking types and accepts a well-formed
+	 * SubjectPublicKeyInfo, which would refuse every legitimate public key with the
+	 * private-key message.
 	 */
 	private static boolean isSec1EcPrivateKey(ASN1Sequence sequence) {
 		return sequence.size() >= 2 && sequence.getObjectAt(0) instanceof ASN1Integer version

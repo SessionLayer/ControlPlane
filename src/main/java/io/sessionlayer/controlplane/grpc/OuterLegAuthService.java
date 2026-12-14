@@ -98,9 +98,10 @@ public class OuterLegAuthService extends OuterLegAuthGrpc.OuterLegAuthImplBase {
 	@Override
 	public void beginDeviceFlow(BeginDeviceFlowRequest request, StreamObserver<BeginDeviceFlowResponse> observer) {
 		String verificationUri = oidcProperties.verificationBaseUrl() + "/v1/auth/verify";
-		// connectionBinding is a reserved field no path reads: the real 1:1
-		// device_code<->connection binding is device_code secrecy (per-connection,
-		// hashed at rest, never logged). Minted for schema parity, not relied on.
+		// connectionBinding is a reserved field no path reads: the real binding is
+		// device_code secrecy (per-connection, hashed at rest, never logged). Minted
+		// for
+		// schema parity only.
 		String connectionBinding = Secrets.randomToken(32);
 		Mono<BeginDeviceFlowResponse> result = deviceFlowService
 				.begin(blankToNull(request.getSourceIp()), connectionBinding, request.getRequestedLogin(),
@@ -148,10 +149,9 @@ public class OuterLegAuthService extends OuterLegAuthGrpc.OuterLegAuthImplBase {
 		};
 		boolean approved = wire == DeviceFlowStatus.DEVICE_FLOW_STATUS_APPROVED && status.identity() != null
 				&& !status.identity().isBlank();
-		// Device-flow logins carry no cert/OTP principal reducer - RBAC alone decides
-		// the logins (principals empty). Groups are not persisted on the device_flow
-		// row, so they are empty here; group-based selectors for device-flow logins
-		// would require persisting the OIDC groups captured at the verification page.
+		// No principal reducer: RBAC alone decides the logins. Groups are not persisted
+		// on the device_flow row, so they are empty; group selectors for device-flow
+		// logins would need the OIDC groups saved at the verification page.
 		ResolvedIdentity identity = approved ? resolved(status.identity(), List.of(), List.of()) : unresolved();
 		return PollDeviceFlowResponse.newBuilder().setStatus(wire).setIdentity(identity);
 	}
@@ -159,12 +159,11 @@ public class OuterLegAuthService extends OuterLegAuthGrpc.OuterLegAuthImplBase {
 	@Override
 	public void resolveBreakglassKey(ResolveBreakglassKeyRequest request,
 			StreamObserver<ResolveBreakglassKeyResponse> observer) {
-		// FIDO2 proof-of-possession is proven UPSTREAM by the Gateway's SSH
-		// handshake, which reports the verified signature's flags in sk_flags; the
-		// CP maps the PUBLIC key blob to a credential and mints only when those
-		// flags assert user presence and verification. The AUTHENTICATED caller is
-		// the mTLS peer (AuthInterceptor), never a field; the minted token binds to
-		// it so a break-glass Authorize can only come from this GW.
+		// FIDO2 proof-of-possession is proven upstream by the Gateway's SSH handshake,
+		// which reports the verified signature's flags in sk_flags; the token is minted
+		// only when they assert user presence and verification. The caller is the mTLS
+		// peer, never a field, and the token binds to it so a break-glass Authorize can
+		// only come from this Gateway.
 		UUID caller = callerGatewayId();
 		Integer skFlags = request.hasSkFlags() ? request.getSkFlags() : null;
 		Mono<ResolveBreakglassKeyResponse> result = breakglassResolution

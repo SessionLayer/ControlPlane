@@ -83,10 +83,10 @@ public class WormObjectStore implements RecordingStore {
 		this.presigner = presignerBuilder.build();
 	}
 
-	// Eagerly create the bucket at startup so the request path never does bucket
-	// I/O
-	// inside a DB transaction. Best-effort: if the store is down at boot, the guard
-	// stays unset and the first upload re-ensures (fail-closed, not fail-boot).
+	// Creates the bucket at startup so the request path never does bucket I/O
+	// inside
+	// a DB transaction. Best-effort: if the store is down at boot, the first upload
+	// re-ensures (fail-closed, not fail-boot).
 	@EventListener(ApplicationReadyEvent.class)
 	void warmUp() {
 		ensureReady().subscribe(ignored -> {
@@ -115,11 +115,11 @@ public class WormObjectStore implements RecordingStore {
 		if ("compliance".equals(wormMode)) {
 			return Mono.error(new UnsupportedOperationException("compliance-mode recordings are un-deletable"));
 		}
-		// Object-lock ⇒ VERSIONED bucket: a key-only delete just writes a delete marker
-		// and the governance-locked VERSION survives (GetObjectVersion still returns
-		// the data) - GDPR erasure would be illusory + storage never reclaimed. Real
-		// erasure removes EVERY version + delete marker of the key, bypassing
-		// governance retention (the caller's credential carries
+		// Object lock means a versioned bucket: a key-only delete writes a delete
+		// marker
+		// and the governance-locked version survives, so erasure would be illusory and
+		// storage never reclaimed. Real erasure removes every version and delete marker
+		// of the key, bypassing governance retention (the credential carries
 		// s3:BypassGovernanceRetention).
 		return Mono.<Void>fromRunnable(() -> deleteAllVersionsBlocking(objectKey))
 				.subscribeOn(Schedulers.boundedElastic());
@@ -156,12 +156,14 @@ public class WormObjectStore implements RecordingStore {
 				.subscribeOn(Schedulers.boundedElastic());
 	}
 
-	// An S3 legal hold is per object VERSION and independent of the retention mode:
+	// An S3 legal hold is per object version and independent of the retention mode:
 	// a held version refuses deletion even with s3:BypassGovernanceRetention, which
-	// is the credential this Control Plane's own erase path carries. The pinned
-	// (finalized) version is the one replay and export serve, so it is the one
-	// held. Before finalize there is no pinned version yet, so every stored version
-	// of the exact key is held instead; finalize then holds the version it pins.
+	// this Control Plane's own erase path carries. The pinned (finalized) version
+	// is
+	// the one replay and export serve, so it is the one held. Before finalize there
+	// is none, so every stored version of the exact key is held; finalize then
+	// holds
+	// the version it pins.
 	private void setLegalHoldBlocking(String objectKey, String objectVersionId, boolean held) {
 		String bucket = properties.getBucket();
 		ObjectLockLegalHold status = ObjectLockLegalHold.builder()
@@ -196,20 +198,20 @@ public class WormObjectStore implements RecordingStore {
 		PutObjectPresignRequest presignRequest = PutObjectPresignRequest.builder()
 				.signatureDuration(properties.getCredentialTtl()).putObjectRequest(put).build();
 		PresignedPutObjectRequest presigned = presigner.presignPutObject(presignRequest);
-		// The signed headers are part of the signature - the Gateway MUST replay them
-		// verbatim (they include x-amz-object-lock-* + host), so a value change breaks
-		// the signature and the store refuses the PUT (the lock cannot be stripped).
+		// The signed headers (x-amz-object-lock-*, host) are part of the signature and
+		// the Gateway must replay them verbatim: a changed value breaks it and the
+		// store
+		// refuses the PUT, so the lock cannot be stripped.
 		return new PresignedAccess(presigned.url().toString(), presigned.httpRequest().method().name(),
 				signedHeaders(presigned.signedHeaders()), presigned.expiration().getEpochSecond());
 	}
 
-	// A read-only presigned GET for admin replay/export. No object-lock headers (a
-	// GET does not mutate); the object remains customer-key encrypted end to end.
+	// Read-only presigned GET for admin replay/export; the object stays
+	// customer-key encrypted end to end.
 	private PresignedAccess presignDownloadBlocking(String objectKey, String objectVersionId, Duration ttl) {
-		// Pin the finalized version: Object Lock protects an object VERSION, not the
-		// key from a new PUT, so an unversioned GET would serve a later shadow
-		// version. A stored version id makes replay/export serve exactly the finalized
-		// bytes; null (an N-1 recording) falls back to current.
+		// Pin the finalized version: Object Lock protects a version, not the key from a
+		// new PUT, so an unversioned GET could serve a later shadow version. Null (an
+		// N-1 recording) falls back to current.
 		GetObjectRequest.Builder getBuilder = GetObjectRequest.builder().bucket(properties.getBucket()).key(objectKey);
 		if (objectVersionId != null && !objectVersionId.isBlank()) {
 			getBuilder.versionId(objectVersionId);
@@ -227,10 +229,8 @@ public class WormObjectStore implements RecordingStore {
 				.collect(Collectors.toMap(Map.Entry::getKey, entry -> String.join(",", entry.getValue())));
 	}
 
-	// Create-if-absent WITH object-lock enabled (which also turns on versioning).
-	// An
-	// existing bucket is assumed correctly configured (created by us or the
-	// operator).
+	// Create-if-absent with object lock enabled (which also turns on versioning).
+	// An existing bucket is verified by verifyObjectLockEnabled.
 	private void ensureBucketBlocking() {
 		if (bucketEnsured.get()) {
 			return;
@@ -238,10 +238,8 @@ public class WormObjectStore implements RecordingStore {
 		String bucket = properties.getBucket();
 		try {
 			s3.headBucket(HeadBucketRequest.builder().bucket(bucket).build());
-			// A pre-existing operator bucket without object-lock would silently drop WORM
-			// immutability (a compliance PUT still fails per-object, but the misconfig
-			// should surface at STARTUP, not once per recording at run time). Verify it,
-			// fail fast on a definitive miss.
+			// A pre-existing bucket without object lock would silently drop WORM
+			// immutability; surface that at startup, not once per recording.
 			verifyObjectLockEnabled(bucket);
 		} catch (NoSuchBucketException absent) {
 			createBucket(bucket);
@@ -261,10 +259,10 @@ public class WormObjectStore implements RecordingStore {
 			enabled = s3.getObjectLockConfiguration(GetObjectLockConfigurationRequest.builder().bucket(bucket).build())
 					.objectLockConfiguration().objectLockEnabled();
 		} catch (S3Exception e) {
-			// A missing object-lock configuration is a DEFINITIVE "not immutable" → fail
+			// A missing object-lock configuration is a definitive "not immutable": fail
 			// fast. Any other failure (a read-permission gap, a store that can't answer)
-			// warns loudly but proceeds; the per-upload lock header is still the hard
-			// fail-closed control, so we never weaken it by refusing to start.
+			// warns and proceeds; the per-upload lock header is still the hard fail-closed
+			// control.
 			String code = e.awsErrorDetails() != null ? e.awsErrorDetails().errorCode() : "";
 			if ("ObjectLockConfigurationNotFoundError".equals(code)) {
 				throw notImmutable(bucket, e);

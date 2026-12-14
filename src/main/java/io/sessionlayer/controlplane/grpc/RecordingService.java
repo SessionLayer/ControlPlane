@@ -46,8 +46,8 @@ public class RecordingService extends RecordingGrpc.RecordingImplBase {
 	public void beginRecording(BeginRecordingRequest request, StreamObserver<BeginRecordingResponse> observer) {
 		MtlsPeer peer = MtlsContext.peer();
 		UUID caller = peer == null ? null : peer.gatewayId();
-		// The advisory context is parsed in a deferred callable so a set-but-malformed
-		// UUID surfaces reactively as one generic fail-closed error.
+		// Parsed in a deferred callable so a set-but-malformed UUID surfaces reactively
+		// as one generic fail-closed error.
 		Mono<BeginRecordingResponse> result = Mono.fromCallable(() -> toContext(request))
 				.flatMap(context -> registration.beginRecording(caller, request.getRecordingToken(), context))
 				.map(RecordingService::toResponse);

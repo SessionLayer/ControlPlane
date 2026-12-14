@@ -99,11 +99,10 @@ public class SessionLimitPolicyConfigService {
 		}
 	}
 
-	// Stricter than the dp_rule surface on purpose: a selector shape the
-	// evaluator quietly ignores (non-array/empty identities/groups, no all:true)
-	// would select NO ONE - a silently-dead limit policy, and no dead config is
-	// allowed. The evaluator-parse check still runs first so the accepted shapes
-	// are exactly the ones Authorize resolves.
+	// Stricter than dp_rule on purpose: a shape the evaluator quietly ignores
+	// (non-array or empty identities/groups, no all:true) selects no one, a
+	// silently dead limit policy. The evaluator-parse check runs first so accepted
+	// shapes are exactly what Authorize resolves.
 	private static void validateSelector(JsonNode selector) {
 		if (selector == null || !selector.isObject()) {
 			throw ApiProblemException.validation("identitySelector must be a JSON object");

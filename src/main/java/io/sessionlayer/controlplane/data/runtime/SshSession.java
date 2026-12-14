@@ -40,13 +40,12 @@ public record SshSession(@Id UUID id, String identity, UUID nodeId, String nodeN
 	}
 
 	/**
-	 * A mid-session re-Authorize re-decides the SAME session_id - this refreshes
-	 * the decision snapshot in place (an UPDATE, since {@code version} and
-	 * {@code id} are preserved) rather than colliding with the original INSERT.
-	 * {@code startedAt}/{@code endedAt}/{@code endReason} are the connection's own
-	 * lifecycle, not the decision's, so they carry over unchanged - and so does
-	 * {@code sessionDeadline}, which is anchored at the first allow and never
-	 * moves.
+	 * A mid-session re-Authorize re-decides the SAME session_id: this refreshes the
+	 * decision snapshot in place (an UPDATE, since {@code version} and {@code id}
+	 * are kept) rather than colliding with the original INSERT.
+	 * {@code startedAt}/{@code endedAt}/{@code endReason} are the connection's
+	 * lifecycle and carry over, as does {@code sessionDeadline}, which is anchored
+	 * at the first allow and never moves.
 	 */
 	public SshSession reauthorized(String identity, UUID nodeId, String nodeName, String principal, UUID gatewayId,
 			String gatewayName, String accessModel, List<String> capabilities, UUID matchedRuleId,

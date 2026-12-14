@@ -63,9 +63,8 @@ final class GrpcErrors {
 			return Status.UNAVAILABLE.withDescription("certificate authority unavailable").asRuntimeException();
 		}
 		if (error instanceof CaSigningFailedException failed && failed.retryable()) {
-			// The key service is sealed, unreachable, timing out or failing TLS: an
-			// outage, so UNAVAILABLE, which a Gateway fails over and retries on - the
-			// same answer as an absent signer.
+			// Key service sealed, unreachable, timing out or failing TLS: an outage, so
+			// UNAVAILABLE (a Gateway fails over and retries), as for an absent signer.
 			LOG.warn("gRPC {} refused - CA backend unavailable: {}", operation, error.getMessage());
 			return Status.UNAVAILABLE.withDescription("certificate authority unavailable").asRuntimeException();
 		}
@@ -83,9 +82,8 @@ final class GrpcErrors {
 			return Status.DEADLINE_EXCEEDED.withDescription("request deadline exceeded").asRuntimeException();
 		}
 		if (DatabaseTimeouts.isTimeout(error)) {
-			// Postgres ended a statement at sessionlayer.database.statement-timeout or
-			// lock-timeout: the same answer as the server deadline, only sooner, and
-			// the connection is already free again.
+			// Postgres ended a statement at statement-timeout or lock-timeout: the same
+			// answer as the server deadline, only sooner, and the connection is free again.
 			LOG.warn("gRPC {} exceeded a database timeout: {}", operation, error.getMessage());
 			return Status.DEADLINE_EXCEEDED.withDescription("request deadline exceeded").asRuntimeException();
 		}

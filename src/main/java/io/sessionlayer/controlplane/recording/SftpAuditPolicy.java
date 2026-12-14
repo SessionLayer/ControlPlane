@@ -26,7 +26,7 @@ public final class SftpAuditPolicy {
 
 	/**
 	 * Every operation {@link #normalize} can produce: the closed {@code sftp.*}
-	 * family of the audit action catalog.
+	 * audit family.
 	 */
 	public static Set<String> operations() {
 		Set<String> all = new TreeSet<>(OPERATIONS);

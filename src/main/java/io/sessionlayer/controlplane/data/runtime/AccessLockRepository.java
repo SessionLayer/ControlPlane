@@ -13,8 +13,7 @@ public interface AccessLockRepository extends ReactiveCrudRepository<AccessLock,
 	Flux<AccessLock> findByMode(String mode);
 
 	/**
-	 * Every lock that never expires or had not yet expired at {@code cutoff}: the
-	 * exact complement of {@link #deleteExpiredBefore(Instant)} for the same
+	 * The exact complement of {@link #deleteExpiredBefore(Instant)} for the same
 	 * cutoff.
 	 */
 	@Query("SELECT * FROM runtime.access_lock WHERE expires_at IS NULL OR expires_at >= :cutoff")

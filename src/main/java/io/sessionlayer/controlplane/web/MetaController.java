@@ -23,11 +23,9 @@ public class MetaController implements MetaApi {
 
 	@Override
 	public Mono<ResponseEntity<HealthStatus>> getHealth(final ServerWebExchange exchange) {
-		// Liveness: if this handler runs, the process is serving requests. The detailed
-		// readiness
-		// check (DB reachability via R2DBC) lives behind /actuator/health, which also
-		// must not leak
-		// identity/node/policy detail (management.endpoint.health.show-details=never).
+		// Liveness only. Readiness (DB reachability) lives behind /actuator/health,
+		// which must not leak identity/node/policy detail
+		// (management.endpoint.health.show-details=never).
 		return Mono.just(ResponseEntity.ok(new HealthStatus(HealthStatus.StatusEnum.PASS)));
 	}
 

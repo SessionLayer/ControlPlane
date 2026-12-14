@@ -3,11 +3,6 @@ package io.sessionlayer.controlplane.data;
 import org.springframework.boot.diagnostics.AbstractFailureAnalyzer;
 import org.springframework.boot.diagnostics.FailureAnalysis;
 
-/**
- * Prints the newer-schema refusal as Spring Boot's APPLICATION FAILED TO START
- * block: one ERROR event, with no stack trace, that names both versions and the
- * way back.
- */
 public class NewerSchemaFailureAnalyzer extends AbstractFailureAnalyzer<NewerSchemaException> {
 
 	@Override

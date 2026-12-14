@@ -10,8 +10,8 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 /**
- * Platform-RBAC gate for management controllers (no existence/permission
- * disclosure).
+ * Platform-RBAC gate for management controllers; discloses neither existence
+ * nor permission.
  */
 @Component
 public class PlatformAccess {

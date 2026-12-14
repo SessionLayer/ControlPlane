@@ -20,8 +20,8 @@ public class RecordingRetentionJob {
 		this.retention = retention;
 	}
 
-	// Fire-and-forget: NEVER block; a retention failure must not abort startup
-	// (would crash-loop CP and take auth down).
+	// Never block: a retention failure must not abort startup (would crash-loop the
+	// Control Plane and take auth down).
 	@EventListener(ApplicationReadyEvent.class)
 	public void pruneOnStartup() {
 		retention.prune("startup").subscribe(done -> {

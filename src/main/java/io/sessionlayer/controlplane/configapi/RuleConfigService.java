@@ -88,23 +88,20 @@ public class RuleConfigService {
 	}
 
 	/**
-	 * An allow's grant has a lifetime and must carry one; a deny grants nothing, so
-	 * it has none to bound and may omit it. A value sent on a deny is STORED as
-	 * given rather than nulled: "ignored" describes what the evaluator does with it
-	 * - {@code DenyOverridesPolicyEngine} reads a TTL only from allows - and
-	 * rewriting a caller's field on their behalf would change what a published
-	 * endpoint echoes, and silently drop the value on the next update of any deny
-	 * rule that already carries one.
+	 * An allow must carry a TTL; a deny grants nothing and may omit it. A value
+	 * sent on a deny is stored as given, not nulled: the evaluator ignores it
+	 * ({@code DenyOverridesPolicyEngine} reads a TTL only from allows), but
+	 * rewriting a caller's field would change what the endpoint echoes and silently
+	 * drop the value on the next update of a deny that carries one.
 	 */
 	private static void validate(Integer ttlSeconds, String effect, List<String> principals, JsonNode identitySelector,
 			JsonNode nodeLabelSelector, JsonNode sourceIpCondition) {
 		if (EFFECT_ALLOW.equals(effect) && ttlSeconds == null) {
 			throw ApiProblemException.validation("ttlSeconds is required when effect is 'allow'");
 		}
-		// Positivity is checked whenever a value is PRESENT, whatever the effect: the
-		// column's CHECK (ttl_seconds > 0) still applies to a deny that carries one,
-		// and reaching it would surface as an unmapped integrity failure rather than
-		// as this 422.
+		// Checked whenever present, whatever the effect: the column CHECK
+		// (ttl_seconds > 0) also applies to a deny, and hitting it would surface as an
+		// unmapped integrity failure instead of this 422.
 		if (ttlSeconds != null && ttlSeconds <= 0) {
 			throw ApiProblemException.validation("ttlSeconds must be > 0");
 		}

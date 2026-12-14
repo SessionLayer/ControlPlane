@@ -20,24 +20,20 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
- * Marks {@code failed} the recordings that no Gateway can finalize any more. A
- * recording leaves {@code recording} only through FinalizeRecording, which the
- * Gateway sends once the session ends and its upload is done. If the Gateway
- * crashed, or sealing failed after BeginRecording, that never comes and the row
- * would claim a capture in progress forever.
+ * Marks {@code failed} the recordings no Gateway can finalize any more: a
+ * recording leaves {@code recording} only through FinalizeRecording, which
+ * never comes if the Gateway crashed or sealing failed after BeginRecording.
  *
  * <p>
  * A recording is reaped once it is older than {@code stale-after} and its
- * session shows no sign of life for that long: the session ended more than
- * {@code stale-after} ago, or it never ended and holds no lease that was live
- * within {@code stale-after} (the Gateway extends a live session's lease ahead
- * of expiry, so a lease it stopped extending marks a lost Gateway). A session
- * that never held a lease - break-glass, which is always time-boxed - counts as
+ * session shows no sign of life for that long: it ended that long ago, or never
+ * ended and holds no lease live within that window (the Gateway extends a live
+ * session's lease ahead of expiry, so a lapsed one marks a lost Gateway). A
+ * session that never held a lease (break-glass, always time-boxed) counts as
  * live until {@code stale-after} past its grant expiry. Each reaped recording
  * gets a {@code recording.reap} audit row in the same transaction. The claim is
- * one conditional UPDATE, so a Gateway that finalizes at the same moment either
- * wins (the row is no longer {@code recording}) or is refused as already
- * finalized; and concurrent replicas skip each other's rows.
+ * one conditional UPDATE, so a concurrent finalize either wins or is refused as
+ * already finalized, and replicas skip each other's rows.
  */
 @Component
 @ConditionalOnProperty(value = "sessionlayer.recording.reaper.enabled", havingValue = "true", matchIfMissing = true)
@@ -106,7 +102,6 @@ public class StuckRecordingReaper {
 		}
 	}
 
-	/** Reaps one batch as of {@code now}; emits how many recordings it failed. */
 	Mono<Long> reap(Instant now) {
 		Instant cutoff = now.minus(staleAfter);
 		Mono<Long> batch = db.sql(REAP).bind("cutoff", cutoff).bind("limit", MAX_BATCH)

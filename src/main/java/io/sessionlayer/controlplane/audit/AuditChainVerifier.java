@@ -8,25 +8,23 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * Verifies the audit_event hash chain: record_hash = SHA-256(prev_hash ||
- * canonical(event)), recomputed from each row's content, in seq order. Every
- * row is walked and none is skipped: a row without a hash is a failure, and so
- * is a row whose occurred_at is earlier than the row before it, because the
- * Control Plane never writes one (it stamps every append no earlier than the
- * head).
+ * canonical(event)), recomputed per row in seq order. No row is skipped: a row
+ * without a hash fails, and so does one whose occurred_at is earlier than its
+ * predecessor's, which the Control Plane never writes (it stamps every append
+ * no earlier than the head).
  *
  * <p>
- * Where a walk starts is checked too. From the oldest retained row
- * ({@link #fromOldest}), that row must be the boundary the newest
- * {@value #PRUNE_ACTION} row recorded when retention dropped the partitions
- * before it, or, if nothing was ever pruned, the first row ever written. From a
- * checkpoint ({@link Walk#Walk(long, String)}), the row must have the recorded
- * seq and record_hash.
+ * The start is checked too. From the oldest retained row ({@link #fromOldest}),
+ * it must be the boundary the newest {@value #PRUNE_ACTION} row recorded, or
+ * the first row ever written if nothing was pruned. From a checkpoint
+ * ({@link Walk#Walk(long, String)}), it must have the recorded seq and
+ * record_hash.
  *
  * <p>
- * What it cannot prove: that the newest rows were not dropped (a truncated tail
+ * It cannot prove that the newest rows were not dropped (a truncated tail
  * verifies), or anything against a party able to append or rewrite rows that
- * chain correctly. The hash is not keyed, so the runtime database credential is
- * enough to append; the off-box forward and checkpoints kept where the platform
+ * chain correctly: the hash is not keyed, so the runtime database credential is
+ * enough to append. The off-box forward and checkpoints kept where the platform
  * cannot write cover those.
  */
 public final class AuditChainVerifier {
@@ -41,39 +39,18 @@ public final class AuditChainVerifier {
 	private AuditChainVerifier() {
 	}
 
-	/** Why a walk stopped. The wire name is the API's {@code reason}. */
+	/** The wire name is the API's {@code reason}. */
 	public enum Reason {
-		/** The row's content does not recompute to its record_hash. */
-		RECORD_HASH_MISMATCH,
-		/** The row's prev_hash is not the previous row's record_hash. */
-		PREV_HASH_MISMATCH,
-		/** The row's occurred_at is earlier than the previous row's. */
-		OCCURRED_AT_DECREASING, SEQ_NOT_INCREASING,
-		/** The row has no prev_hash or no record_hash. */
-		UNCHAINED_ROW,
-		/** The checkpoint row does not recompute to the recorded hash. */
-		CHECKPOINT_MISMATCH,
-		/** No row has the checkpoint's seq. */
-		CHECKPOINT_NOT_FOUND,
-		/**
-		 * The oldest retained row is not the newest prune's boundary, or, with no
-		 * prune, not the first row ever written.
-		 */
-		PRUNE_BOUNDARY_MISMATCH;
+		RECORD_HASH_MISMATCH, PREV_HASH_MISMATCH, OCCURRED_AT_DECREASING, SEQ_NOT_INCREASING, UNCHAINED_ROW, CHECKPOINT_MISMATCH, CHECKPOINT_NOT_FOUND, PRUNE_BOUNDARY_MISMATCH;
 
 		public String wireName() {
 			return name().toLowerCase(Locale.ROOT);
 		}
 	}
 
-	/** How the start of a walk was checked. The wire name is the API's. */
+	/** How the start of a walk was checked; the wire name is the API's. */
 	public enum Anchor {
-		/** The first row walked is the first row ever written. */
-		GENESIS,
-		/** The first row walked is the boundary the newest prune recorded. */
-		PRUNE_BOUNDARY,
-		/** The first row walked matched a given seq and record_hash. */
-		CHECKPOINT,
+		GENESIS, PRUNE_BOUNDARY, CHECKPOINT,
 		/** The first row's prev_hash was taken as given. */
 		NONE;
 
@@ -82,11 +59,7 @@ public final class AuditChainVerifier {
 		}
 	}
 
-	/**
-	 * The outcome of a walk: how its start was checked; the first failure, if any,
-	 * and the row it stopped at; how many rows verified; the first row walked; and
-	 * the head, the last row that verified.
-	 */
+	/** {@code head} is the last row that verified. */
 	public record Result(Anchor anchor, Reason reason, String failure, AuditEvent failedAt, long rows, AuditEvent first,
 			AuditEvent head) {
 
@@ -100,10 +73,6 @@ public final class AuditChainVerifier {
 		return walk(new Walk(), chainInSeqOrder);
 	}
 
-	/**
-	 * Walks the chain from its oldest retained row, which must be
-	 * {@code newestPrune}'s boundary, or the genesis row when nothing was pruned.
-	 */
 	public static Result verifyFromOldest(List<AuditEvent> chainInSeqOrder, AuditEvent newestPrune) {
 		return walk(fromOldest(newestPrune), chainInSeqOrder);
 	}
@@ -122,9 +91,9 @@ public final class AuditChainVerifier {
 	}
 
 	/**
-	 * A walk fed one row at a time in seq order, so a whole table can be verified
-	 * as a stream in constant memory. {@link #accept} returns false from the first
-	 * failure on. Not thread-safe: one walk, one subscriber.
+	 * Fed one row at a time in seq order, so a table verifies as a stream in
+	 * constant memory. {@link #accept} returns false from the first failure on. Not
+	 * thread-safe: one walk, one subscriber.
 	 */
 	public static final class Walk {
 
@@ -132,7 +101,7 @@ public final class AuditChainVerifier {
 		private final Long expectedSeq;
 		private final String expectedPrevHash;
 		private final String expectedRecordHash;
-		/** From the oldest row, with a prune that left no older row: that prune. */
+		/** For a walk from the oldest row: the prune that left no older row. */
 		private final AuditEvent expectedFirst;
 		private final boolean anchoredOnOldest;
 		private String expectedPrev;
@@ -145,15 +114,10 @@ public final class AuditChainVerifier {
 		private String failure;
 		private AuditEvent failedAt;
 
-		/** A walk that takes the first row's prev_hash as given. */
 		public Walk() {
 			this(Anchor.NONE, null, null, null, null, false);
 		}
 
-		/**
-		 * A walk anchored at a checkpoint: the first row must have seq
-		 * {@code checkpointSeq} and recompute to {@code checkpointHash}.
-		 */
 		public Walk(long checkpointSeq, String checkpointHash) {
 			this(Anchor.CHECKPOINT, checkpointSeq, null, checkpointHash, null, false);
 		}
@@ -239,7 +203,7 @@ public final class AuditChainVerifier {
 							"no row has the checkpoint's seq " + expectedSeq, null, 0, null, null);
 				}
 				if (anchor == Anchor.PRUNE_BOUNDARY) {
-					// The prune row itself is in the chain, so the chain cannot be empty.
+					// The prune row is itself in the chain, so it cannot be empty.
 					return new Result(anchor, Reason.PRUNE_BOUNDARY_MISMATCH, "the chain is empty", null, 0, null,
 							null);
 				}

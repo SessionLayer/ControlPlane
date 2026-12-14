@@ -12,10 +12,9 @@ import org.springframework.data.relational.core.mapping.Table;
 import tools.jackson.databind.JsonNode;
 
 /**
- * Unified audit stream (SSH + web/admin). Append-only (DB trigger rejects
- * UPDATE/DELETE). FK-free (correlation by id). Hash chain via
- * prevHash/recordHash. No updatedAt. seq is DB-assigned monotonic order
- * (ReadOnly, assigned by Postgres).
+ * Unified audit stream (SSH + web/admin). Append-only (a DB trigger rejects
+ * UPDATE/DELETE), FK-free (correlation by id), hash-chained via
+ * prevHash/recordHash. {@code seq} is assigned by Postgres.
  */
 @Table(schema = "runtime", name = "audit_event")
 public record AuditEvent(@Id UUID id, Instant occurredAt, String actor, String subject, String action, String outcome,
@@ -41,10 +40,9 @@ public record AuditEvent(@Id UUID id, Instant occurredAt, String actor, String s
 	}
 
 	/**
-	 * Drop the tamper-evidence columns for a scope-filtered read. A sequence number
-	 * over a filtered view discloses the existence and count of the events that
-	 * were filtered out, and a linkage walk over a filtered view proves nothing
-	 * about the rows it never saw.
+	 * Drops the tamper-evidence columns for a scope-filtered read: seq over a
+	 * filtered view discloses how many events were filtered out, and a linkage walk
+	 * over it proves nothing about the rows it never saw.
 	 */
 	public AuditEvent withoutChain() {
 		return new AuditEvent(id, occurredAt, actor, subject, action, outcome, correlationId, sessionId, nodeId,

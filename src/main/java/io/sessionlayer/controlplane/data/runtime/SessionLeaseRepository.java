@@ -24,13 +24,10 @@ public interface SessionLeaseRepository extends ReactiveCrudRepository<SessionLe
 			+ "WHERE session_id = :sessionId AND released_at IS NULL")
 	Mono<Integer> extendBySessionId(UUID sessionId, Instant expiresAt);
 
-	// Unlike extendBySessionId's GREATEST (a keep-alive floor), a re-Authorize is a
-	// fresh decision and its grant_expiry is authoritative in either direction -
-	// SET,
-	// not GREATEST. Zero rows updated means no live lease exists for the session
-	// (first Authorize, or a self-heal after a reaped one); the caller then
-	// acquires
-	// one through the normal cap-gated path.
+	// SET, not extendBySessionId's GREATEST: a re-Authorize is a fresh decision, so
+	// its grant_expiry is authoritative in either direction. Zero rows updated
+	// means no live lease exists (first Authorize, or a self-heal after a reap);
+	// the caller then acquires one through the normal cap-gated path.
 	@Modifying
 	@Query("UPDATE runtime.session_lease SET expires_at = :expiresAt "
 			+ "WHERE session_id = :sessionId AND released_at IS NULL")
@@ -41,9 +38,8 @@ public interface SessionLeaseRepository extends ReactiveCrudRepository<SessionLe
 	Mono<Long> countLive(Instant now);
 
 	/**
-	 * Operator release of ONE identified lease. Guarded on released_at IS NULL, so
-	 * it is idempotent and cannot corrupt the count against the reaper or an
-	 * extend: whichever statement takes the row lock first stamps it and the other
+	 * Operator release of ONE lease. Guarded on released_at IS NULL, so against the
+	 * reaper or an extend whichever takes the row lock first wins and the other
 	 * updates nothing. The cap counts unreleased rows rather than decrementing a
 	 * counter, so a release is at worst a no-op, never a double-decrement.
 	 */

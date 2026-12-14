@@ -3,10 +3,6 @@ package io.sessionlayer.controlplane.data;
 import org.springframework.boot.diagnostics.AbstractFailureAnalyzer;
 import org.springframework.boot.diagnostics.FailureAnalysis;
 
-/**
- * Prints the dev-password refusal as Spring Boot's APPLICATION FAILED TO START
- * block, naming the environment variables an operator actually sets.
- */
 public class InsecureDatabasePasswordFailureAnalyzer
 		extends
 			AbstractFailureAnalyzer<InsecureDatabasePasswordException> {

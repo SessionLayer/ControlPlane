@@ -88,8 +88,7 @@ public class ServiceAccountController implements ServiceAccountsApi {
 		return resource;
 	}
 
-	// null (absent) is resolved by the service: default on create, preserve on
-	// update.
+	// Null is resolved by the service: default on create, preserve on update.
 	private static String authMethod(ServiceAccountAuthMethod authMethod) {
 		return authMethod == null ? null : authMethod.getValue();
 	}

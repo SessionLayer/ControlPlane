@@ -76,8 +76,8 @@ public final class AuthInterceptor implements ServerInterceptor {
 			return MtlsPeer.NONE;
 		}
 		try {
-			// Independent re-validation against the internal CA trust anchor (not relying
-			// solely on the TLS toggle): path build + validity + basic constraints.
+			// Re-validated against the internal CA anchor independently of the TLS toggle:
+			// path build, validity, basic constraints.
 			trustManager.checkClientTrusted(chain, chain[0].getPublicKey().getAlgorithm());
 		} catch (Exception invalidChain) {
 			LOG.debug("client certificate chain rejected on re-validation: {}", invalidChain.toString());

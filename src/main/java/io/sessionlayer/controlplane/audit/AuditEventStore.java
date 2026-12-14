@@ -19,18 +19,18 @@ public interface AuditEventStore {
 	Mono<Void> record(AuditRecord record);
 
 	/**
-	 * Append the records as one contiguous run of the chain, in list order: the
-	 * same rows and links that one {@link #record(AuditRecord)} per element would
-	 * write, for a caller that writes thousands at once (a FinalizeRecording's
-	 * audit lists). An implementation may do it in far fewer round trips.
+	 * One contiguous run of the chain in list order, the same rows and links as one
+	 * {@link #record(AuditRecord)} per element, for callers writing thousands at
+	 * once (a FinalizeRecording's audit lists). An implementation may use far fewer
+	 * round trips.
 	 */
 	default Mono<Void> recordAll(List<AuditRecord> records) {
 		return Flux.fromIterable(records).concatMap(this::record).then();
 	}
 
 	/**
-	 * Append a config-change event capturing before/after state. The two objects
-	 * MUST be secret-free (config exposes references, never key material).
+	 * {@code before} and {@code after} MUST be secret-free (config exposes
+	 * references, never key material).
 	 */
 	Mono<Void> recordChange(String actor, String subject, String action, Map<String, String> detail, Object before,
 			Object after);
@@ -40,38 +40,33 @@ public interface AuditEventStore {
 	Mono<AuditEvent> findById(UUID id);
 
 	/**
-	 * Walks the whole retained chain from its oldest row, recomputing every hash.
-	 * The oldest row must be the newest prune's boundary, or the genesis row.
-	 *
-	 * <p>
-	 * For tests only: it reads the whole chain in one statement, under no deadline
-	 * of its own. What the API serves is the paged walk,
-	 * {@link #verifyChain(Long, String, int)}.
+	 * The oldest row must be the newest prune's boundary, or the genesis row. For
+	 * tests only: it reads the whole chain in one statement under no deadline of
+	 * its own; the API serves {@link #verifyChain(Long, String, int)}.
 	 */
 	Mono<AuditChainVerifier.Result> verifyChain();
 
 	/**
-	 * One page of a walk: from the oldest retained row (anchored as
-	 * {@link #verifyChain()} is) when {@code fromSeq} is null; else from the first
-	 * row at or after {@code fromSeq}, which must have exactly that seq and
-	 * recompute to {@code checkpointHash} when one is given. At most
-	 * {@code maxRows} rows, and fewer when the page runs short of time: it then
-	 * stops where it has got to, not {@link ChainPage#complete() complete}, and its
-	 * result's head is the anchor of the next page.
+	 * Starts at the oldest retained row (anchored as {@link #verifyChain()} is)
+	 * when {@code fromSeq} is null; else at the first row at or after
+	 * {@code fromSeq}, which must have exactly that seq and, when given, recompute
+	 * to {@code checkpointHash}. At most {@code maxRows} rows, fewer when the page
+	 * runs short of time: it then stops where it got to, not
+	 * {@link ChainPage#complete() complete}, and the result's head anchors the next
+	 * page.
 	 */
 	Mono<ChainPage> verifyChain(Long fromSeq, String checkpointHash, int maxRows);
 
 	/**
-	 * A page of a walk, and whether it verified through to the newest row of the
-	 * chain as read.
+	 * {@code complete}: verified through to the newest row of the chain as read.
 	 */
 	record ChainPage(AuditChainVerifier.Result result, boolean complete) {
 	}
 
 	/**
-	 * Full dimension set. Producer must validate sourceIp (valid IP/CIDR literal)
-	 * and capabilities (raw vocab) - bad values violate column CHECK and roll back
-	 * the enclosing transaction.
+	 * The producer must validate sourceIp (IP/CIDR literal) and capabilities (raw
+	 * vocab): bad values violate a column CHECK and roll back the enclosing
+	 * transaction.
 	 */
 	record AuditRecord(String actor, String subject, String action, String outcome, UUID sessionId, UUID nodeId,
 			Map<String, String> detail, String sourceIp, String accessModel, List<String> capabilities,
@@ -166,10 +161,7 @@ public interface AuditEventStore {
 	}
 
 	/**
-	 * A resolved audit-search query: the caller-supplied filter dimensions plus the
-	 * RBAC {@code scopeGrants} the search must be confined to and the keyset
-	 * {@code cursor}/{@code limit}. A null/blank filter is unrestricted for that
-	 * dimension.
+	 * A null/blank filter is unrestricted for that dimension.
 	 *
 	 * @param nodeLabels
 	 *            snapshot node labels that must all be present (AND)

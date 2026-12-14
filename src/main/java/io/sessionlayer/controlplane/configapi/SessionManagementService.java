@@ -74,9 +74,9 @@ public class SessionManagementService {
 		return sessions.findById(id).switchIfEmpty(Mono.error(ApiProblemException.notFound("session", id)));
 	}
 
-	// The reason becomes a Lock reason pushed to every Gateway in the deny-list
-	// snapshot, so bound it like LockIngestValidation does (defense-in-depth behind
-	// the contract's maxLength) - an oversized reason can't inflate that channel.
+	// The reason becomes a Lock reason pushed to every Gateway in the snapshot, so
+	// bound it as LockIngestValidation does (defense in depth behind the contract's
+	// maxLength).
 	private static final int MAX_REASON_LENGTH = 4096;
 
 	public Mono<SshSession> terminate(UUID id, String actor, String reason) {
@@ -86,21 +86,21 @@ public class SessionManagementService {
 		}
 		return get(id).flatMap(session -> nodeLabels(session.nodeId()).flatMap(labels -> {
 			Instant now = Instant.now();
-			// Bounded so a terminate is a decisive teardown, not a standing ban: long
-			// enough that a briefly-disconnected Gateway still tears the session down on
-			// its next resync, short enough that the identity may reconnect afterwards
-			// (configurable via sessionlayer.session.terminate-lock-ttl).
+			// Long enough that a briefly disconnected Gateway still tears the session down
+			// on its next resync, short enough that the identity may reconnect afterwards
+			// (sessionlayer.session.terminate-lock-ttl).
 			int ttlSeconds = (int) properties.getTerminateLockTtl().toSeconds();
 			Instant expiresAt = now.plusSeconds(ttlSeconds);
 			// The wire Lock selector has no per-session facet, so teardown is
-			// identity-scoped (it also affects that identity's other live sessions).
+			// identity-scoped
+			// (it also ends that identity's other live sessions).
 			var selector = objectMapper.createObjectNode();
 			selector.putArray("identities").add(session.identity());
 			String lockReason = reason == null || reason.isBlank() ? "operator terminate" : reason;
 			AccessLock lock = AccessLock.create(selector, "strict", ttlSeconds, expiresAt, lockReason, actor);
 			Map<String, String> detail = Map.of("identity", session.identity());
-			// Persist lock + audit atomically; push the deny only AFTER commit so a
-			// Gateway can never be handed a lock a rolled-back transaction never stored.
+			// Publish only after commit so a Gateway is never pushed a lock a rolled-back
+			// transaction never stored.
 			Mono<AccessLock> persisted = tx
 					.transactional(
 							accessLocks.save(lock)

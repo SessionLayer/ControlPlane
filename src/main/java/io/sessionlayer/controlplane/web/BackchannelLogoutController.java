@@ -69,10 +69,9 @@ public class BackchannelLogoutController {
 	}
 
 	/**
-	 * OIDC Back-Channel Logout 1.0 §2.5: the IdP POSTs {@code logout_token} as an
-	 * {@code application/x-www-form-urlencoded} body. It is read from the body: in
-	 * WebFlux {@code @RequestParam} binds only the query string, so a
-	 * spec-conforming IdP's token never arrived and every logout was a 400.
+	 * OIDC Back-Channel Logout 1.0 §2.5: the IdP POSTs {@code logout_token} as a
+	 * form body. Read from the body because in WebFlux {@code @RequestParam} binds
+	 * only the query string.
 	 */
 	@PostMapping("/v1/auth/backchannel-logout")
 	public Mono<ResponseEntity<Object>> logout(ServerWebExchange exchange) {

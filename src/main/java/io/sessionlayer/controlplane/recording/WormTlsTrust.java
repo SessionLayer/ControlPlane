@@ -14,10 +14,10 @@ import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 
 /**
- * The trust the WORM store's S3 client verifies the store's certificate with
- * when {@code sessionlayer.recording.worm.tls.ca-file} names a PEM bundle: the
- * certificates in that bundle and nothing else, the same rule as
- * {@code sessionlayer.ca.vault.tls.ca-file}. Scoped to this one client, so a
+ * Trust for the WORM store's S3 client when
+ * {@code sessionlayer.recording.worm.tls.ca-file} names a PEM bundle: those
+ * certificates and nothing else, as for
+ * {@code sessionlayer.ca.vault.tls.ca-file}. Scoped to this client, so a
  * private CA for the store never widens what the rest of the process trusts.
  */
 final class WormTlsTrust {
@@ -28,9 +28,9 @@ final class WormTlsTrust {
 	}
 
 	/**
-	 * The trust managers for the configured bundle, or {@code null} when none is
-	 * configured. Refuses a bundle with an {@code http} endpoint, where no TLS
-	 * would ever be negotiated and the setting would only look like protection.
+	 * Null when no bundle is configured. Refuses a bundle with an {@code http}
+	 * endpoint, where no TLS is negotiated and the setting would only look like
+	 * protection.
 	 */
 	static TrustManager[] forProperties(WormProperties properties) {
 		String caFile = properties.getTls().getCaFile();

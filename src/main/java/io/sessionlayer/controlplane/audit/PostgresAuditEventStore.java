@@ -49,9 +49,8 @@ public class PostgresAuditEventStore implements AuditEventStore {
 			+ "WHERE record_hash IS NOT NULL ORDER BY seq DESC LIMIT 1";
 
 	/**
-	 * A writer whose clock is further behind the chain head than this is counted as
-	 * skewed and logged: its appends are still stamped with the head's time, which
-	 * is then that far from its own.
+	 * A writer whose clock is further behind the chain head than this is counted
+	 * and logged as skewed; its appends are still stamped with the head's time.
 	 */
 	static final Duration CLOCK_SKEW_THRESHOLD = Duration.ofSeconds(1);
 
@@ -59,10 +58,9 @@ public class PostgresAuditEventStore implements AuditEventStore {
 
 	/**
 	 * {@code sessionlayer_audit_append_clock_behind_total{over_threshold}}: appends
-	 * whose writer's clock was behind the chain head, so they were stamped with the
-	 * head's time; {@code over_threshold="true"} when by more than
-	 * {@link #CLOCK_SKEW_THRESHOLD} (what the shipped {@code AuditClockSkew} rule
-	 * alerts on).
+	 * stamped with the head's time because the writer's clock was behind it;
+	 * {@code over_threshold="true"} past {@link #CLOCK_SKEW_THRESHOLD} (what the
+	 * shipped {@code AuditClockSkew} rule alerts on).
 	 */
 	static final String CLOCK_BEHIND = "sessionlayer.audit.append.clock_behind";
 	static final String TAG_OVER_THRESHOLD = "over_threshold";
@@ -81,18 +79,16 @@ public class PostgresAuditEventStore implements AuditEventStore {
 	static final int BATCH_ROWS = 1000;
 
 	/**
-	 * The share of its request deadline a chain verification page may spend
-	 * walking. Past it the page stops where it has got to and answers
-	 * {@code complete: false} with its head, the anchor of the next page, so a big
-	 * page on a slow host pages instead of failing; the rest of the deadline is
+	 * The share of its request deadline a verification page may spend walking. Past
+	 * it the page answers {@code complete: false} with its head as the next page's
+	 * anchor, so a big page on a slow host pages instead of failing; the rest is
 	 * left for the audit row and the response.
 	 */
 	static final double PAGE_TIME_SHARE = 0.8;
 
 	/**
-	 * Rows a page verifies however long they take: its first row and one more, so
-	 * that the next page, which starts at this one's head, always starts further
-	 * on.
+	 * Rows a page verifies however long they take: two, so the next page, which
+	 * starts at this one's head, always starts further on.
 	 */
 	static final int MIN_PAGE_ROWS = 2;
 
@@ -126,9 +122,8 @@ public class PostgresAuditEventStore implements AuditEventStore {
 	}
 
 	/**
-	 * With the walk's two bounds explicit: {@code walkDeadline}, past which
-	 * Postgres ends a page's read, and {@code pageBudget}, past which the walk
-	 * stops and answers what it has verified.
+	 * {@code walkDeadline}: past it Postgres ends a page's read.
+	 * {@code pageBudget}: past it the walk stops and answers what it has verified.
 	 */
 	PostgresAuditEventStore(AuditEventRepository events, ObjectMapper objectMapper, DatabaseClient db,
 			TransactionalOperator tx, AuditForwarder forwarder, IdentityMatching identities, MeterRegistry meters,
@@ -185,9 +180,9 @@ public class PostgresAuditEventStore implements AuditEventStore {
 		return node;
 	}
 
-	// A node-label snapshot is stored as a jsonb OBJECT; an absent/empty map stays
-	// null (matches the immortal null history + the "no labels known" deny path)
-	// rather than an empty object, so a label-scoped auditor never matches it.
+	// An absent/empty map stays null, not an empty object (matching the null
+	// history and the "no labels known" deny path), so a label-scoped auditor never
+	// matches it.
 	private ObjectNode labelsNode(Map<String, String> labels) {
 		if (labels == null || labels.isEmpty()) {
 			return null;
@@ -198,7 +193,6 @@ public class PostgresAuditEventStore implements AuditEventStore {
 	}
 
 	private Mono<Void> insert(AuditRecord rec, ObjectNode detailNode) {
-		// occurred_at is stamped under the chain lock (appendTime).
 		AuditEvent unstamped = AuditEvent.create(null, rec.actor(), rec.subject(), rec.action(), rec.outcome(),
 				rec.correlationId(), rec.sessionId(), rec.nodeId(), labelsNode(rec.nodeLabels()), rec.sourceIp(),
 				rec.accessModel(), rec.capabilities(), detailNode);
@@ -222,21 +216,20 @@ public class PostgresAuditEventStore implements AuditEventStore {
 	}
 
 	/**
-	 * The occurred_at of a row appended after {@code head}, read under the chain
-	 * lock: the writer's clock, but never before the head's own occurred_at.
+	 * The writer's clock, but never before the head's occurred_at; read under the
+	 * chain lock.
 	 *
 	 * <p>
 	 * Chain order is seq order, and retention drops whole occurred_at partitions.
-	 * If occurred_at ran backwards along the chain - a replica whose clock is
-	 * behind another's, writing just after a month boundary - a row would land in
-	 * the older partition while its predecessor sits in the newer one, and dropping
-	 * the older partition would cut a hole in the retained chain rather than a
-	 * prefix. Non-decreasing occurred_at also lets the verifier treat a backdated
-	 * row as one the Control Plane did not write. There is no exception: a writer
-	 * far behind still takes the head's time, and is counted and logged, because a
-	 * skewed clock is an operational fault while a cut chain is a false tamper
-	 * alarm. Truncated to microseconds so the value hashed is the value that
-	 * round-trips from the timestamptz column.
+	 * If occurred_at ran backwards (a replica whose clock is behind another's,
+	 * writing just after a month boundary), a row would land in the older partition
+	 * while its predecessor sits in the newer, and dropping the older would cut a
+	 * hole in the retained chain rather than a prefix. Non-decreasing occurred_at
+	 * also lets the verifier treat a backdated row as one the Control Plane did not
+	 * write. No exception, however far behind: the writer takes the head's time and
+	 * is counted and logged, because a skewed clock is an operational fault while a
+	 * cut chain is a false tamper alarm. Truncated to microseconds so the hashed
+	 * value is the one that round-trips from timestamptz.
 	 */
 	private Instant appendTime(ChainHead head) {
 		Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
@@ -268,18 +261,17 @@ public class PostgresAuditEventStore implements AuditEventStore {
 	}
 
 	/**
-	 * One chain-lock acquisition and one latest-hash read for the whole list, the
-	 * links computed in memory, and set-based inserts. The rows are field for field
-	 * what {@link #record(AuditRecord)} writes, so the verifier and search cannot
-	 * tell the two apart.
+	 * One chain-lock acquisition and one head read for the whole list, links
+	 * computed in memory, set-based inserts. The rows are what
+	 * {@link #record(AuditRecord)} writes, so the verifier and search cannot tell
+	 * them apart.
 	 *
 	 * <p>
-	 * Chain order is seq order by construction, not by the evaluation order of a
-	 * VALUES list: the N sequence values are drawn first, sorted ascending, and
-	 * written explicitly in list order. Every writer of this table takes the chain
-	 * lock before it draws a value (record() inserts after the lock, this after the
-	 * lock), and the sequence does not cache, so all N are above every chained row
-	 * before them and below every one after.
+	 * Chain order is seq order by construction, not by VALUES evaluation order: the
+	 * N sequence values are drawn first, sorted, and written explicitly in list
+	 * order. Every writer takes the chain lock before drawing a value and the
+	 * sequence does not cache, so all N are above every earlier chained row and
+	 * below every later one.
 	 */
 	@Override
 	public Mono<Void> recordAll(List<AuditRecord> records) {
@@ -288,8 +280,7 @@ public class PostgresAuditEventStore implements AuditEventStore {
 		}
 		List<AuditEvent> unstamped = new ArrayList<>(records.size());
 		for (AuditRecord rec : records) {
-			// version and created_at as save() stamps them: the initial version, and
-			// the auditing clock. occurred_at is stamped under the chain lock.
+			// version and created_at as save() stamps them.
 			AuditEvent created = AuditEvent.create(null, rec.actor(), rec.subject(), rec.action(), rec.outcome(),
 					rec.correlationId(), rec.sessionId(), rec.nodeId(), labelsNode(rec.nodeLabels()), rec.sourceIp(),
 					rec.accessModel(), rec.capabilities(), detailNode(rec.detail(), null, null));
@@ -337,8 +328,8 @@ public class PostgresAuditEventStore implements AuditEventStore {
 		}).then();
 	}
 
-	// Column order of BATCH_INSERT_PREFIX. A null is bound with its column's type,
-	// the jsonb columns through the same serialization the entity converter uses.
+	// Column order of BATCH_INSERT_PREFIX. A null is bound with its column's type;
+	// jsonb goes through the entity converter's serialization.
 	private void addRow(List<Object> values, AuditEvent event, long seq) {
 		values.add(event.id());
 		values.add(seq);
@@ -378,14 +369,12 @@ public class PostgresAuditEventStore implements AuditEventStore {
 	}
 
 	// The insert runs REQUIRED: inside a caller's transaction (a lock create, a JIT
-	// revoke) its own transactional() only joins, and nothing is committed when it
-	// returns. Forwarding then would ship a chain hash the caller can still roll
-	// back - a record in the SIEM that the database never holds, and a fork in the
-	// chain the SIEM verifies. So the forward is registered on whichever
-	// transaction is current and runs only once that transaction - the outermost -
-	// has committed; a rollback forwards nothing. Synchronizations run one after
-	// another in registration order, so one transaction's events are forwarded in
-	// the order they were chained.
+	// revoke) its own transactional() only joins and nothing is committed on
+	// return. Forwarding then could ship a chain hash the caller still rolls back:
+	// a SIEM record the database never holds, and a fork in the chain the SIEM
+	// verifies. So the forward runs only once the outermost transaction commits; a
+	// rollback forwards nothing. Synchronizations run in registration order, so
+	// events are forwarded in the order they were chained.
 	private Mono<Void> forwardAfterCommit(AuditEvent saved) {
 		return TransactionSynchronizationManager.forCurrentTransaction()
 				.doOnNext(synchronization -> synchronization.registerSynchronization(new ForwardAfterCommit(saved)))
@@ -443,8 +432,8 @@ public class PostgresAuditEventStore implements AuditEventStore {
 
 	@Override
 	public Mono<AuditChainVerifier.Result> verifyChain() {
-		// Streamed: the walk holds two rows, not the table, and stops reading at the
-		// first failure.
+		// Streamed: holds two rows, not the table, and stops reading at the first
+		// failure.
 		return startFromOldest().flatMap(
 				walk -> events.findChainOrdered().takeWhile(walk::accept).then(Mono.fromSupplier(walk::result)));
 	}
@@ -485,17 +474,15 @@ public class PostgresAuditEventStore implements AuditEventStore {
 				}));
 			});
 		});
-		// The page is one SELECT of up to 50,001 rows, streamed while the walk
-		// rehashes them, so it can legitimately outrun the pool's statement timeout
-		// (sessionlayer.database.statement-timeout). Its own bound is the deadline of
-		// the request that asked for it (sessionlayer.web.request-timeout), and the
-		// walk itself stops at PAGE_TIME_SHARE of that: a page answers incomplete,
-		// with its head as the next page's anchor, rather than run into the deadline.
+		// The page is one SELECT of up to 50,001 rows streamed while the walk rehashes
+		// them, so it can legitimately outrun the pool's statement timeout
+		// (sessionlayer.database.statement-timeout). Its bound is the requesting
+		// call's deadline (sessionlayer.web.request-timeout), and the walk stops at
+		// PAGE_TIME_SHARE of that and answers incomplete.
 		return tx.transactional(
 				db.sql("SET LOCAL statement_timeout = " + Math.max(1, walkDeadline.toMillis())).then().then(page));
 	}
 
-	/** A walk from the oldest row, anchored by the newest prune if there is one. */
 	private Mono<AuditChainVerifier.Walk> startFromOldest() {
 		return events.findNewestPrune().map(AuditChainVerifier::fromOldest)
 				.switchIfEmpty(Mono.fromSupplier(() -> AuditChainVerifier.fromOldest(null)));

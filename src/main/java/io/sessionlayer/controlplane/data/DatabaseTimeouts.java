@@ -3,10 +3,9 @@ package io.sessionlayer.controlplane.data;
 import io.r2dbc.spi.R2dbcException;
 
 /**
- * Recognises a statement Postgres ended at one of the bounds of
- * {@link DatabaseTimeoutProperties}: {@code statement_timeout} (SQLSTATE
- * {@code 57014}) or {@code lock_timeout} ({@code 55P03}). Both are a transient
- * server condition, not a fault in the request, and the request planes answer
+ * A statement Postgres ended at {@code statement_timeout} (SQLSTATE
+ * {@code 57014}) or {@code lock_timeout} ({@code 55P03}). Both are transient
+ * server conditions, not a fault in the request, and the request planes answer
  * them as a timeout.
  */
 public final class DatabaseTimeouts {

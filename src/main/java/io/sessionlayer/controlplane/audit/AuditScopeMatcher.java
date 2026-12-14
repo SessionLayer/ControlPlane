@@ -25,9 +25,8 @@ public final class AuditScopeMatcher {
 		return false;
 	}
 
-	// A users facet matches the event if EITHER actor or subject is in the set, so
-	// covers() is tested for each (the node-label/time facets are identical either
-	// way) - the same actor-OR-subject the SQL predicate applies.
+	// A users facet matches if EITHER actor or subject is in the set, as the SQL
+	// predicate does; the label and time facets are the same for both.
 	private static boolean coversUser(JsonNode scope, Map<String, String> labels, Instant at, String user) {
 		try {
 			return PlatformScopes.covers(scope, new PlatformScope(labels, user, at));

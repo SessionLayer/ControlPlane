@@ -84,9 +84,8 @@ public class JitPolicyConfigService {
 						e -> ApiProblemException.conflict("a jit policy named '" + name + "' already exists"));
 	}
 
-	// The approval-chain length ceiling (<= 3) is a bean-validation 400; here we
-	// reject the semantic gaps a schema cannot catch: a non-positive TTL
-	// and an approval level with no addressable value.
+	// The approval-chain length ceiling (<= 3) is a bean-validation 400; this
+	// rejects what a schema cannot: a non-positive TTL and a level with no value.
 	private static void validate(int maxTtlSeconds, JsonNode targetSelector, JsonNode approvalChain) {
 		if (maxTtlSeconds <= 0) {
 			throw ApiProblemException.validation("maxTtlSeconds must be > 0");

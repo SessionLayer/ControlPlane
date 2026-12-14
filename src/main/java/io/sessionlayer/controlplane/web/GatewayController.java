@@ -57,9 +57,8 @@ public class GatewayController implements GatewaysApi {
 				GatewayResource.JoinMethodEnum.fromValue(gateway.joinMethod()),
 				GatewayResource.StatusEnum.fromValue(gateway.status()), gateway.presenceNodeCount());
 		resource.setFingerprintSha256(gateway.fingerprint());
-		// Null at generation 0, and the setter must be handed that null rather than an
-		// empty string: the model omits null, and "" would read as a real digest that
-		// matches nothing - reintroducing the ambiguity this field removes.
+		// Null at generation 0, not "": the model omits null, and "" would read as a
+		// real digest that matches nothing.
 		resource.setPrevFingerprintSha256(gateway.prevFingerprint());
 		resource.setIssuedAt(ApiConversions.toOffset(gateway.issuedAt()));
 		resource.setNotAfter(ApiConversions.toOffset(gateway.notAfter()));

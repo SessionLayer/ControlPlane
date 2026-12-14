@@ -38,7 +38,7 @@ public class CaConfigService {
 
 	private static final Set<String> API_KINDS = Set.of("user", "session", "host");
 
-	/** The rotation states whose keys a kind trusts: never edited, only rotated. */
+	/** States whose keys a kind trusts: never edited, only rotated. */
 	private static final Set<String> TRUSTED_STATES = Set.of("incoming", ACTIVE, "outgoing");
 
 	private final CaConfigRepository caConfigs;
@@ -75,10 +75,9 @@ public class CaConfigService {
 	}
 
 	/**
-	 * Only ever a genuinely new CA kind: cold start provisions the three SSH kinds,
-	 * so on any booted Control Plane this is otherwise a guaranteed conflict.
-	 * Diagnosed ahead of the write so the 409 names the way out - rotating
-	 * {@code backend} onto a different key service - instead of the generic
+	 * Cold start provisions the three SSH kinds, so on a booted Control Plane this
+	 * is otherwise a guaranteed conflict. Checked ahead of the write so the 409
+	 * names the way out (rotate onto a different backend) instead of the generic
 	 * unique-index message.
 	 */
 	public Mono<CaConfig> create(String actor, String name, String caKind, String backend, String keyReference,
@@ -97,26 +96,20 @@ public class CaConfigService {
 
 	/**
 	 * {@code backend}/{@code keyReference}/{@code algorithm} describe the CA's
-	 * <b>key</b>, and a key cannot be changed by editing a row: {@code update}
-	 * bypasses {@link CaRotationService} entirely, so changing any of the three on
-	 * an active CA would leave {@code ca_key_material} untouched while the
-	 * persisted public key goes stale relative to the new reference - every
-	 * certificate this CA kind issues would then fail to sign until someone
-	 * rotates. Refused outright for a trusted CA - {@code UpdateCaRequest} carries
-	 * only these three fields plus {@code version}, so there is nothing else a
-	 * {@code PUT} on an active CA could legitimately change, and a {@code 200}
-	 * would claim it did something it did not.
+	 * <b>key</b>, which a row edit cannot change: {@code update} bypasses
+	 * {@link CaRotationService}, so editing them on a trusted CA would leave
+	 * {@code ca_key_material} untouched while the persisted public key goes stale
+	 * against the new reference, and every certificate of that kind would fail to
+	 * sign until someone rotates. {@code UpdateCaRequest} carries nothing else, so
+	 * a {@code 200} would claim a change that did not happen.
 	 *
 	 * <p>
-	 * Refused even when the submitted values are byte-identical to what is already
-	 * stored: this is not "reject a change", it is "this operation has nothing it
-	 * is allowed to do to an active CA", and a client cannot tell which case it is
-	 * in without a prior read anyway. {@code POST /v1/cas/{caId}/rotate} is the
-	 * only operation that provisions a real key and re-publishes trust, so it is
-	 * the only one allowed to touch them. The same holds for an incoming or
-	 * outgoing CA: its key is in the trusted set nodes and clients install, and an
-	 * edit would point its reference away from the pinned key that set holds. Only
-	 * an expired CA, out of trust, remains editable.
+	 * Refused even when the values are identical to those stored: the operation has
+	 * nothing it may do to a trusted CA, and a client cannot tell the cases apart
+	 * without a prior read. Only {@code POST /v1/cas/{caId}/rotate} provisions a
+	 * key and re-publishes trust. Incoming and outgoing CAs are refused too: their
+	 * keys are in the trusted set nodes and clients install. Only an expired CA,
+	 * out of trust, remains editable.
 	 */
 	public Mono<CaConfig> update(UUID id, String actor, Long expectedVersion, String backend, String keyReference,
 			String algorithm) {
@@ -140,8 +133,8 @@ public class CaConfigService {
 	}
 
 	/**
-	 * The CA a delete of {@code id} would remove, as it is now, or empty when there
-	 * is none. The caller authorizes on its rotation state and passes it to
+	 * The CA a delete of {@code id} would remove, as it is now, or empty. The
+	 * caller authorizes on its rotation state and passes it to
 	 * {@link #delete(UUID, Optional, String)}. Never an error, so a caller with no
 	 * permission learns nothing from it.
 	 */
@@ -150,8 +143,7 @@ public class CaConfigService {
 	}
 
 	/**
-	 * Whether deleting {@code target} abandons a rotation: it is a rotation's
-	 * incoming CA.
+	 * Whether deleting {@code target} abandons a rotation (it is the incoming CA).
 	 */
 	public static boolean abandonsRotation(Optional<CaConfig> target) {
 		return target.filter(ca -> API_KINDS.contains(ca.caKind()) && "incoming".equals(ca.rotationState()))
@@ -188,9 +180,8 @@ public class CaConfigService {
 					+ " certificates it signed. Drain it with POST /v1/cas/" + id + "/drain, which waits until they"
 					+ " have expired; set force to drain it at once, for a key believed compromised."));
 		}
-		// One statement conditioned on the state and version checked above: a CA
-		// promoted, drained or edited in between is not deleted, so abandoning a
-		// rotation can never remove the CA that was promoted meanwhile.
+		// Conditioned on the state and version checked above, so abandoning a rotation
+		// can never remove a CA promoted meanwhile.
 		Mono<Void> body = caConfigs.deleteIfUnchanged(id, existing.rotationState(), existing.version())
 				.flatMap(deleted -> deleted == 1
 						? audit.recordChange(actor, id.toString(), "ca.delete", Map.of(), existing, null)
@@ -201,10 +192,9 @@ public class CaConfigService {
 
 	/**
 	 * Begins a rotation of {@code id}'s kind: provisions (or adopts) the new key
-	 * and stores it as the kind's {@code incoming} CA, which is trusted but signs
-	 * nothing. {@link CaRotationStepService#promote} makes it active once the
-	 * operator has distributed it. A kind has at most one incoming CA, so a second
-	 * rotation is refused before any key is provisioned.
+	 * and stores it as the {@code incoming} CA, trusted but signing nothing until
+	 * {@link CaRotationStepService#promote}. A second rotation is refused before
+	 * any key is provisioned.
 	 */
 	public Mono<CaConfig> rotate(UUID id, String actor, String backend, String keyReference, String algorithm) {
 		return get(id).flatMap(existing -> {
@@ -219,9 +209,8 @@ public class CaConfigService {
 							? externalKey(kind, resolvedKeyReference).algorithmId()
 							: existing.algorithm();
 			validate(kind, resolvedBackend, resolvedKeyReference, resolvedAlgorithm);
-			// Resolved BEFORE the transaction opens: provisioning does real network I/O
-			// for a key-service backend and writes nothing, so it has no atomicity need
-			// with the audit record below, and no R2DBC connection sits open across a
+			// Before the transaction opens: provisioning does network I/O for a
+			// key-service backend and writes nothing, so no connection sits open across a
 			// call to an external service.
 			return requireNoIncoming(kind)
 					.then(Mono.defer(() -> rotation.provisionIncoming(kind, kind + "-" + UUID.randomUUID(),
@@ -230,9 +219,8 @@ public class CaConfigService {
 							e -> ApiProblemException.conflict(e.getMessage()))
 					.onErrorMap(CaKeyProvisioner.KeyRefused.class, e -> ApiProblemException.conflict(e.getMessage()))
 					.flatMap(provisioned -> {
-						// Atomic: storing the new key and the audit commit happen in one
-						// transaction (the inner CaRotationService tx joins this outer one,
-						// REQUIRED), so a rotation can never begin without its audit record.
+						// One transaction (the inner CaRotationService tx joins it), so a rotation
+						// never begins without its audit record.
 						Mono<CaConfig> begun = rotation.persistIncoming(provisioned)
 								.flatMap(incoming -> audit.recordChange(actor, incoming.id().toString(), "ca.rotate",
 										Map.of("kind", kind), existing, incoming).thenReturn(incoming));
@@ -246,9 +234,8 @@ public class CaConfigService {
 	}
 
 	/**
-	 * Refuses a rotation while one is pending, naming the incoming CA and both ways
-	 * out. The incoming-per-kind unique index refuses the same race this check
-	 * cannot see.
+	 * Refuses a rotation while one is pending, naming both ways out. The
+	 * incoming-per-kind unique index catches the race this check cannot see.
 	 */
 	private Mono<Void> requireNoIncoming(String kind) {
 		return caConfigs.findByCaKindAndRotationState(kind, "incoming")
@@ -276,9 +263,8 @@ public class CaConfigService {
 	}
 
 	/**
-	 * Refuses a backend, key reference and algorithm that cannot describe a key for
-	 * {@code caKind}, and returns the key reference to store: an external CA's key
-	 * line without its comment, anything else as given.
+	 * Returns the key reference to store: an external CA's key line without its
+	 * comment, anything else as given.
 	 */
 	private String validate(String caKind, String backend, String keyReference, String algorithm) {
 		if (CaBackendCapabilities.EXTERNAL.equals(backend)) {
@@ -294,13 +280,12 @@ public class CaConfigService {
 		if (keyReference == null || keyReference.contains("PRIVATE KEY") || keyReference.contains("BEGIN ")) {
 			throw ApiProblemException.validation("keyReference must be a backend key reference, not private material");
 		}
-		// The ca_config CHECK, and the contract enum that mirrors it, are deliberately
-		// wider than what any backend can actually sign: both are widened and never
-		// narrowed, so a row an upgraded deployment already holds stays readable. This
-		// is the stricter gate that stops a NEW one being written, and it asks the same
-		// capability table the signer asks (which records, per backend, what that
-		// backend can sign). A rule restated here would be a second list, free to
-		// drift from the one enforced.
+		// The ca_config CHECK and the contract enum are deliberately wider than what
+		// any
+		// backend can sign (widened, never narrowed, so existing rows stay readable).
+		// This stricter gate stops a new one being written, and asks the same
+		// capability
+		// table the signer does rather than restating a second list that could drift.
 		try {
 			CaBackendCapabilities.validate(backend, algorithm);
 		} catch (RuntimeException unsupported) {
@@ -319,9 +304,9 @@ public class CaConfigService {
 	}
 
 	/**
-	 * An external CA backs only the user kind - the session and host CAs sign, and
-	 * the Control Plane never signs through an external CA - and its key reference
-	 * must be an ECDSA public-key line.
+	 * An external CA backs only the user kind (the session and host CAs sign, and
+	 * the Control Plane never signs through an external CA); its key reference must
+	 * be an ECDSA public-key line.
 	 */
 	private static ExternalCaKey externalKey(String caKind, String keyReference) {
 		if (!"user".equals(caKind)) {

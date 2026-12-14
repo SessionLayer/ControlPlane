@@ -4,21 +4,19 @@ import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * Server-side bounds on the Control Plane's own database work
- * ({@code sessionlayer.database.*}): Postgres's {@code statement_timeout} and
- * {@code lock_timeout}.
+ * Postgres {@code statement_timeout} and {@code lock_timeout} for the Control
+ * Plane's own database work ({@code sessionlayer.database.*}).
  *
  * <p>
- * The runtime values apply to every connection of the R2DBC pool. The request
+ * The runtime values apply to every R2DBC pool connection. The request
  * deadlines ({@code sessionlayer.mtls.rpc-timeout},
- * {@code sessionlayer.web.request-timeout}) stop the caller waiting, but not
- * the query: a statement wedged on a lock or a stalled scan keeps its backend
- * and its pooled connection until Postgres ends it, and a few of them exhaust
- * the pool. With these set, Postgres ends it within the bound.
+ * {@code sessionlayer.web.request-timeout}) stop the caller waiting, not the
+ * query: a statement wedged on a lock keeps its pooled connection until
+ * Postgres ends it, and a few of them exhaust the pool.
  *
  * <p>
- * The migration values apply to Flyway's connection, which runs as the database
- * owner and needs a longer budget than a request does.
+ * The migration values apply to Flyway's connection (the database owner), which
+ * needs a longer budget than a request.
  */
 @ConfigurationProperties(prefix = "sessionlayer.database")
 public class DatabaseTimeoutProperties {
@@ -58,23 +56,16 @@ public class DatabaseTimeoutProperties {
 		return migration;
 	}
 
-	/**
-	 * The bounds on Flyway's connection
-	 * ({@code sessionlayer.database.migration.*}).
-	 */
 	public static class Migration {
 
-		/**
-		 * Longest a single migration statement may run. A schema change that rewrites a
-		 * large table needs far longer than a request does.
-		 */
+		/** Longest a single migration statement may run; a table rewrite is slow. */
 		private Duration statementTimeout = Duration.ofMinutes(30);
 
 		/**
-		 * Longest a migration statement may wait for a lock. A schema change queued
-		 * behind a long reader holds up every query behind it, so it fails instead, and
-		 * the next start retries the migration. Longer than the runtime statement
-		 * timeout, so it outlasts any runtime statement that holds the lock.
+		 * Longest a migration statement may wait for a lock. One queued behind a long
+		 * reader blocks every query behind it, so it fails and the next start retries.
+		 * Longer than the runtime statement timeout, so it outlasts any runtime
+		 * statement holding the lock.
 		 */
 		private Duration lockTimeout = Duration.ofSeconds(30);
 

@@ -94,9 +94,9 @@ public class RoleBindingConfigService {
 						.conflict("a binding for subject '" + subject + "' on this role already exists"));
 	}
 
-	// A scope that is present but imposes no effective facet (degenerate/typo'd) is
-	// rejected pre-commit so it can never be stored: it would cover nothing (fail
-	// closed) yet read as "scoped" - a footgun that silently locks a grant out.
+	// A scope present but imposing no effective facet (degenerate or a typo) would
+	// cover nothing (fail closed) yet read as "scoped", silently locking a grant
+	// out, so it is rejected before it can be stored.
 	private static void requireValidScope(JsonNode scope) {
 		if (!PlatformScopes.isValid(scope)) {
 			throw ApiProblemException

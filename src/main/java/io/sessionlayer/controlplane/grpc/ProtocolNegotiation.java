@@ -13,13 +13,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The Control Plane's side of gRPC version negotiation (handshake.proto):
- * resolving a peer's advertised range against this CP's, and the refusal when
- * they share no version. {@code Handshake.Negotiate} answers with it, and so do
- * {@code EnrollAgent} and {@code RenewAgentIdentity}, which check the range
- * their request carries because they change state. Every caller refuses with
- * the same status and trailer, so a client can tell this refusal from any other
- * FAILED_PRECONDITION by the trailer alone.
+ * The Control Plane's side of version negotiation (handshake.proto), shared by
+ * {@code Handshake.Negotiate} and by {@code EnrollAgent} and
+ * {@code RenewAgentIdentity}, which check the range their request carries
+ * because they change state. Every caller refuses with the same status and
+ * trailer, so a client can tell this refusal from any other FAILED_PRECONDITION
+ * by the trailer alone.
  */
 final class ProtocolNegotiation {
 

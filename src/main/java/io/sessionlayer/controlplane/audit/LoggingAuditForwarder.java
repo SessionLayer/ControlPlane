@@ -13,9 +13,8 @@ import tools.jackson.databind.ObjectMapper;
 @Configuration
 public class LoggingAuditForwarder {
 
-	// Method name must differ from the @Configuration class's own bean name
-	// (loggingAuditForwarder) or the two definitions collide (override is
-	// disabled).
+	// The method name must differ from the class's own bean name
+	// (loggingAuditForwarder), or the definitions collide (override is disabled).
 	@Bean
 	@ConditionalOnMissingBean(AuditForwarder.class)
 	AuditForwarder auditForwarder(ObjectMapper objectMapper) {

@@ -25,12 +25,9 @@ public class RecordingRetentionService {
 
 	private static final String RETENTION_ACTOR = "system:retention";
 
-	// Atomically claim a row for deletion: only a still-un-held, un-pruned,
-	// non-compliance row is claimed (RETURNING the object key), so the
-	// hold/compliance
-	// check and the erase decision are one indivisible step (no TOCTOU, no HA
-	// double-claim). version+updated_at are bumped to keep optimistic-lock
-	// semantics.
+	// The claim re-checks hold, pruned and compliance in the same statement as the
+	// erase decision, so there is no legal-hold TOCTOU or HA double-claim.
+	// version and updated_at are bumped to keep optimistic-lock semantics.
 	private static final String CLAIM_RETENTION = """
 			UPDATE runtime.recording_ref
 			   SET pruned_at = :now, delete_mode = 'retention', version = version + 1, updated_at = now()
@@ -43,10 +40,9 @@ public class RecordingRetentionService {
 			 WHERE id = :id AND pruned_at IS NULL AND legal_hold = false AND worm_mode IS DISTINCT FROM 'compliance'
 			RETURNING object_key, worm_mode, session_id""";
 
-	// The atomic claim commits pruned_at FIRST (to close the legal-hold TOCTOU),
-	// but the OBJECT delete can still fail. If it does, roll the claim back so the
-	// row is re-selected next cycle - otherwise metadata reports "erased" while the
-	// encrypted bytes persist (false erasure + orphaned object). The re-claim
+	// The claim commits pruned_at first, but the object delete can still fail.
+	// Roll the claim back then, so the row is re-selected next cycle; otherwise
+	// metadata says "erased" while the encrypted bytes persist. The re-claim
 	// re-asserts hold/compliance, so a hold placed meanwhile still protects.
 	private static final String UNCLAIM = """
 			UPDATE runtime.recording_ref
@@ -68,12 +64,12 @@ public class RecordingRetentionService {
 		this.db = db;
 	}
 
-	// The hold is the object store's own (S3 Object Lock legal hold), so a held
-	// version refuses deletion whoever asks. The store is set FIRST and on every
-	// call, the database flag second: a failure between the two leaves the store
-	// holding while the flag lags, which a retry converges (the store call is
-	// idempotent and is never skipped because the flag already matches). A pruned
-	// recording has no object left to hold, so only its flag changes.
+	// The hold is the store's own S3 Object Lock legal hold, so a held version
+	// refuses deletion whoever asks. The store is set first and on every call, the
+	// database flag second: a failure between them leaves the store holding while
+	// the flag lags, and a retry converges (the store call is idempotent and never
+	// skipped because the flag already matches). A pruned recording has no object
+	// to hold, so only its flag changes.
 	public Mono<RecordingSummary> setLegalHold(String actor, UUID recordingId, boolean held, String reason) {
 		return loadRef(recordingId).flatMap(ref -> {
 			Mono<Void> storageHold = ref.prunedAt() != null
@@ -93,10 +89,8 @@ public class RecordingRetentionService {
 		});
 	}
 
-	// Governance-mode erasure. The pre-checks give the caller a precise 404/409;
-	// the atomic claim then re-asserts them at delete time (closes the legal-hold
-	// TOCTOU + HA double-delete). Idempotent: an already-pruned recording is a 204
-	// no-op; a lost claim race is a 409 (retry → 204 or the real 409).
+	// The claim re-asserts the pre-checks at delete time: closes the legal-hold
+	// TOCTOU and HA double-delete. Already pruned is 204; a lost claim is 409.
 	public Mono<Void> governanceDelete(String actor, UUID recordingId) {
 		return loadRef(recordingId).flatMap(ref -> {
 			if (ref.prunedAt() != null) {
