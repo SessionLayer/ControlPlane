@@ -41,7 +41,12 @@ public final class AuditChainVerifier {
 
 	/** The wire name is the API's {@code reason}. */
 	public enum Reason {
-		RECORD_HASH_MISMATCH, PREV_HASH_MISMATCH, OCCURRED_AT_DECREASING, SEQ_NOT_INCREASING, UNCHAINED_ROW, CHECKPOINT_MISMATCH, CHECKPOINT_NOT_FOUND, PRUNE_BOUNDARY_MISMATCH;
+		RECORD_HASH_MISMATCH, PREV_HASH_MISMATCH, OCCURRED_AT_DECREASING, SEQ_NOT_INCREASING, UNCHAINED_ROW, CHECKPOINT_MISMATCH, CHECKPOINT_NOT_FOUND,
+		/**
+		 * The oldest retained row is not the newest prune's boundary, or, with no
+		 * prune, not the first row ever written.
+		 */
+		PRUNE_BOUNDARY_MISMATCH;
 
 		public String wireName() {
 			return name().toLowerCase(Locale.ROOT);
