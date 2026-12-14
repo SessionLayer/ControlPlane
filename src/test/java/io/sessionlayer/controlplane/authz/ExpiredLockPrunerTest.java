@@ -16,10 +16,6 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import reactor.core.publisher.Mono;
 
-/**
- * The expired-lock prune and the retention rule it shares with the lock-feed
- * snapshot.
- */
 class ExpiredLockPrunerTest {
 
 	private final AccessLockRepository locks = mock(AccessLockRepository.class);

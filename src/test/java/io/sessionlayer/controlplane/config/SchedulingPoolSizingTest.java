@@ -27,10 +27,10 @@ import org.springframework.util.ClassUtils;
 
 /**
  * Every {@code @Scheduled} job shares ONE scheduling pool, and audit
- * partitioning on that pool is authz-availability-critical: a missed partition
- * fails audit inserts, which rolls back allow txs - a fail-closed outage. The
- * pool is sized to the jobs the context registers, so a new job gets its own
- * thread without anyone remembering to raise a number.
+ * partitioning on it is authz-availability-critical: a missed partition fails
+ * audit inserts, which rolls back allow txs (a fail-closed outage). The pool is
+ * sized to the registered jobs, so a new job gets its own thread without anyone
+ * remembering to raise a number.
  */
 class SchedulingPoolSizingTest {
 

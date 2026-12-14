@@ -23,8 +23,8 @@ import org.springframework.web.reactive.function.client.WebClient;
 /**
  * A workload issuer whose JWKS endpoint is served with a private CA's
  * certificate, as a self-managed Kubernetes API server serves it with the
- * cluster CA: {@code sessionlayer.agent-join.oidc.tls.ca-file} is what makes
- * the JWKS reachable, and only for the join verifier's client.
+ * cluster CA: {@code sessionlayer.agent-join.oidc.tls.ca-file} makes the JWKS
+ * reachable, only for the join verifier's client.
  */
 class OidcJoinVerifierTlsTest {
 
@@ -97,9 +97,9 @@ class OidcJoinVerifierTlsTest {
 	}
 
 	/**
-	 * Refused at the TLS handshake: no request reached the JWKS endpoint. A JWKS
-	 * the verifier cannot fetch makes the issuer unavailable, which the Agent
-	 * retries, not a refused token.
+	 * Refused at the TLS handshake, so no request reached the JWKS endpoint: an
+	 * unfetchable JWKS makes the issuer unavailable (Agent retries), not a refused
+	 * token.
 	 */
 	private void assertRefusedAtTheHandshake(OidcJoinVerifier verifier) {
 		Throwable refused = catchThrowable(() -> verifier.verify(token(), NODE).block(WAIT));
@@ -110,7 +110,6 @@ class OidcJoinVerifierTlsTest {
 		assertThat(issuer.jwksRequests()).isZero();
 	}
 
-	/** The exception, its causes, and what was suppressed along the way. */
 	private static Stream<Throwable> causes(Throwable failure) {
 		return Stream.iterate(failure, Objects::nonNull, Throwable::getCause)
 				.flatMap(t -> Stream.concat(Stream.of(t), Arrays.stream(t.getSuppressed())));

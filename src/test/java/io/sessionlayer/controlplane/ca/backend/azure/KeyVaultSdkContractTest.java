@@ -68,14 +68,13 @@ class KeyVaultSdkContractTest {
 	private CryptographyClientBuilder cryptographyClientBuilder() {
 		return new CryptographyClientBuilder().keyIdentifier(vault.keyIdentifier()).credential(credential)
 				.httpClient(httpClient)
-				// The double is addressed as an IP literal (127.0.0.1); Key Vault's own
-				// anti-phishing check (KeyVaultCredentialPolicy#isChallengeResourceValid) only
-				// matches a challenge "resource" that is a strict parent-domain suffix of the
-				// request host (e.g. "vault.azure.net" under "my-vault.vault.azure.net") - an
-				// IP-literal host can never satisfy that, by the check's own design. The SDK
-				// documents this exact flag as the escape hatch for a non-Azure-domain
-				// endpoint; it does not touch TLS/certificate validation, which stays fully
-				// enforced below.
+				// The double is addressed by IP literal, which can never satisfy Key Vault's
+				// challenge-resource check (KeyVaultCredentialPolicy#isChallengeResourceValid
+				// wants
+				// a strict parent-domain suffix of the request host). The SDK documents this
+				// flag
+				// as the escape hatch; TLS and certificate validation stay fully enforced
+				// below.
 				.disableChallengeResourceVerification();
 	}
 
@@ -112,13 +111,13 @@ class KeyVaultSdkContractTest {
 		assertThat(body.get("alg").asText()).isEqualTo("ES256");
 		assertThat(Base64.getUrlDecoder().decode(body.get("value").asText())).isEqualTo(digest);
 
-		// The bearer challenge actually ran, and ran exactly the way the real SDK
-		// runs it: KeyVaultCredentialPolicy sends the first request to a new
-		// authority with no cached challenge unauthenticated *and with its real
-		// body withheld* (stashed, replaced by Content-Length: 0), learns the
-		// scope from the 401, then replays the original request - now carrying
-		// both the bearer token and the withheld body. An unconditionally-trusting
-		// double would never exercise any of that and would prove nothing.
+		// The bearer challenge ran the way the real SDK runs it:
+		// KeyVaultCredentialPolicy sends the
+		// first request to a new authority unauthenticated with its body withheld
+		// (Content-Length:
+		// 0), learns the scope from the 401, then replays it with the token and the
+		// body. A
+		// trusting double would exercise none of that.
 		int firstBearer = indexOfFirst(requests, RecordedRequest::bearerTokenPresent);
 		assertThat(firstBearer).isGreaterThan(0);
 		assertThat(requests.get(0).bearerTokenPresent()).isFalse();
@@ -267,9 +266,9 @@ class KeyVaultSdkContractTest {
 	}
 
 	/**
-	 * Only the token *issuer* is faked here: the header path (challenge parsing,
-	 * {@code Authorization: Bearer}, retry) is the genuine
-	 * {@code BearerTokenAuthenticationPolicy}.
+	 * Only the token *issuer* is faked: the header path (challenge parsing,
+	 * {@code Authorization:
+	 * Bearer}, retry) is the genuine {@code BearerTokenAuthenticationPolicy}.
 	 */
 	private static final class FakeTokenCredential implements TokenCredential {
 		@Override

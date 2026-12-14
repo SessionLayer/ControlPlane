@@ -29,16 +29,12 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.UnaryOperator;
 
 /**
- * A Vault SSH engine double that behaves like the real one where it matters to
- * the Control Plane: it assembles and signs a real certificate from the request
- * <b>and its role settings</b> - role defaults fill an empty extension or
- * critical-option set, a role that refuses caller key ids substitutes its own,
- * {@code valid_after} is its clock minus {@code not_before_duration},
- * {@code valid_before} its clock plus the TTL, and principals come back sorted.
- * Each knob reproduces one way a real role or mount can be configured, so the
- * checks the Control Plane makes on what comes back are exercised against the
- * same shapes the real servers produce (the integration tests confirm them
- * against Vault and OpenBao).
+ * Signs a real certificate from the request <b>and its role settings</b>: role
+ * defaults fill an empty extension or critical-option set, a role that refuses
+ * caller key ids substitutes its own, {@code valid_after} is its clock minus
+ * {@code not_before_duration}, {@code valid_before} its clock plus the TTL, and
+ * principals come back sorted. Each knob reproduces one real role or mount
+ * configuration (the integration tests confirm them against Vault and OpenBao).
  */
 public final class FakeVaultSshEngine implements VaultSshEngine {
 

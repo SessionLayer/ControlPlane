@@ -27,9 +27,8 @@ class AwsKmsSignerFactoryTest {
 			+ "1234abcd-12ab-34cd-56ef-1234567890ab";
 
 	/**
-	 * Taken from the real parse rather than written out, so a change to the
-	 * redaction shape reaches these assertions instead of leaving them agreeing
-	 * with a literal nobody maintains.
+	 * Taken from the real parse, so a change to the redaction shape reaches these
+	 * assertions.
 	 */
 	private static final String REDACTED_ARN = KmsKeyArn
 			.parse(KEY_ARN, new KmsKeyArn.Anchor("aws", "us-east-1", ACCOUNT_ID)).redacted();
@@ -67,10 +66,9 @@ class AwsKmsSignerFactoryTest {
 	}
 
 	/**
-	 * Asserting only that construction does not throw passes just as well if the
-	 * override branch is deleted. What has to hold is that the client is actually
-	 * pointed at it - checked by attempting a call and reading back where it went,
-	 * since the SDK exposes no accessor for the configured endpoint.
+	 * Construction not throwing passes even if the override branch is deleted, so a
+	 * call is attempted and where it went is read back (the SDK exposes no endpoint
+	 * accessor).
 	 */
 	@Test
 	void pointsTheClientAtAnApprovedEndpointOverride() throws Exception {
@@ -82,10 +80,11 @@ class AwsKmsSignerFactoryTest {
 			properties.setTimeout(Duration.ofMillis(750));
 
 			try (AwsKmsSignerFactory factory = new AwsKmsSignerFactory(properties)) {
-				// The socket accepts and never answers, so the call can only end in this
-				// client's own timeout - and only if the request went to the override
-				// rather than to the region's real KMS endpoint, which would have
-				// resolved and failed differently.
+				// The socket never answers, so the call can only end in this client's own
+				// timeout,
+				// and only if the request went to the override rather than the region's real
+				// KMS
+				// endpoint.
 				assertThatThrownBy(() -> factory
 						.fetchPublicKey(KmsKeyArn.parse(KEY_ARN, new KmsKeyArn.Anchor("aws", "us-east-1", ACCOUNT_ID))))
 						.isInstanceOf(SdkClientException.class);
@@ -100,10 +99,9 @@ class AwsKmsSignerFactoryTest {
 	}
 
 	/**
-	 * The response's key id is the one hop nothing else verifies: what comes back
-	 * here becomes the pinned public key, so an endpoint, proxy or redirect
-	 * answering for a different key would pin the CA to a key the operator never
-	 * chose - and every later signature would verify against it perfectly.
+	 * The response's key id is the one hop nothing else verifies: it becomes the
+	 * pinned public key, so an endpoint, proxy or redirect answering for a
+	 * different key would pin a key the operator never chose.
 	 */
 	@Test
 	void rejectsAResponseForADifferentKeyThanTheOneRequested() {
@@ -123,9 +121,9 @@ class AwsKmsSignerFactoryTest {
 	}
 
 	/**
-	 * An encryption key cannot sign at all. Refused at adoption rather than left to
-	 * the first certificate, because {@code kms:DescribeKey} is deliberately not in
-	 * this seam's required IAM surface - this response is the only look it gets.
+	 * An encryption key cannot sign. Refused at adoption because
+	 * {@code kms:DescribeKey} is not in this seam's required IAM surface, so this
+	 * response is the only look it gets.
 	 */
 	@Test
 	void rejectsAKeyThatIsNotForSigning() {
@@ -154,10 +152,9 @@ class AwsKmsSignerFactoryTest {
 	}
 
 	/**
-	 * The curve is checked against the JCA's own P-256 parameters rather than
-	 * trusted from {@code keySpec}: the SPKI is what gets persisted and what every
-	 * certificate this CA issues carries, so a response whose declared spec and
-	 * actual key disagree must not be the one that wins.
+	 * The curve is checked against the JCA's P-256 parameters, not trusted from
+	 * {@code keySpec}: the SPKI is persisted and carried by every certificate this
+	 * CA issues.
 	 */
 	@Test
 	void rejectsAnSpkiOnAnotherCurveEvenWhenTheDeclaredSpecSaysP256() {

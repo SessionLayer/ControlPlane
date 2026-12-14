@@ -21,12 +21,11 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
- * FR-BOOT-2, the configured-subject path: a Control Plane that first boots
- * against an empty database with {@code sessionlayer.bootstrap.admin-subject}
- * set binds that subject to the platform-admin role, audits it, completes
- * bootstrap and never arms a printed credential. A database of its own, so the
- * boot is a genuine first one; the context is closed with the class, since
- * nothing else can reuse a context whose database is gone.
+ * The configured-subject path: a first boot against an empty database with
+ * {@code sessionlayer.bootstrap.admin-subject} set binds that subject to the
+ * platform-admin role, audits it, completes bootstrap and never arms a printed
+ * credential. Own database so the boot is genuinely a first one; the context
+ * closes with the class since nothing can reuse it once the database is gone.
  */
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)

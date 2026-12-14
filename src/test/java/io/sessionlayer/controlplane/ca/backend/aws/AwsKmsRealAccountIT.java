@@ -19,20 +19,17 @@ import org.junit.jupiter.api.Test;
  * ./mvnw -B -ntp verify -Preal-cloud -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false
  * </pre>
  *
- * Tagged {@code real-cloud}: the default {@code verify} leaves it out, so it is
- * neither run nor counted as skipped, and the {@code real-cloud} profile runs
- * the real-cloud tests and nothing else. Asking for the profile is asking for
- * this test, so a missing or malformed key ARN fails it rather than skipping
- * it. Running it alone also matters for another reason: the {@link LocalKms}
- * fixture the other KMS tests share installs its placeholder credentials into
- * this JVM's system properties, which are the first link of the default chain
- * and would shadow the operator's.
+ * Tagged {@code real-cloud}: the default {@code verify} leaves it out, and the
+ * {@code real-cloud} profile runs only real-cloud tests. Asking for the profile
+ * is asking for this test, so a missing or malformed key ARN fails it rather
+ * than skipping it. It must run alone too: the {@link LocalKms} fixture
+ * installs placeholder credentials in system properties, the default chain's
+ * first link, which would shadow the operator's.
  *
  * <p>
  * The key must be {@code ECC_NIST_P256} with {@code SIGN_VERIFY} usage.
- * Credentials come from the SDK's default chain - environment, profile, web
- * identity or instance role, whichever the caller already has. The permissions
- * needed are the two actions this seam ever performs, on the one key:
+ * Credentials come from the SDK's default chain. The permissions needed are the
+ * two actions this seam performs, on the one key:
  *
  * <pre>
  * {

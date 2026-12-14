@@ -48,9 +48,9 @@ class AuditEventSearchServiceTest {
 	}
 
 	/**
-	 * The chain columns are stripped inside the service, so a controller cannot
-	 * assemble a response carrying them from a scope-filtered read even if it
-	 * copies every field unconditionally - which is what it does.
+	 * The chain columns are stripped inside the service, so a controller that
+	 * copies every field unconditionally (which it does) still cannot return them
+	 * from a scope-filtered read.
 	 */
 	@Test
 	void aScopedReadNeverCarriesTheChainColumns() {
@@ -60,8 +60,9 @@ class AuditEventSearchServiceTest {
 		AuditEvent seeded = store.search(query("probe.scope")).block().items().get(0);
 		assertThat(seeded.recordHash()).isNotBlank();
 
-		// A scope the event IS inside, so the row comes back and only the chain is
-		// withheld - not a row that was filtered out anyway.
+		// A scope the event IS inside, so the row comes back with only the chain
+		// withheld, not
+		// filtered out.
 		ObjectNode scope = JsonNodeFactory.instance.objectNode();
 		scope.set("users", JsonNodeFactory.instance.arrayNode().add("carol"));
 		AuditEvent scoped = service.get(seeded.id(), "admin", ScopeGrant.scoped(List.of(scope))).block();

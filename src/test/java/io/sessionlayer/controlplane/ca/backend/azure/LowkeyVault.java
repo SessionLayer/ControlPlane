@@ -22,24 +22,23 @@ import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.DockerImageName;
 
 /**
- * A Lowkey Vault container: real P-256 keys and real ES256 signatures over the
- * Key Vault REST protocol, behind the same bearer challenge Key Vault sends.
+ * Real P-256 keys and ES256 signatures over the Key Vault REST protocol, behind
+ * the same bearer challenge Key Vault sends.
  *
  * <p>
- * The vault is {@code https://lowkey.localhost:<port>}, and its challenge names
- * the resource {@code https://<resource host>}. The SDK sends a token only to a
- * vault whose host is a subdomain of the challenge's resource, as
- * {@code myvault.vault.azure.net} is of {@code vault.azure.net}. With the
- * resource host {@code localhost}, the production client accepts the challenge
- * with its verification on; any other resource host is a vault that asks for a
- * token meant for someone else.
+ * The vault is {@code https://lowkey.localhost:<port>} and its challenge names
+ * {@code
+ * https://<resource host>}. The SDK sends a token only to a vault whose host is
+ * a subdomain of that resource. With resource host {@code localhost} the
+ * production client accepts the challenge with verification on; any other
+ * resource host is a vault asking for a token meant for someone else.
  *
  * <p>
- * Where Lowkey differs from Key Vault, and the tests account for it: it accepts
- * any bearer token, so a token's validity is not checked here; a disabled key
- * answers a read with 404 and a sign with 500, where Key Vault answers 403 to
- * both ({@code KeyVaultSdkContractTest} covers the 403); and its TLS
- * certificate is self-signed, published on its plain-HTTP metadata port.
+ * Where Lowkey differs from Key Vault: it accepts any bearer token; a disabled
+ * key answers a read with 404 and a sign with 500, where Key Vault answers 403
+ * to both ({@code
+ * KeyVaultSdkContractTest} covers the 403); and its TLS certificate is
+ * self-signed, published on its plain-HTTP metadata port.
  */
 final class LowkeyVault implements AutoCloseable {
 
@@ -94,9 +93,7 @@ final class LowkeyVault implements AutoCloseable {
 		return requests;
 	}
 
-	/**
-	 * Freezes the vault: connections are accepted by the kernel and never answered.
-	 */
+	/** Freezes the vault: the kernel accepts connections and nothing answers. */
 	void pause() {
 		container.getDockerClient().pauseContainerCmd(container.getContainerId()).exec();
 	}
@@ -106,8 +103,8 @@ final class LowkeyVault implements AutoCloseable {
 	}
 
 	/**
-	 * A PKCS#12 trust store holding only the emulator's certificate, written to
-	 * {@code dir}. Every Lowkey container serves the same built-in certificate.
+	 * A PKCS#12 trust store holding only the emulator's certificate (every Lowkey
+	 * container serves the same one), written to {@code dir}.
 	 */
 	Trust trust(Path dir) throws Exception {
 		String metadata = "http://" + container.getHost() + ":" + container.getMappedPort(METADATA_PORT)

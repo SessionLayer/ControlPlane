@@ -34,9 +34,9 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 /**
- * There is no code path from a key-service {@code ca_config} row to
- * {@link LocalCaFactory}: a CA the operator configured for Key Vault, KMS or
- * Vault must never fall back to signing from the database.
+ * No code path leads from a key-service {@code ca_config} row to
+ * {@link LocalCaFactory}: a CA configured for Key Vault, KMS or Vault must
+ * never fall back to signing from the database.
  */
 class CaSignerServiceTest {
 
@@ -50,7 +50,6 @@ class CaSignerServiceTest {
 		}
 	}
 
-	/** A well-formed Key Vault version: 32 lowercase hex characters. */
 	private static final String VERSION = "abcdef0123456789abcdef0123456789";
 
 	private static final String KEY_ARN = "arn:aws:kms:us-east-1:111122223333:key/"
@@ -107,8 +106,8 @@ class CaSignerServiceTest {
 	}
 
 	/**
-	 * An external CA's private key is not the Control Plane's to use: whatever asks
-	 * it to sign is refused, and no other key answers instead.
+	 * An external CA's private key is not the Control Plane's to use: signing is
+	 * refused and no other key answers instead.
 	 */
 	@Test
 	void anExternalCaNeverSignsAndNeverFallsBackToAnotherKey() {
@@ -361,9 +360,8 @@ class CaSignerServiceTest {
 	}
 
 	/**
-	 * An alias is refused by {@link KmsKeyArn} at sign time as well as at the write
-	 * path - a row that predates the rule, or one written around it, still cannot
-	 * produce a signer.
+	 * An alias is refused at sign time as well as on the write path, so a row that
+	 * predates the rule or bypassed it still cannot produce a signer.
 	 */
 	@Test
 	void kmsConfiguredCaWithAnAliasKeyReferenceFailsClosed() {
@@ -405,11 +403,10 @@ class CaSignerServiceTest {
 	}
 
 	/**
-	 * This message is logged at WARN on every certificate request the CA takes, and
-	 * the reference it describes comes out of {@code ca_config} rather than from a
-	 * caller - so unlike the write path's {@code 422}, echoing it would write the
-	 * AWS account id into the Control Plane's log at request volume. The failure
-	 * still has to say which rule broke, or an operator cannot act on it.
+	 * Logged at WARN on every certificate request, and the reference comes from
+	 * {@code ca_config}, not a caller: unlike the write path's {@code 422}, echoing
+	 * it would put the AWS account id in the log at request volume. It must still
+	 * say which rule broke.
 	 */
 	@Test
 	void anUnusableKmsReferenceIsReportedWithoutTheAccountId() {

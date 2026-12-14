@@ -8,9 +8,8 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * A key service that accepts every connection and never answers: no TLS
- * handshake, no response. What a hung or blackholed endpoint looks like to a
- * client whose connect succeeds.
+ * Accepts every connection and never answers: no TLS handshake, no response. A
+ * hung or blackholed endpoint whose connect succeeds.
  */
 public final class SilentEndpoint implements AutoCloseable {
 
@@ -34,7 +33,7 @@ public final class SilentEndpoint implements AutoCloseable {
 		return server.getLocalPort();
 	}
 
-	/** Connections accepted so far: one per attempt a client made. */
+	/** One per attempt a client made. */
 	public int connections() {
 		return accepted.size();
 	}

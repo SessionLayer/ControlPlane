@@ -35,7 +35,6 @@ class AzureKeyVaultRotationIT extends AbstractAuthIT {
 	private static final String VAULT_URI = "https://myvault.vault.azure.net";
 	private static final String ACTOR = "svc-azkv-it";
 
-	/** A well-formed Key Vault version: 32 lowercase hex characters. */
 	private static final String VERSION = "abcdef0123456789abcdef0123456789";
 
 	@TestConfiguration
@@ -68,9 +67,8 @@ class AzureKeyVaultRotationIT extends AbstractAuthIT {
 
 	@AfterEach
 	void resetCas() {
-		// runtime.ca_key_material has NO FK to config.ca_config (a snapshot ref
-		// across the runtime/config boundary), so its rows do not cascade - they are
-		// left behind and each test seeds its own ids.
+		// ca_key_material has no FK to ca_config, so its rows survive cleanup; each
+		// test seeds its own ids.
 		CaConfigCleanup.deleteAll(db);
 		Mockito.reset(azureFactory);
 	}
@@ -119,13 +117,10 @@ class AzureKeyVaultRotationIT extends AbstractAuthIT {
 	}
 
 	/**
-	 * {@code CaConfigService.validate} calls {@code KeyVaultKeyReference.parse}
-	 * itself (pre-commit, before {@code rotation.provisionIncoming} is ever
-	 * reached), so this surfaces as {@link ApiProblemException} at the service
-	 * boundary rather than the raw {@code InvalidKeyReference}
-	 * {@link AzureKeyVaultCaProvisioner} would throw if it were ever reached
-	 * directly - belt and suspenders: the provisioner's own parse is defense in
-	 * depth for any caller that does not pre-validate.
+	 * Validation parses the reference pre-commit, so this surfaces as
+	 * {@link ApiProblemException}, not the raw {@code InvalidKeyReference}; the
+	 * provisioner's own parse is defense in depth for callers that do not
+	 * pre-validate.
 	 */
 	@Test
 	void aVersionLessReferenceIsRefusedAtRotationAndWritesNothing() {

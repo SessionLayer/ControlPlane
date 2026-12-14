@@ -28,14 +28,13 @@ import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 
 /**
- * A throwaway self-signed TLS server identity for {@link KeyVaultRestDouble},
- * built with BouncyCastle the same way {@code ca.mtls.X509Certificates} does.
- * Distinct from that helper: this is a leaf (not a CA), EKU {@code serverAuth},
- * and carries both a {@code dNSName=localhost} and an
- * {@code iPAddress=127.0.0.1} SAN - JSSE's HTTPS endpoint-identification
- * algorithm matches an IP-literal hostname only against an iPAddress SAN, so a
- * dNSName SAN alone would fail the exact "127.0.0.1" URL the double is
- * addressed by.
+ * A leaf (not a CA) with EKU {@code serverAuth}, built with BouncyCastle like
+ * {@code
+ * ca.mtls.X509Certificates}. It carries both {@code dNSName=localhost} and
+ * {@code
+ * iPAddress=127.0.0.1} SANs: JSSE's endpoint identification matches an
+ * IP-literal hostname only against an iPAddress SAN, so a dNSName alone would
+ * fail the exact "127.0.0.1" URL the double is addressed by.
  */
 final class TestServerTls {
 

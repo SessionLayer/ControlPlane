@@ -65,9 +65,10 @@ class AzureKeyVaultCaProvisionerTest {
 		assertThat(config.caKind()).isEqualTo("session");
 		assertThat(config.rotationState()).isEqualTo("incoming");
 		assertThat(config.algorithm()).isEqualTo("ecdsa-p256");
-		// Canonical, not the raw input string: the query string is gone, proving
-		// this is rebuilt from the parsed KeyVaultKeyReference rather than persisted
-		// verbatim from an attacker- or operator-supplied string.
+		// Canonical, not the raw input: the query string is gone, so it is rebuilt from
+		// the parsed
+		// reference rather than persisted verbatim from an attacker- or
+		// operator-supplied string.
 		assertThat(config.keyReference()).isEqualTo("https://myvault.vault.azure.net/keys/ssh-ca/" + VERSION);
 
 		CaKeyMaterial material = result.material();
@@ -88,8 +89,7 @@ class AzureKeyVaultCaProvisionerTest {
 		assertThatThrownBy(() -> provisioner.provision(new Request("session", "session-ca", "incoming",
 				"https://myvault.vault.azure.net/keys/ssh-ca", "ecdsa-p256"))).isInstanceOf(InvalidKeyReference.class);
 
-		// vaultUri() is called to build the allow-list anchor argument itself;
-		// fetchPublicKey is the actual vault call, and it must never happen.
+		// fetchPublicKey is the real vault call and must never happen.
 		verify(factory, org.mockito.Mockito.never()).fetchPublicKey(any());
 	}
 

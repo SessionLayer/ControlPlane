@@ -28,9 +28,9 @@ import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 
 /**
- * A throwaway self-signed TLS server identity, generated at run time so no key
- * material is ever committed. The certificate doubles as the CA bundle a client
- * is configured with ({@code sessionlayer.ca.vault.tls.ca-file}).
+ * Generated at run time so no key material is committed. The certificate
+ * doubles as the CA bundle a client is configured with
+ * ({@code sessionlayer.ca.vault.tls.ca-file}).
  */
 public final class VaultTestTls {
 
@@ -39,7 +39,6 @@ public final class VaultTestTls {
 
 	public record Identity(SSLContext serverContext, X509Certificate certificate) {
 
-		/** The certificate as a PEM file, the shape an operator's CA bundle has. */
 		public Path writePem(Path directory) {
 			try {
 				String pem = "-----BEGIN CERTIFICATE-----\n"

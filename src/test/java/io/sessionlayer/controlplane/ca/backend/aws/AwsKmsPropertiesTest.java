@@ -49,10 +49,9 @@ class AwsKmsPropertiesTest {
 	}
 
 	/**
-	 * An account id is exactly twelve digits. A shorter or non-numeric one cannot
-	 * be the account any real key ARN names, so accepting it would leave the
-	 * allow-list anchor comparing against a value that matches nothing - a CA that
-	 * can never be adopted, discovered at rotation rather than at boot.
+	 * An account id is exactly twelve digits; anything else matches no real key
+	 * ARN, leaving a CA that can never be adopted, found at rotation rather than at
+	 * boot.
 	 */
 	@Test
 	void enabledWithAMalformedAccountIdRefusesToStart() {
@@ -89,12 +88,10 @@ class AwsKmsPropertiesTest {
 	}
 
 	/**
-	 * The gated decision is whether an override is set at all, not which scheme it
-	 * uses. Whoever answers the endpoint supplies the public key the CA is pinned
-	 * to - so the pinning verification cannot bound a redirect, having been
-	 * bootstrapped through it - and receives the credentials SigV4 signs each
-	 * request with. An `https` URL to an arbitrary host is exactly the case a
-	 * scheme check waves through, so it is the one asserted here.
+	 * The gate is whether an override is set at all, not its scheme: whoever
+	 * answers supplies the public key the CA is pinned to (so pinning cannot bound
+	 * a redirect) and receives the SigV4-signed credentials. An {@code https} URL
+	 * to an arbitrary host is the case a scheme check waves through.
 	 */
 	@Test
 	void anEndpointOverrideRefusesToStartUnlessExplicitlyAllowed() {

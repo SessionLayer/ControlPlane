@@ -20,7 +20,6 @@ class AuditRecordHashChainTest {
 		List<AuditEvent> events = events(50);
 		String head = AuditRecordHash.recordHash(AuditRecordHash.GENESIS, events.getFirst());
 
-		// What record() does per row: link the event onto the current head.
 		List<AuditEvent> sequential = new ArrayList<>();
 		String prev = head;
 		for (AuditEvent event : events) {

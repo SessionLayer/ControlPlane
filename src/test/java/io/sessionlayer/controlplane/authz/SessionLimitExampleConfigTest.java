@@ -30,8 +30,9 @@ class SessionLimitExampleConfigTest {
 				"sessionlayer.session-limits.default-max-session-seconds",
 				"sessionlayer.session-limits.default-idle-timeout-seconds");
 
-		// The example shows the values a fresh install already stores, so it can
-		// never drift from what an operator gets without it.
+		// The example shows the values a fresh install already stores, so it cannot
+		// drift from
+		// them.
 		SessionLimitProperties bound = bind(example);
 		assertThat(bound.getDefaultMaxConcurrent()).isEqualTo(OperatorSettings.DEFAULT_MAX_CONCURRENT_SESSIONS)
 				.isEqualTo(10);
@@ -60,7 +61,8 @@ class SessionLimitExampleConfigTest {
 		assertThat(bound.getDefaultIdleTimeoutSeconds()).isEqualTo(OperatorSettings.DEFAULT_IDLE_TIMEOUT_SECONDS);
 		assertThat(bound.getLeaseExtension()).isEqualTo(Duration.ofMinutes(15));
 		// The commented grace is the effective default: the code floors it at, and
-		// defaults it to, the lease-extension window.
+		// defaults it to,
+		// the lease-extension window.
 		SessionLimitProperties defaults = new SessionLimitProperties();
 		defaults.applyFloors();
 		assertThat(bound.getReaper().getGrace()).isEqualTo(defaults.getReaper().getGrace())

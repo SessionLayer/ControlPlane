@@ -18,10 +18,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * Adopting an external CA reads nothing from anywhere: the key reference is the
- * key. What adoption decides is whether that key may back this kind, and
- * whether the Control Plane knows how to read the identities its certificates
- * carry.
+ * The key reference is the key, so adoption reads nothing. It decides whether
+ * that key may back this kind and whether the Control Plane can read the
+ * identities its certificates carry.
  */
 class ExternalCaProvisionerTest {
 

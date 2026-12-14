@@ -16,10 +16,6 @@ import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 import reactor.test.StepVerifier;
 
-/**
- * One verification at a time per replica, and every verification is audited as
- * audit.verify with its outcome.
- */
 class AuditChainVerificationServiceTest {
 
 	private final StubStore store = new StubStore();

@@ -24,12 +24,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * Adoption verifies an operator-owned mount and role and pins the CA key the
- * role signs with. It refuses, before anything is written, a role whose
- * settings would make Vault produce certificates outside the profile for the CA
- * kind - and, for the user-facing CA, a role that would let its users pick
- * their own identity, give them no identity at all, or move them onto another
- * issuer's key.
+ * Adoption pins the CA key the operator-owned role signs with, and refuses
+ * before anything is written a role whose settings would yield certificates
+ * outside the CA kind's profile. For the user-facing CA that includes a role
+ * letting users pick their own identity, giving them none, or moving them onto
+ * another issuer's key.
  */
 class VaultSshCaProvisionerTest {
 
@@ -108,10 +107,10 @@ class VaultSshCaProvisionerTest {
 	}
 
 	/**
-	 * A namespace can be given in the header or as a path prefix: mount {@code ssh}
-	 * in namespace {@code ns1} and mount {@code ns1/ssh} with none are one mount
-	 * with one key on OpenBao, so they must be one claim - or a mount retired from
-	 * one kind could be adopted for another under its other name.
+	 * A namespace in the header or as a path prefix is one mount with one key on
+	 * OpenBao ({@code
+	 * ssh} in {@code ns1} and {@code ns1/ssh}), so it must be one claim, or a mount
+	 * retired from one kind could be adopted for another under its other name.
 	 */
 	@Test
 	void aMountNamedThroughTheNamespaceAndThroughItsPathIsOneContainer() {
@@ -146,7 +145,7 @@ class VaultSshCaProvisionerTest {
 
 	/**
 	 * An OpenBao role pinned to an issuer signs with that issuer's key, which
-	 * {@code config/ca} (the mount's default issuer) does not report.
+	 * {@code config/ca} (the default issuer) does not report.
 	 */
 	@Test
 	void aRolePinnedToAnIssuerHasThatIssuersKeyPinned() {
@@ -263,9 +262,8 @@ class VaultSshCaProvisionerTest {
 	}
 
 	/**
-	 * The resolver derives the identity from the certificate's key id, so a
-	 * user-facing role that lets the requester choose it lets any user claim any
-	 * identity.
+	 * The resolver derives identity from the certificate's key id, so a user-facing
+	 * role letting the requester choose it lets any user claim any identity.
 	 */
 	@Test
 	void aUserFacingRoleThatLetsTheRequesterChooseTheKeyIdIsRefused() {
@@ -285,9 +283,9 @@ class VaultSshCaProvisionerTest {
 
 	/**
 	 * Vault expands only {@code {{token_display_name}}}, {@code {{role_name}}} and
-	 * {@code {{public_key_hash}}} in a key id. Only the first names the signer; the
-	 * second is the same for everyone on the role and the third differs on every
-	 * certificate.
+	 * {@code
+	 * {{public_key_hash}}} in a key id. Only the first names the signer: the second
+	 * is the same for everyone on the role, the third differs on every certificate.
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = {"{{role_name}}", "{{public_key_hash}}", "machine-build01",
@@ -326,10 +324,9 @@ class VaultSshCaProvisionerTest {
 	}
 
 	/**
-	 * OpenBao reports {@code issuer_ref}. A user-facing role floating on the
-	 * mount's default follows the default wherever it is moved - onto the session
-	 * CA's issuer included, which nodes trust - and no per-signature check catches
-	 * it, because users sign on it themselves.
+	 * A user-facing role floating on OpenBao's default issuer follows the default
+	 * wherever it moves, onto the session CA's issuer included, and no
+	 * per-signature check catches it because users sign on it themselves.
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = {"default", ""})

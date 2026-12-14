@@ -15,10 +15,12 @@ import reactor.core.publisher.Mono;
 class AuthMaintenanceServiceTest {
 
 	// pruneOnStartup() runs off ApplicationReadyEvent, where a throw crash-loops
-	// the whole process - so blocking on a wedged query (lock contention, a
-	// rolling-upgrade instance racing another for the same rows) would take CP boot
-	// down for an auth-maintenance problem. The listener must return immediately
-	// regardless of how long the prune takes.
+	// the process, so
+	// blocking on a wedged query (lock contention, a rolling-upgrade instance
+	// racing for the same
+	// rows) would take CP boot down: the listener must return immediately however
+	// long the prune
+	// takes.
 	@SuppressWarnings("unchecked")
 	@Test
 	void startupPruneNeverBlocksTheCallingThreadEvenOnAWedgedQuery() {

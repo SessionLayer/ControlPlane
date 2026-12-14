@@ -99,7 +99,8 @@ class DecisionContextCodecTest {
 
 		assertThat(proto.getIdleTimeoutSeconds()).isZero();
 		// Field 17 is truly ABSENT, not encoded-as-zero: clearing it changes nothing,
-		// so a no-idle-policy decision maintains byte-identity across versions.
+		// so a
+		// no-idle-policy decision keeps byte-identity across versions.
 		assertThat(proto.toBuilder().clearIdleTimeoutSeconds().build().toByteArray()).isEqualTo(bytes);
 	}
 
@@ -115,7 +116,8 @@ class DecisionContextCodecTest {
 	}
 
 	// No maximum duration is field 18 absent, which a verifier reads as 0 ("no
-	// maximum"), not an encoded zero.
+	// maximum"), not an
+	// encoded zero.
 	@Test
 	void noSessionDeadlineLeavesField18Absent() {
 		DecisionContext ctx = new DecisionContext(UUID.randomUUID(), "node-a", List.of("deploy"), List.of("shell"),

@@ -97,10 +97,9 @@ class UserCertificateVerifierTest {
 	}
 
 	/**
-	 * A CA that restricted a certificate to one command meant it: nothing
-	 * downstream enforces {@code force-command}, so the certificate is refused, as
-	 * OpenSSH refuses a critical option it will not enforce, rather than opening a
-	 * full shell.
+	 * Nothing downstream enforces {@code force-command}, so the certificate is
+	 * refused (as OpenSSH refuses a critical option it will not enforce) rather
+	 * than opening a full shell.
 	 */
 	@Test
 	void forceCommandIsRefusedBecauseNothingEnforcesIt() {
@@ -129,9 +128,9 @@ class UserCertificateVerifierTest {
 
 	@Test
 	void ed25519CertifiedKeyIsParsedAndVerified() {
-		// A cert whose certified key is ed25519 (one type-specific field) but signed by
-		// our ECDSA user CA - the skip map must land on `serial`, and the ECDSA CA
-		// signature is what is verified.
+		// Certified key is ed25519 (one type-specific field) but the CA is ECDSA: the
+		// skip map must land
+		// on `serial`, and the ECDSA CA signature is what is verified.
 		byte[] tbs = ed25519UserCertTbs("bob@corp", List.of("deploy"));
 		byte[] cert = new SshWriter().writeBytes(tbs).writeString(sign(tbs)).toByteArray();
 		Verdict verdict = UserCertificateVerifier.verify(cert, List.of(caLine), "10.0.0.5", Instant.now(), SKEW);

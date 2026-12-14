@@ -65,8 +65,7 @@ class EcdsaSignaturesTest {
 		SshReader r = new SshReader(blob);
 		assertThat(r.readStringUtf8()).isEqualTo("ecdsa-sha2-nistp256");
 		SshReader inner = new SshReader(r.readString());
-		// 0x80 has the high bit set -> mpint gets a leading 0x00 (2 bytes); 0x7F does
-		// not.
+		// 0x80 has the high bit set -> mpint gets a leading 0x00; 0x7F does not.
 		assertThat(inner.readMpint()).isEqualTo(BigInteger.valueOf(0x80));
 		assertThat(inner.readMpint()).isEqualTo(BigInteger.valueOf(0x7F));
 	}

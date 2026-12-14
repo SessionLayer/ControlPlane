@@ -117,8 +117,10 @@ class AgentRenewalServiceTest {
 		assertThat(lock.getValue().expiresAt()).isNull();
 		assertThat(lock.getValue().targetSelector().get("node_ids").get(0).stringValue()).isEqualTo(NODE.toString());
 		// The lock must also name the agent IDENTITY: an agent peer is matched by its
-		// agent id (URI SAN), never by the node UUID, so a node_ids-only selector could
-		// not refuse the cloned agent's control channel at the Gateway.
+		// agent id (URI
+		// SAN), never the node UUID, so a node_ids-only selector could not refuse the
+		// clone's
+		// control channel.
 		assertThat(lock.getValue().targetSelector().get("identities").get(0).stringValue()).isEqualTo(AGENT.toString());
 
 		verify(lockFeedHub).publishAdded(any(AccessLock.class));
@@ -127,9 +129,11 @@ class AgentRenewalServiceTest {
 		verify(mtlsCa, never()).activeBackend();
 	}
 
-	// Two holders of one credential presenting the right generation at the same
-	// moment: the loser of the optimistic-lock race is the clone, and the Agent
-	// must see the same reason as on the direct compare.
+	// Two holders of one credential presenting the right generation at once: the
+	// loser of the
+	// optimistic-lock race is the clone, and the Agent must see the same reason as
+	// on a direct
+	// compare.
 	@Test
 	void aLostGenerationRaceIsRefusedAsAGenerationMismatch() {
 		when(agentIdentities.findById(AGENT)).thenReturn(Mono.just(identity("fp0", 0, "active")));
@@ -163,20 +167,22 @@ class AgentRenewalServiceTest {
 	}
 
 	// A lost or late RenewAgentIdentity response makes the Agent retry with the
-	// SAME stale generation and CSR, which is otherwise indistinguishable from a
-	// clone: locking there is a false positive and a permanent outage. The receipt
-	// committed alongside the first renewal lets the identical retry replay the
-	// already-issued cert instead.
+	// SAME stale
+	// generation and CSR, indistinguishable from a clone: locking there is a false
+	// positive and a
+	// permanent outage. The receipt committed with the first renewal lets the
+	// identical retry
+	// replay the cert.
 	@Test
 	void retryAfterCommittedRenewalReplaysInsteadOfLocking() {
 		byte[] csr = MtlsTestSupport.csr(MtlsTestSupport.generateEcKeyPair(), "node-x");
 		IssuedAgentIdentity first = performInitialRenewal(csr);
 		assertThat(first.generation()).isEqualTo(1);
 
-		// Captured post-hoc (not via a when()-time capture): setUp() already stubs
-		// renewalReceipts.save(any()) generically, and re-stubbing it with a captor
-		// mid-test would invoke that existing stub for real to register the new one,
-		// answering with the captor's not-yet-captured (null) value -> NPE.
+		// Captured post-hoc: setUp() already stubs renewalReceipts.save(any()), and
+		// re-stubbing
+		// with a captor mid-test would invoke that stub for real and answer with a null
+		// -> NPE.
 		ArgumentCaptor<AgentRenewalReceipt> receiptCaptor = ArgumentCaptor.forClass(AgentRenewalReceipt.class);
 		verify(renewalReceipts).save(receiptCaptor.capture());
 		AgentRenewalReceipt savedReceipt = receiptCaptor.getValue();
@@ -198,9 +204,10 @@ class AgentRenewalServiceTest {
 				.save(org.mockito.ArgumentMatchers.argThat(saved -> "locked".equals(saved.status())));
 	}
 
-	// Clone detection must stay intact: a stale generation presented with a
-	// DIFFERENT CSR key never matches the receipt (a clone holds its own keypair,
-	// even when it authenticates with a stolen - still validly pinned -
+	// Clone detection stays intact: a stale generation with a DIFFERENT CSR key
+	// never matches the
+	// receipt (a clone holds its own keypair, even with a stolen, still validly
+	// pinned,
 	// certificate).
 	@Test
 	void staleGenerationWithDifferentCsrKeyStillLocksDespiteExistingReceipt() {

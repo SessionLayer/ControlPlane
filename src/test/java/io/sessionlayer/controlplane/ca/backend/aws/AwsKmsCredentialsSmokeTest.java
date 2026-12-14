@@ -16,9 +16,9 @@ class AwsKmsCredentialsSmokeTest {
 	@Test
 	void theDefaultCredentialChainAndTheApache5TransportBothBuild() {
 		assertThatCode(() -> {
-			// Built and closed without resolving a credential: the chain does no I/O
-			// until a request needs one, which is what keeps bean construction off the
-			// network. Resolving here would make this test require an AWS environment.
+			// No credential is resolved: the chain does no I/O until a request needs one,
+			// and
+			// resolving here would make this test require an AWS environment.
 			try (DefaultCredentialsProvider credentials = DefaultCredentialsProvider.builder().build()) {
 				assertThat(credentials).isNotNull();
 				Apache5HttpClient.builder().build().close();
@@ -28,10 +28,9 @@ class AwsKmsCredentialsSmokeTest {
 
 	/**
 	 * The async Netty transport is excluded because it is compiled against Netty
-	 * 4.1 while this service runs 4.2. Excluding it is only worth anything if it
-	 * stays excluded, and no compile error would ever report its return: it is a
-	 * runtime-scoped transitive that becomes the default the moment an async client
-	 * is built.
+	 * 4.1 while this service runs 4.2. No compile error would report its return: it
+	 * is a runtime-scoped transitive that becomes the default the moment an async
+	 * client is built.
 	 */
 	@Test
 	void theAsyncNettyTransportIsNotOnTheClasspath() {
@@ -40,9 +39,9 @@ class AwsKmsCredentialsSmokeTest {
 	}
 
 	/**
-	 * An eager call here would make bean creation depend on KMS being reachable at
-	 * startup, which turns a key-service outage into a Control Plane that will not
-	 * boot rather than one CA that cannot sign.
+	 * An eager call would make bean creation depend on KMS being reachable, turning
+	 * a key-service outage into a Control Plane that will not boot rather than one
+	 * CA that cannot sign.
 	 */
 	@Test
 	void constructingTheFactoryConnectsToNothing() throws Exception {

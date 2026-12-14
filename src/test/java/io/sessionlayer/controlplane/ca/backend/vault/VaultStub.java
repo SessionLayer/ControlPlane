@@ -17,11 +17,9 @@ import java.util.concurrent.Executors;
 import javax.net.ssl.SSLContext;
 
 /**
- * A scripted HTTP(S) server standing in for Vault, for the transport-level
- * tests of {@link VaultSshClient}: it records every request exactly as it
- * arrived and answers from a per-route script. The protocol-level behaviour of
- * the real servers is covered by the integration tests against Vault and
- * OpenBao.
+ * Records every request as it arrived and answers from a per-route script, for
+ * the transport-level tests of {@link VaultSshClient}. Protocol-level behaviour
+ * is covered by the integration tests against Vault and OpenBao.
  */
 final class VaultStub implements AutoCloseable {
 

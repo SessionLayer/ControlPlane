@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * The fingerprint MUST be byte-identical to {@code ssh-keygen -lf} (which the
- * Gateway sends), i.e. {@code "SHA256:" + base64-nopad(SHA-256(blob))} over the
+ * Gateway sends): {@code "SHA256:" + base64-nopad(SHA-256(blob))} over the
  * exact wire bytes. The vectors are OpenSSH's own test keys
  * ({@code regress/unittests/sshkey/testdata/*_sk1.pub} and their {@code .fp}
  * files, openssh-portable 10.0p1).
@@ -99,8 +99,9 @@ class SkPublicKeyTest {
 			assertThatThrownBy(() -> SkPublicKey.parse(ecdsaBlob(application, (byte) 0x11))).as(application)
 					.isInstanceOf(IllegalArgumentException.class);
 		}
-		// "ssh:" then bytes that are not UTF-8: a lenient decoder would turn them
-		// into U+FFFD and accept the key.
+		// "ssh:" then non-UTF-8 bytes: a lenient decoder would turn them into U+FFFD
+		// and accept the
+		// key.
 		byte[] notUtf8 = {'s', 's', 'h', ':', (byte) 0xC3, 0x28};
 		byte[] blob = new SshWriter().writeString(SkPublicKey.SK_ED25519).writeString(new byte[32]).writeString(notUtf8)
 				.toByteArray();
@@ -118,9 +119,9 @@ class SkPublicKeyTest {
 				.toByteArray();
 	}
 
-	// A structurally valid uncompressed P-256 point (0x04 || X || Y). The
-	// fingerprint is a hash of the wire bytes, so the point need not be on the
-	// curve.
+	// A structurally valid uncompressed P-256 point (0x04 || X || Y); the
+	// fingerprint hashes the
+	// wire bytes, so the point need not be on the curve.
 	private static byte[] point(byte fill) {
 		byte[] q = new byte[65];
 		q[0] = 0x04;

@@ -8,7 +8,7 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * FR-AUTH-9: an OTP carries at least 128 bits of entropy. A lower
+ * An OTP carries at least 128 bits of entropy: a lower
  * {@code sessionlayer.auth.otp-entropy-bytes} refuses to start, naming the
  * property, instead of minting guessable one-time passwords.
  */

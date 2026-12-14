@@ -79,14 +79,14 @@ class CaRotationStepServiceTest {
 	}
 
 	/**
-	 * The Control Plane cannot see the fleet's trust files; what it records is how
-	 * long the key had been in the trusted set the export serves.
+	 * The Control Plane cannot see the fleet's trust files; it records how long the
+	 * exported trusted set held the key.
 	 */
 	@Test
 	void promoteRecordsHowLongTheIncomingKeyHadBeenTrusted() {
 		Instant trustedSince = Instant.parse("2026-12-07T10:00:00Z");
-		// Counted from the CA's creation, when the export began listing its key, not
-		// from its last edit.
+		// Counted from the CA's creation (export began listing the key), not its last
+		// edit.
 		CaConfig incoming = stored("session", "incoming", trustedSince, trustedSince.plusSeconds(300));
 		CaConfig promoted = ca(incoming.id(), "session", "active", trustedSince, trustedSince.plusSeconds(754));
 		when(rotation.promote("session")).thenReturn(Mono.empty());
@@ -100,9 +100,9 @@ class CaRotationStepServiceTest {
 	}
 
 	/**
-	 * Between the read and the transaction the named CA can be deleted and another
-	 * rotation begun. The promote that moved the other CA is refused, and the
-	 * transaction rolls it back.
+	 * The named CA can be deleted and another rotation begun between the read and
+	 * the transaction; the promote that moved the other CA is refused and rolled
+	 * back.
 	 */
 	@Test
 	void promoteRefusesWhenTheNamedCaIsNotTheOneThatBecameActive() {
@@ -150,9 +150,9 @@ class CaRotationStepServiceTest {
 	}
 
 	/**
-	 * A session certificate lives 5 minutes, and one from a signature in flight at
+	 * A session certificate lives 5 minutes and one from a signature in flight at
 	 * the promote can start up to sessionlayer.ca.sign-timeout later: the wait is
-	 * both, counted from when the CA became outgoing.
+	 * both, from when the CA became outgoing.
 	 */
 	@Test
 	void aSessionCaDrainsOnlyOnceItsCertificatesHaveExpired() {
@@ -192,8 +192,8 @@ class CaRotationStepServiceTest {
 
 	/**
 	 * Gateways keep presenting host certificates the old key signed until they
-	 * expire, so ProxyJump clients keep needing its {@code @cert-authority} line
-	 * for the whole host-certificate lifetime.
+	 * expire, so ProxyJump clients need its {@code @cert-authority} line for the
+	 * whole host-certificate lifetime.
 	 */
 	@Test
 	void aHostCaDrainsOnlyAfterTheHostCertificateLifetime() {
@@ -234,10 +234,6 @@ class CaRotationStepServiceTest {
 				ArgumentMatchers.argThat(detail -> "false".equals(detail.get("forced"))), any(), any());
 	}
 
-	/**
-	 * The emergency path: a key believed compromised is drained at once, and the
-	 * audit says so.
-	 */
 	@Test
 	void forceDrainsEarlyAndTheAuditRecordsThatTheWaitWasSkipped() {
 		CaConfig outgoing = stored("session", "outgoing", Instant.now().minus(Duration.ofDays(1)), Instant.now());
@@ -248,7 +244,6 @@ class CaRotationStepServiceTest {
 				ArgumentMatchers.argThat(detail -> "true".equals(detail.get("forced"))), any(), any());
 	}
 
-	/** {@code forced} records a skipped wait, not the request flag. */
 	@Test
 	void aForceDrainAfterTheWaitIsNotRecordedAsForced() {
 		CaConfig outgoing = stored("session", "outgoing", Instant.now().minus(Duration.ofDays(1)),

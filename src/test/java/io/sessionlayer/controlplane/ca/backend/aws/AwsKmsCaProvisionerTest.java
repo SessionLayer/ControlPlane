@@ -85,8 +85,7 @@ class AwsKmsCaProvisionerTest {
 				"arn:aws:kms:us-east-1:111122223333:alias/session-ca", "ecdsa-p256")))
 				.isInstanceOf(InvalidKeyReference.class);
 
-		// anchor() is called to build the allow-list argument itself; fetchPublicKey
-		// is the actual KMS call, and it must never happen.
+		// fetchPublicKey is the real KMS call and must never happen.
 		verify(factory, never()).fetchPublicKey(any());
 	}
 

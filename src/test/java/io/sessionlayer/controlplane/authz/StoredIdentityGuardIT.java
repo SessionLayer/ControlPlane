@@ -12,7 +12,7 @@ import org.springframework.r2dbc.core.DatabaseClient;
 /**
  * A database written before identities were folded holds spellings exact
  * lookups miss (a revocation that revokes nothing); the Control Plane refuses
- * to start on one rather than half work.
+ * to start on one.
  */
 class StoredIdentityGuardIT extends AbstractAuthIT {
 
@@ -35,8 +35,8 @@ class StoredIdentityGuardIT extends AbstractAuthIT {
 	}
 
 	/**
-	 * The session limit counts a lease with no expiry until it is released, so the
-	 * guard reads it as live too: an unfolded spelling there would split the count.
+	 * The session limit counts a lease with no expiry until released, so the guard
+	 * reads it as live too: an unfolded spelling there would split the count.
 	 */
 	@Test
 	void aLeaseWithNoExpiryIsLive() {

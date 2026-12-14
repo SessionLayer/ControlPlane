@@ -21,13 +21,11 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 /**
- * Raw-signing cloud CA backends (KMS, Azure Key Vault): their signature
- * normalization and TBS assembly are exercised deterministically with an
- * <b>injected signer double</b> (correct testing of an external dependency, not
- * a deferral - no cloud credentials in CI). The doubles are backed by a real EC
- * key so the resulting certificate verifies cryptographically. The Vault
- * backend assembles certificates itself and is covered by
- * {@code VaultCaCertSignerTest} and the Vault/OpenBao integration tests.
+ * Raw-signing cloud backends (KMS, Azure Key Vault) are tested with an injected
+ * signer double (no cloud credentials in CI) backed by a real EC key, so
+ * certificates verify cryptographically. The Vault backend assembles
+ * certificates itself: see {@code VaultCaCertSignerTest} and the Vault/OpenBao
+ * ITs.
  */
 class CloudBackendNormalizationTest {
 
