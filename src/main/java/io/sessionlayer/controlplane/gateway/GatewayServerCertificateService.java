@@ -71,11 +71,10 @@ public class GatewayServerCertificateService {
 	}
 
 	/**
-	 * The CSR is a public-key envelope, nothing more: only the certified key (and
-	 * its proof of possession) is taken from it. Its subject and any requested SAN
-	 * extensions are DISCARDED rather than validated - the CP stamps the name from
-	 * the gateway_identity row, so what the caller asked for cannot influence the
-	 * issued certificate at all.
+	 * The CSR is only a public-key envelope: the key and its proof of possession
+	 * are taken, its subject and requested SANs DISCARDED rather than validated -
+	 * the CP stamps the name from the gateway_identity row, so nothing the caller
+	 * asked for can influence the certificate.
 	 */
 	private static PublicKey publicKeyOf(byte[] csrDer) {
 		try {

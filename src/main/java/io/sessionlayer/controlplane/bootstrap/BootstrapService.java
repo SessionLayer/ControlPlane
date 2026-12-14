@@ -73,15 +73,12 @@ public class BootstrapService {
 	}
 
 	/**
-	 * Detects - never mutates - a seeded admin role left short of the vocabulary.
-	 * {@link #ensureAdminRole()} is create-only and this method's caller returns
-	 * early once bootstrap has completed, so a vocabulary-extending migration that
-	 * forgets to back-fill leaves the seeded admin role silently short of the new
-	 * permission, and the only symptom is a 403 on an operation the admin should be
-	 * able to perform. Scoped to the untouched seeded row: a role an operator has
-	 * curated through {@code /v1/roles} may be deliberately narrower, and warning
-	 * about that on every boot would be noise. Detection rather than mutation,
-	 * precisely so it can never fight an operator's deliberate choice.
+	 * Warns, never mutates, when the seeded admin role lacks a permission of the
+	 * vocabulary. {@link #ensureAdminRole()} is create-only and bootstrap returns
+	 * early once complete, so a migration that extends the vocabulary without a
+	 * back-fill would leave the admin with a 403 as the only symptom. Scoped to the
+	 * untouched seeded row: a role curated through {@code /v1/roles} may be
+	 * deliberately narrower, and mutating it would fight the operator.
 	 */
 	private Mono<Void> warnWhenSeededAdminVocabularyIsStale() {
 		return roles.findByName(ADMIN_ROLE).doOnNext(role -> {
@@ -163,13 +160,11 @@ public class BootstrapService {
 						+ "when an IdP is configured, or the value of sessionlayer.rest-security.basic-auth.username "
 						+ "when you are using the HTTP Basic escape hatch. A mismatch claims the bootstrap "
 						+ "successfully and then refuses every authenticated call.", credential))
-				// Stand down, deliberately NOT the retry its neighbour above uses. Losing
-				// this race means a sibling replica armed first and has ALREADY printed
-				// its credential, which is the only copy in existence - only the hash is
-				// stored. Re-arming would invalidate a value the operator may already
-				// have copied and leave two printed credentials in aggregated logs with
-				// nothing to say which is dead. A race whose loser can safely repeat its
-				// work is a retry; one that has already published a side effect is not.
+				// Stand down, deliberately NOT the retry its neighbour above uses: a
+				// sibling replica armed first and has ALREADY printed the only copy of
+				// its credential (only the hash is stored). Re-arming would invalidate
+				// a value the operator may have copied and leave two printed credentials
+				// in the logs. A loser that has published a side effect cannot retry.
 				.onErrorResume(OptimisticLockingFailureException.class, lostRace -> {
 					LOG.info("first-admin bootstrap: a sibling replica armed the printed credential first; "
 							+ "standing down (its credential is the live one)");
@@ -201,14 +196,11 @@ public class BootstrapService {
 		return applyConfigured(OperatorSettings.defaults());
 	}
 
-	// Re-read and retry once on a lost write. A rolling update boots two replicas
-	// together, both see stored != property on the rollout that first sets one, and
-	// both save with the version they read; the loser's exception propagates out of
-	// this runner and aborts the context, so the pod fails to start over a race
-	// nobody caused. The manifest already reasoned about concurrent pod boot and
-	// solved it for Flyway, which takes a database-level lock - this path has
-	// optimistic locking instead and the same exposure. On the retry the row
-	// already matches, so no save is attempted.
+	// Re-read and retry once on a lost write: a rolling update boots two replicas
+	// that both see stored != property and save with the version they read; the
+	// loser's exception would abort the context and fail the pod over a race nobody
+	// caused. (Flyway avoids this with a database lock; this path has optimistic
+	// locking.) On the retry the row already matches, so no save is attempted.
 	private Mono<OperatorSettings> reconcileSessionLimitDefaults(OperatorSettings current) {
 		OperatorSettings reconciled = applyConfigured(current);
 		if (reconciled == current) {

@@ -42,9 +42,9 @@ COPY --chmod=0644 dist/controlplane.jar /app/controlplane.jar
 # resolves modules reflectively and a jdeps-derived set can omit one an uncommon
 # runtime path needs.
 #
-# Same vendor and same build as the JDK scripts/release-build.sh compiles the jar
-# with (Corretto 25.0.4.8.1) - a JVM in production that nothing was tested on is
-# exactly the drift the release's pinned build JDK exists to prevent.
+# Same vendor and build as the JDK scripts/release-build.sh compiles with
+# (Corretto 25.0.4.8.1): a production JVM nothing was tested on is the drift the
+# pinned build JDK exists to prevent.
 #
 # `bin/` is not copied wholesale: only the launcher, so the "no JDK tooling"
 # property above holds literally rather than approximately.

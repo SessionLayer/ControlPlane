@@ -111,10 +111,9 @@ public class MachineIdentityService {
 	}
 
 	/**
-	 * Issues a credential that expires unless {@code nonExpiring} says otherwise
-	 * (FR-AUTH-12): a client_secret lives 90 days by default and at most 365, and
-	 * never forever; a private_key_jwt credential lives 365 days by default and at
-	 * most 365, or forever only on an explicit, audited request.
+	 * (FR-AUTH-12) A client_secret lives 90 days by default, at most 365, never
+	 * forever; a private_key_jwt credential lives 365 days by default and at most
+	 * 365, or forever only on {@code nonExpiring}, an explicit, audited request.
 	 */
 	public Mono<IssuedCredential> issueCredential(UUID serviceAccountId, String credentialType, String publicKeyPem,
 			Long ttlSeconds, boolean nonExpiring, String actor) {
@@ -282,10 +281,9 @@ public class MachineIdentityService {
 	// it, and a denied event must not be attributable to a client it names.
 	//
 	// A refusal that cannot be audited is not answered as an ordinary refusal: the
-	// write failure propagates, as it does on the success path and for a denied
-	// oidc.login, so the caller gets an error and the audit gap is visible. Nothing
-	// is issued either way. Swallowing it hid every lost denial record, which is
-	// exactly the trail a credential-guessing run leaves.
+	// write failure propagates, as on the success path and for a denied oidc.login,
+	// so the audit gap is visible. Swallowing it would lose exactly the trail a
+	// credential-guessing run leaves. Nothing is issued either way.
 	private Mono<Void> auditDenied(TokenRequest request, String sourceIp, String reason) {
 		Map<String, String> detail = new java.util.LinkedHashMap<>();
 		detail.put("reason", reason);

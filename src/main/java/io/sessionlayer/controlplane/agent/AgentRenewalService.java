@@ -126,10 +126,9 @@ public class AgentRenewalService {
 								identity.version(), identity.createdAt(), identity.updatedAt());
 						IssuedAgentIdentity issued = AgentCertificates.toIssued(leaf, backend, identity.id(),
 								identity.nodeId(), newGeneration, notBefore, notAfter);
-						// A receipt is committed alongside the generation bump (same transaction) so a
-						// lost-response retry can never observe the advanced generation without it.
-						// caChain().get(0): AgentCertificates.toIssued currently always returns a
-						// single-entry chain (the one active CA); revisit if that ever changes.
+						// The receipt commits with the generation bump so a lost-response retry
+						// never sees the advanced generation without it. caChain().get(0):
+						// toIssued always returns a single-entry chain (the one active CA).
 						AgentRenewalReceipt receipt = AgentRenewalReceipt.create(identity.id(), currentGeneration,
 								csrPublicKeyHash, newGeneration, issued.certificate(), issued.caChain().get(0),
 								notBefore, notAfter, now.plus(properties.getRenewalReceiptTtl()));

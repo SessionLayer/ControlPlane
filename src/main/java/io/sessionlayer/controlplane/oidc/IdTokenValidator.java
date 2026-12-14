@@ -92,8 +92,8 @@ public class IdTokenValidator {
 	 * {@code identity-claim=email}, vouched for by {@code email_verified} unless
 	 * the opt-out covers its absence, and made only of characters an identifier may
 	 * carry ({@link Identities#isAcceptableEmail}). An email is returned folded
-	 * ({@link Identities#fold}); any other claim exactly as sent. No claim value
-	 * may enter the service-account namespace.
+	 * ({@link Identities#fold}), any other claim as sent. No value may enter the
+	 * service-account namespace.
 	 *
 	 * @throws InvalidIdToken
 	 *             with {@link InvalidIdToken#IDENTITY_CLAIM_MISSING},

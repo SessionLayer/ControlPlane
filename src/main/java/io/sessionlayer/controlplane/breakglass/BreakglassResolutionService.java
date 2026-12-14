@@ -117,8 +117,8 @@ public class BreakglassResolutionService {
 									return denied("invalid_or_used", ip);
 								}
 								ConsumedCode consumed = found.get();
-								// The code is spent (atomic); a wrong node scope now fails closed but the
-								// single-use code is not reusable - an emergency operator targets the node.
+								// The code is already spent: a wrong node scope fails closed and the code
+								// is not reusable.
 								if (!BreakglassNodeScope.permits(parse(consumed.nodeSelector()), nodeId)) {
 									return denied("node_scope", ip);
 								}
@@ -164,12 +164,11 @@ public class BreakglassResolutionService {
 		return null;
 	}
 
-	// A registered key that signed without its PIN or its touch, checked before
-	// whether the credential is still usable: a revoked key used this way is the
-	// same signal. Refused like everything else, but audited against the
-	// credential and its identity, and alerted on. A Gateway that does not report
-	// the flags is a version problem, not a stolen key: audited and logged, never
-	// paged.
+	// A registered key that signed without its PIN or touch, checked before
+	// whether the credential is still usable (a revoked key used this way is the
+	// same signal): refused like everything else, but audited against the
+	// credential and identity, and alerted on. A Gateway that reports no flags is
+	// a version problem, not a stolen key: audited and logged, never paged.
 	private Mono<Resolution> unverified(BreakglassCredential cred, String reason, Integer skFlags, String sourceIp,
 			UUID nodeId) {
 		Map<String, String> detail = new LinkedHashMap<>();

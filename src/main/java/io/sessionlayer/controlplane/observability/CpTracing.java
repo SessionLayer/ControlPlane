@@ -66,9 +66,8 @@ public final class CpTracing {
 	public Mono<ConnectDecision> traceAuthorize(Context parent, String sessionId, String requestNodeId,
 			Mono<ConnectDecision> source) {
 		// Deferred so the span is started at SUBSCRIBE, not at assembly - a
-		// re-subscribe
-		// gets a fresh span instead of reusing an already-ended one (parity with
-		// SloMetrics.timeEstablishment).
+		// re-subscribe gets a fresh span instead of reusing an already-ended one
+		// (parity with SloMetrics.timeEstablishment).
 		return Mono.defer(() -> {
 			Span span = tracer.spanBuilder(CP_AUTHORIZE).setSpanKind(SpanKind.SERVER).setParent(orRoot(parent))
 					.startSpan();

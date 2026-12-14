@@ -19,15 +19,12 @@ import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
 
 /**
- * The self-managed CP↔Gateway mTLS gRPC server. Boot's own gRPC server
- * autoconfig is disabled because its builder is created from
+ * Self-managed because Boot's gRPC autoconfig, disabled here, builds from
  * {@code ServerCredentials}, which freezes the protocol negotiator and forbids
- * installing a custom {@link io.netty.handler.ssl.SslContext}; the server cert
- * is minted at runtime from the internal mTLS CA and requires a TLS-1.3-only
- * context with {@code clientAuth} OPTIONAL. On {@code start()} it loads (or
- * provisions) the internal mTLS CA, mints the server certificate +
- * {@link MtlsServerContext}, binds every {@link BindableService} bean behind
- * the {@link AuthInterceptor}, and starts listening. A failure here crashes the
+ * a custom {@link io.netty.handler.ssl.SslContext}; the server cert is minted
+ * at runtime from the internal mTLS CA and needs a TLS-1.3-only context with
+ * {@code clientAuth} OPTIONAL. Every {@link BindableService} bean is bound
+ * behind the {@link AuthInterceptor}. A failure in {@code start()} crashes the
  * boot (fail closed - the orchestrator heals), never a plaintext fallback.
  */
 @Component

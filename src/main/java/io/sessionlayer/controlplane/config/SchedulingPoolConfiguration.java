@@ -17,13 +17,12 @@ import org.springframework.util.ClassUtils;
  * Gives every {@code @Scheduled} job its own scheduler thread.
  *
  * <p>
- * All jobs share one scheduling pool, and audit partitioning on it is
+ * Audit partitioning runs on the shared scheduling pool and is
  * authz-availability-critical: a missed partition fails audit inserts, which
  * rolls back allow transactions - a fail-closed outage. A pool smaller than the
- * job count lets slow sweeps delay the rest, and a fixed size has to be
- * remembered every time a job is added. The pool is therefore sized to the jobs
- * this context actually registers, with
- * {@code spring.task.scheduling.pool.size} as the floor.
+ * job count lets slow sweeps delay the rest, so it is sized to the jobs this
+ * context registers, with {@code spring.task.scheduling.pool.size} as the
+ * floor.
  */
 @Configuration(proxyBeanMethods = false)
 public class SchedulingPoolConfiguration {

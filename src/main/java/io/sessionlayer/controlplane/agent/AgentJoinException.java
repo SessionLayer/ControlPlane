@@ -35,7 +35,6 @@ public class AgentJoinException extends RuntimeException {
 		return reason;
 	}
 
-	/** The reason the Agent acts on, or null for a refusal that carries none. */
 	public AgentIdentityRefusalReason refusal() {
 		return refusal;
 	}

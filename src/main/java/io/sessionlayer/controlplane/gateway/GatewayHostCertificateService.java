@@ -139,10 +139,9 @@ public class GatewayHostCertificateService {
 						.record(identity.name(), identity.name(), ACTION, "denied", null, node.id(),
 								Map.of("reason", "ca_unavailable", "hop_decision_id", hopDecisionId.toString()))
 						.then(Mono.error(unavailable)))
-				// A key service that refused is neither an absent CA nor a client fault, so
-				// it needs its own audited branch; one that could not be reached is audited
-				// as unavailable. The reason is a fixed constant: a key service's response
-				// text must not reach the audit trail.
+				// A refusing key service is neither an absent CA nor a client fault: its
+				// own audited branch; an unreachable one is audited as unavailable. The
+				// reason is a fixed constant: response text must not reach the audit trail.
 				.onErrorResume(CaSigningFailedException.class,
 						failed -> audit.record(identity.name(), identity.name(), ACTION, "denied", null, node.id(),
 								Map.of("reason", SessionCertificateService.reasonFor(failed), "hop_decision_id",

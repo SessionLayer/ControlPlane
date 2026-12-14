@@ -88,14 +88,12 @@ public class NodeLifecycleService {
 								.then(audit.record(actor, saved.id().toString(), "node.register", "success", null,
 										saved.id(), Map.of("name", name, "connector", connector, "status", status)))
 								.thenReturn(saved));
-		// The unique(name) constraint is the race-safe dedup - a concurrent duplicate
-		// insert surfaces as a CONFLICT rather than a pre-check TOCTOU. Any OTHER
-		// integrity failure on this path is an anchor the schema will not take (an
-		// unrecognised key type is the reachable one, since badHostLine checks the line
-		// SHAPE, not the type token) - 400 here because that is the status this
-		// published endpoint declares. Ordered after the DuplicateKey mapping, which it
-		// subsumes. Without it the failure reaches the client as a 500 carrying the
-		// column and constraint names.
+		// The unique(name) constraint is the race-safe dedup: a concurrent duplicate
+		// insert surfaces as a CONFLICT, not a pre-check TOCTOU. Any OTHER integrity
+		// failure is an anchor the schema will not take (an unrecognised key type is
+		// the reachable one: badHostLine checks the line SHAPE, not the type token) -
+		// 400, the status this endpoint declares; otherwise a 500 leaks the column and
+		// constraint names. Ordered after the DuplicateKey mapping, which it subsumes.
 		return tx.transactional(persisted)
 				.onErrorMap(DuplicateKeyException.class,
 						dup -> conflict("a node named '" + name + "' is already registered"))
@@ -164,10 +162,9 @@ public class NodeLifecycleService {
 		Flux<NodeHostKey> rows = Flux.empty();
 		if (!isBlank(hostCertificateLine)) {
 			String line = hostCertificateLine.trim();
-			// A host-CA anchor carries no public key and no fingerprint by construction:
-			// its trust is the CA signature over the certificate, not a fingerprint
-			// comparison. Computing one would satisfy the column and mislead the operator
-			// who compared it against what the node reports.
+			// A host-CA anchor carries no public key or fingerprint by construction: its
+			// trust is the CA signature over the certificate. Computing one would
+			// mislead an operator comparing it against what the node reports.
 			rows = rows.concatWith(
 					Mono.just(NodeHostKey.create(nodeId, keyTypeOf(line), null, null, line, "host_ca", null)));
 		}
@@ -186,15 +183,12 @@ public class NodeLifecycleService {
 		if (ttlSeconds != null && (ttlSeconds <= 0 || ttlSeconds > Integer.MAX_VALUE)) {
 			return Mono.error(invalid("ttlSeconds must be a positive number of seconds"));
 		}
-		// Quarantine ALWAYS flips status to 'quarantined', which blocks NEW sessions
-		// via
-		// the non-active-node deny in the Authorize path (decide()). How EXISTING
-		// sessions are handled is the kill/drain difference - and it canNOT ride the
-		// pushed Lock's mode, because the wire Lock carries no mode (LockCodec drops
-		// it),
-		// so ANY pushed node Lock tears sessions down (deny wins). Therefore:
-		// kill → status flip + push a node Lock so it tears existing sessions down;
-		// drain → status flip ONLY (no Lock) so existing sessions finish naturally.
+		// Quarantine always flips status to 'quarantined', which blocks NEW sessions
+		// via the non-active-node deny in Authorize (decide()). Existing sessions
+		// cannot be handled by the pushed Lock's mode: the wire Lock carries no mode
+		// (LockCodec drops it), so ANY pushed node Lock tears sessions down (deny
+		// wins). Hence kill = status flip + node Lock; drain = status flip only, so
+		// existing sessions finish naturally.
 		boolean drain = "drain".equals(existingSessions);
 		String policy = drain ? "drain" : "kill";
 		Integer ttl = ttlSeconds == null ? null : ttlSeconds.intValue();
@@ -229,9 +223,8 @@ public class NodeLifecycleService {
 			boolean pending = STATUS_PENDING.equals(node.status());
 			if (!quarantined && !pending) {
 				// active (idempotent) or removed (terminal): no block to clear, and NEVER
-				// delete
-				// a Lock here - a removed node's covering teardown Lock must survive. Audit the
-				// no-op for forensics.
+				// delete a Lock here - a removed node's covering teardown Lock must survive.
+				// Audit the no-op for forensics.
 				return tx
 						.transactional(audit.record(actor, node.id().toString(), "node.quarantine.release", "success",
 								null, node.id(), Map.of("previous_status", node.status(), "locks_removed", "0")))
@@ -289,14 +282,11 @@ public class NodeLifecycleService {
 		return committed.doOnNext(t -> t.getT2().forEach(lockFeedHub::publishAdded)).map(Tuple2::getT1);
 	}
 
-	// Revoke the node's single active agent identity (partial unique index → at
-	// most
-	// one): flip off active and add a covering Lock carrying BOTH the node and the
-	// agent-id facet (mirrors AgentRenewalService.autoLock) so the clone is refused
-	// on
-	// the session path AND on the agent control channel. Returns the lock(s) to
-	// publish
-	// after commit; empty for an agentless node (no identity).
+	// Revoke the node's single active agent identity (partial unique index): flip
+	// it off active and add a covering Lock carrying BOTH the node and the agent-id
+	// facet (mirrors AgentRenewalService.autoLock) so the clone is refused on the
+	// session path AND on the agent control channel. Returns the lock(s) to publish
+	// after commit; empty for an agentless node.
 	private Mono<List<AccessLock>> revokeActiveAgentIdentity(Node node, String actor, Instant now) {
 		return agentIdentities.findByNodeIdAndStatus(node.id(), STATUS_ACTIVE).flatMap(identity -> {
 			AgentIdentity revoked = new AgentIdentity(identity.id(), identity.nodeId(), identity.mtlsIdentityRef(),
@@ -340,13 +330,10 @@ public class NodeLifecycleService {
 		return selector;
 	}
 
-	// A bare node-quarantine lock is exactly {"node_ids":[nodeId]} - node_ids is
-	// the
-	// only facet and names just this node. Requiring "no other facet" is
-	// load-bearing:
-	// it means a release NEVER lifts a clone-detection lock (which carries an
-	// identities facet) or a multi-node incident lock, only the quarantine this API
-	// created.
+	// A bare node-quarantine lock is exactly {"node_ids":[nodeId]}. Requiring "no
+	// other facet" is load-bearing: a release NEVER lifts a clone-detection lock
+	// (which carries an identities facet) or a multi-node incident lock, only the
+	// quarantine this API created.
 	private static boolean isNodeQuarantineLock(JsonNode selector, UUID nodeId) {
 		if (selector == null || !selector.isObject()) {
 			return false;
@@ -383,8 +370,8 @@ public class NodeLifecycleService {
 		boolean hasCert = !isBlank(certLine);
 		boolean hasPin = !isBlank(pinLine);
 		if (!hasCert && !hasPin) {
-			// Never TOFU - the Gateway verifies the node's host identity on the inner
-			// leg whichever connector reached it, so BOTH kinds need an enrollment-anchored
+			// Never TOFU: the Gateway verifies the node's host identity on the inner leg
+			// whichever connector reached it, so BOTH kinds need an enrollment-anchored
 			// identity (a host-CA cert or an explicitly pinned host key).
 			return invalid("a host certificate or a pinned host key is required (no TOFU)");
 		}

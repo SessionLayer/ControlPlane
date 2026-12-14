@@ -91,10 +91,10 @@ public class DeviceFlowService {
 	}
 
 	/**
-	 * The canonical {@code XXXX-XXXX} form of a user code as a person might type it
-	 * - any case, with or without the dash or spaces (RFC 8628 §6.1) - or
-	 * {@code null} if it cannot be one: eight characters of the base32 alphabet
-	 * {@link Secrets#randomUserCode()} draws from.
+	 * The canonical {@code XXXX-XXXX} form of a typed user code (any case, dash or
+	 * spaces optional, RFC 8628 §6.1), or {@code null} unless it is eight
+	 * characters of the base32 alphabet {@link Secrets#randomUserCode()} draws
+	 * from.
 	 */
 	public static String normalizeUserCode(String typed) {
 		if (typed == null || typed.length() > 32) {
@@ -151,7 +151,6 @@ public class DeviceFlowService {
 		return decide(deviceFlowId, identity, approverSourceIp, true);
 	}
 
-	/** The user refused the request on the confirmation page. */
 	public Mono<DeviceFlow> deny(UUID deviceFlowId, String identity, String approverSourceIp) {
 		return decide(deviceFlowId, identity, approverSourceIp, false);
 	}
@@ -225,8 +224,7 @@ public class DeviceFlowService {
 			return true;
 		}
 		// A soft correlation when the exact IPv4 differs (e.g. NAT within one /24).
-		// Only
-		// for IPv4 (a /24 is meaningless for IPv6); a malformed literal →
+		// Only for IPv4 (a /24 is meaningless for IPv6); a malformed literal →
 		// indeterminate.
 		if (approverIp.indexOf(':') >= 0 || sshIp.indexOf(':') >= 0) {
 			return false;

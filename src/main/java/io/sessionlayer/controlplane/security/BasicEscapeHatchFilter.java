@@ -59,11 +59,10 @@ final class BasicEscapeHatchFilter implements WebFilter {
 	}
 
 	private boolean sourceAllowed(ServerWebExchange exchange) {
-		// An address the client supplied can never satisfy this gate. The shared
-		// resolver gives the TCP peer, or - only when that peer is a configured
-		// trusted proxy - the hop that proxy appended to X-Forwarded-For; never a
-		// header value the client wrote. Unknown (absent, unresolved, scoped) is
-		// null, and null denies.
+		// An address the client supplied can never satisfy this gate: the shared
+		// resolver gives the TCP peer, or - only behind a configured trusted proxy -
+		// the hop that proxy appended to X-Forwarded-For. Unknown (absent,
+		// unresolved, scoped) is null, and null denies.
 		String ip = ClientAddresses.sourceIp(exchange);
 		if (ip == null) {
 			return false;
@@ -74,12 +73,10 @@ final class BasicEscapeHatchFilter implements WebFilter {
 					return true;
 				}
 			} catch (RuntimeException malformed) {
-				// Deny, never raise: this filter's contract is that it answers for no
-				// one. A mis-typed CIDR has no prefix and makes Cidrs throw, which
-				// would surface as a 500. (A scoped link-local peer, fe80::1%2, never
-				// gets here: its scope id is interface-relative, so the resolver
-				// reports it as unknown rather than strip it and match a link-local
-				// peer against a global rule.)
+				// Deny, never raise: a mis-typed CIDR has no prefix and makes Cidrs throw,
+				// which would surface as a 500. (A scoped link-local peer, fe80::1%2,
+				// never gets here: the resolver reports it unknown rather than strip the
+				// interface-relative scope and match it against a global rule.)
 			}
 		}
 		return false;

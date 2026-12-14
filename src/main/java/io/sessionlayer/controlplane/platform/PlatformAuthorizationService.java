@@ -130,7 +130,7 @@ public class PlatformAuthorizationService implements PlatformAuthorization {
 		String outcome = decision.allowed() ? "success" : "denied";
 		// A decision that cannot be audited is not acted on, allow or deny: the write
 		// failure propagates and the request fails, as it does for a refused token
-		// request. Swallowing it left platform access with no decision log at all.
+		// request.
 		return audit.record(subject.identity(), permission, ACTION, outcome, null, null, detail)
 				.doOnError(failure -> LOG
 						.error("platform.authz {} decision for {} could not be audited; failing the request instead of "

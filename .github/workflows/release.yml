@@ -239,10 +239,9 @@ jobs:
       # rest; the signing identity is this workflow's GitHub OIDC (Fulcio-issued
       # short-lived cert). Current cosign defaults to the new bundle format, which
       # folds the signature + certificate into the bundle and silently ignores
-      # --output-signature/--output-certificate (warns, doesn't fail) - so those
-      # per-file outputs never actually existed, and v0.1.0's "Publish release"
-      # failed on a glob match for a .sig file cosign never wrote. The bundle is
-      # the one artifact this actually produces; verify against it.
+      # --output-signature/--output-certificate (warns, doesn't fail) - so no
+      # per-file .sig or certificate is ever written, and a glob for one fails.
+      # The bundle is the one artifact this produces; verify against it.
       - name: Sign artifact, SBOM and checksums
         if: github.event_name == 'push'
         env:
@@ -472,10 +471,9 @@ jobs:
           	echo "signature verified: $target ($n)"
           }
 
-          # 1. The index, and then every platform manifest under it. `cosign sign` runs
-          #    with --recursive precisely so the children are signed; verifying only the
-          #    index would stay green if --recursive ever stopped doing that, and the
-          #    child is what a node actually resolves the index to.
+          # 1. The index, then every platform manifest under it: `cosign sign
+          #    --recursive` signs the children, and verifying only the index would
+          #    stay green if that stopped; a node resolves the index to a child.
           verify_signature "$REF"
 
           INDEX=$(docker buildx imagetools inspect "$REF" --format '{{json .Manifest}}')
@@ -487,21 +485,17 @@ jobs:
           [ "$PLATFORMS" = "amd64,arm64" ] || { echo "::error::index platforms are '$PLATFORMS', expected exactly 'amd64,arm64'"; exit 1; }
           echo "platforms: $PLATFORMS"
 
-          # 3. Provenance, pinned to this workflow on this tag. The bare
-          #    `gh attestation verify --repo` form accepts an attestation from any
-          #    workflow in the repository, which is the weaker form our own supply-chain
-          #    guide tells operators not to rely on.
+          # 3. Provenance, pinned to this workflow on this tag: the bare
+          #    `gh attestation verify --repo` form accepts any workflow in the repo.
           gh attestation verify "oci://${REF}" \
           	--repo "$GITHUB_REPOSITORY" \
           	--signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml" \
           	--source-ref "refs/tags/${TAG}"
 
-          # 4. Every platform's SBOM carries components. Summing the counts and testing
-          #    the sum passes when one platform's document is empty, and the platform
-          #    whose SBOM silently empties is the one nobody looks at.
-          #    Match on an SPDX *document* rather than on any object carrying a
-          #    `packages` key: a nested empty array inside one document would otherwise
-          #    fail the release for no reason.
+          # 4. Every platform's SBOM carries components. Testing a sum of counts
+          #    passes when one platform's document is empty. Match on an SPDX
+          #    *document*, not any object with a `packages` key: a nested empty array
+          #    would fail the release for no reason.
           docker buildx imagetools inspect "$REF" --format '{{json .SBOM}}' >sbom.json
           SBOM_COUNTS='[.. | objects | select(has("spdxVersion") and has("packages")) | .packages | length]'
           jq -e "$SBOM_COUNTS | (length > 0) and (map(. > 0) | all)" sbom.json >/dev/null \
@@ -549,21 +543,16 @@ jobs:
           [ -z "$STRAY" ] || { echo "::error::${IMAGE} carries tags other than exact versions: $(echo "$STRAY" | tr '\n' ' ')"; exit 1; }
           echo "tags: exact versions only"
 
-          # 7. And an operator holding no credential can obtain it. A GHCR package
-          #    created by a workflow is private until its visibility is set, and nothing
-          #    in this pipeline sets it - so without this check the whole release goes
-          #    green over an image no one can pull, while the installation guides open
-          #    with `docker pull`. Use the registry's own anonymous token endpoint rather
-          #    than `docker logout`, which does not account for credentials buildx may
-          #    hold elsewhere.
+          # 7. An operator holding no credential can obtain it. A GHCR package created
+          #    by a workflow is private until its visibility is set, which nothing here
+          #    does - without this check the release goes green over an image no one
+          #    can pull. Use the registry's anonymous token endpoint, not `docker
+          #    logout`, which ignores credentials buildx may hold elsewhere.
           #
-          #    "Unreachable" and "refused" must not collapse into one message. A blamed
-          #    cause the check cannot actually distinguish is the same defect this whole
-          #    step exists to remove, one level down: a transient network failure would
-          #    otherwise be reported as a private package, sending someone to fix a
-          #    permission that was never wrong. (`|| code=000`, not `|| echo 000`: curl
-          #    already writes 000 for a failed connection, and appending a second one
-          #    would turn "unreachable" into "refused".)
+          #    "Unreachable" and "refused" must stay distinct messages, or a transient
+          #    network failure would be reported as a private package. (`|| code=000`,
+          #    not `|| echo 000`: curl already writes 000 for a failed connection, and a
+          #    second one would turn "unreachable" into "refused".)
           PRIVATE="the GHCR package is private, so nothing was published. On a package's first release that is expected: the owner sets ${IMAGE} public (Package settings -> Change visibility -> Public), then re-runs the failed jobs of this run"
           TOKEN_HTTP=$(curl -sSL --retry 3 --retry-connrefused --max-time 30 \
           	-o /tmp/ghcr-token.json -w '%{http_code}' \

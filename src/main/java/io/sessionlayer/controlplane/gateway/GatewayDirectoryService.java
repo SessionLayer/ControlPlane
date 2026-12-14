@@ -126,18 +126,15 @@ public class GatewayDirectoryService {
 	 * Remove one identity, freeing its name.
 	 *
 	 * <p>
-	 * Guards on two independent kinds of liveness, because they are not the same
-	 * thing and only one of them was obvious. Fresh presence means the Gateway is
-	 * fronting nodes, which a removal strands. Open sessions mean the FK's
-	 * {@code ON DELETE SET NULL} is about to rewrite {@code gateway_id} out from
-	 * under them, and {@code RecordingRegistrationService} authorises both
-	 * {@code RequestUpload} and {@code FinalizeRecording} on that exact column - so
-	 * a Gateway whose heartbeat has merely lapsed while it is still bridging live
-	 * traffic would pass a presence-only guard, and every in-flight recording would
-	 * become unuploadable, unfinalizable, and stuck at {@code 'recording'} for
-	 * ever. A forced removal therefore ends those sessions and marks their
-	 * recordings failed, so the residual state says the recording was lost rather
-	 * than pretending it is still being written.
+	 * Guards on two independent kinds of liveness. Fresh presence means the Gateway
+	 * is fronting nodes, which a removal strands. Open sessions mean the FK's
+	 * {@code ON DELETE SET NULL} is about to null {@code gateway_id} under them,
+	 * and {@code RecordingRegistrationService} authorises both
+	 * {@code RequestUpload} and {@code FinalizeRecording} on that column: a Gateway
+	 * whose heartbeat merely lapsed while still bridging traffic would pass a
+	 * presence-only guard, leaving every in-flight recording unuploadable and stuck
+	 * at {@code 'recording'}. A forced removal therefore ends those sessions and
+	 * marks their recordings failed, so the state says the recording was lost.
 	 */
 	public Mono<Void> remove(UUID id, boolean force, String actor) {
 		return gatewayIdentities.findById(id).switchIfEmpty(Mono.error(ApiProblemException.notFound("gateway", id)))
@@ -161,10 +158,9 @@ public class GatewayDirectoryService {
 							}
 							String action = present > 0 || openSessions > 0 ? ACTION_REMOVE_FORCED : ACTION_REMOVE;
 							// Close the sessions BEFORE the delete, while gateway_id still
-							// identifies them; afterwards the FK has nulled it and nothing can
-							// find them. Delete + audit share the transaction so a removal that
-							// cannot be audited never stands - the freed name is what a later
-							// enrollment is judged by.
+							// identifies them (the FK nulls it). Delete + audit share the
+							// transaction so a removal that cannot be audited never stands: the
+							// freed name is what a later enrollment is judged by.
 							return tx.transactional(closeStrandedSessions(id, openSessions)
 									.then(gatewayIdentities.deleteById(id))
 									.then(audit.record(actor, gateway.name(), action, "success", null, null, detail)));
