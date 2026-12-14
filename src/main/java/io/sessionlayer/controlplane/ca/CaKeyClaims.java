@@ -58,7 +58,6 @@ public class CaKeyClaims {
 		}
 	}
 
-	/** The claim for a key container, such as a Vault mount. */
 	public static String containerClaim(String backend, String container) {
 		return "container:" + backend + ":" + container;
 	}

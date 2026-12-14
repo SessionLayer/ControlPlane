@@ -49,7 +49,6 @@ public class CaSigningFailedException extends RuntimeException {
 		this.retryable = retryable;
 	}
 
-	/** Whether the failure is a transient outage worth failing over or retrying. */
 	public boolean retryable() {
 		return retryable;
 	}

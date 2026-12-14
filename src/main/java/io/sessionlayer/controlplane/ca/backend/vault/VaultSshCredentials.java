@@ -69,7 +69,6 @@ abstract sealed class VaultSshCredentials {
 	 */
 	abstract boolean refreshAfterDenied(String usedToken);
 
-	/** Every credential value this source currently holds. */
 	abstract List<String> secrets();
 
 	static VaultSshCredentials from(VaultSshProperties.Auth auth, Clock clock) {

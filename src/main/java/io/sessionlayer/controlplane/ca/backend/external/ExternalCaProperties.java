@@ -54,7 +54,6 @@ public class ExternalCaProperties {
 		}
 	}
 
-	/** Fails the application context on a pattern or prefix that cannot work. */
 	@PostConstruct
 	void validate() {
 		KeyIdMapping.validate(KeyIdMapping.Source.EXTERNAL, userCert.keyIdPattern, userCert.identityPrefix);

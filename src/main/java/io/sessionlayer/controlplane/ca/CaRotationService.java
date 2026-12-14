@@ -94,7 +94,6 @@ public class CaRotationService {
 	 * a key service that holds one CA key per mount (Vault), naming the same mount
 	 * for two kinds is exactly this.
 	 */
-	/** The kind has no {@code incoming} CA, so a promote has nothing to move. */
 	public static final class NothingToPromote extends RuntimeException {
 		public NothingToPromote(String kind) {
 			super("no incoming " + kind + " CA to promote");
@@ -115,7 +114,6 @@ public class CaRotationService {
 		}
 	}
 
-	/** A trusted CA key as an authorized-key line, and the backend holding it. */
 	public record TrustedCa(String authorizedKey, String backend) {
 	}
 
