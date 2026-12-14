@@ -11,12 +11,10 @@ import org.springframework.data.relational.core.mapping.Table;
 import tools.jackson.databind.JsonNode;
 
 /**
- * RUNTIME · {@code runtime.node}. The columns {@code health} and
- * {@code owning_gateway} are deliberately unmapped: nothing ever updated them,
- * so they answered "unknown"/absent for the life of every node. Both are now
- * derived at read time from their real sources - {@code runtime.presence} and
- * {@code runtime.node_host_key} - and the columns survive only for the
- * expand/contract window.
+ * RUNTIME · {@code runtime.node}. {@code health} and {@code owning_gateway} are
+ * deliberately unmapped: they are derived at read time from
+ * {@code runtime.presence} and {@code runtime.node_host_key}, and the columns
+ * survive only for the expand/contract window.
  */
 @Table(schema = "runtime", name = "node")
 public record Node(@Id UUID id, String name, String nodePolicyName, JsonNode resolvedLabels, String connectorKind,

@@ -108,7 +108,6 @@ public final class AuditChainVerifier {
 		return walk(fromOldest(newestPrune), chainInSeqOrder);
 	}
 
-	/** A walk from the oldest retained row, anchored by the newest prune. */
 	public static Walk fromOldest(AuditEvent newestPrune) {
 		return new Walk(newestPrune);
 	}

@@ -24,15 +24,12 @@ public interface AuditEventRepository extends ReactiveCrudRepository<AuditEvent,
 	@Query("SELECT * FROM runtime.audit_event ORDER BY seq")
 	Flux<AuditEvent> findChainOrdered();
 
-	/** At most {@code limit} rows from {@code fromSeq} on, in seq order. */
 	@Query("SELECT * FROM runtime.audit_event WHERE seq >= :fromSeq ORDER BY seq LIMIT :limit")
 	Flux<AuditEvent> findChainFrom(long fromSeq, int limit);
 
-	/** The newest row, by seq: the chain head. */
 	@Query("SELECT * FROM runtime.audit_event ORDER BY seq DESC LIMIT 1")
 	Mono<AuditEvent> findHead();
 
-	/** The newest row with this action, by seq. */
 	@Query("SELECT * FROM runtime.audit_event WHERE action = :action ORDER BY seq DESC LIMIT 1")
 	Mono<AuditEvent> findNewestByAction(String action);
 

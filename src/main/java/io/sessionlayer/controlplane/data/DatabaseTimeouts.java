@@ -17,7 +17,6 @@ public final class DatabaseTimeouts {
 	private DatabaseTimeouts() {
 	}
 
-	/** Whether the error, or any of its causes, is such a statement. */
 	public static boolean isTimeout(Throwable error) {
 		for (Throwable cause = error; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
 			if (cause instanceof R2dbcException r2dbc) {

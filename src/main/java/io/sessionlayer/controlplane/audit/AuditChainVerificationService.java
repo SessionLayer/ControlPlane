@@ -33,7 +33,6 @@ public class AuditChainVerificationService {
 		this.store = store;
 	}
 
-	/** Thrown when a verification is already running on this replica. */
 	public static final class VerificationBusyException extends RuntimeException {
 
 		VerificationBusyException() {

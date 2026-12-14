@@ -160,7 +160,6 @@ public class CaRotationStepService {
 		return ApiProblemException.conflict("CA " + caId + " stopped being incoming while it was promoted");
 	}
 
-	/** Whether the error, or any of its causes, is that refusal. */
 	private static boolean refusedWithoutKey(Throwable error) {
 		for (Throwable cause = error; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
 			if (cause instanceof R2dbcException r2dbc && NO_KEY_MATERIAL.equals(r2dbc.getSqlState())) {
