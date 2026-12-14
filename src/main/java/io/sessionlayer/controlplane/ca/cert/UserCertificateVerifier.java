@@ -46,7 +46,10 @@ public final class UserCertificateVerifier {
 	private UserCertificateVerifier() {
 	}
 
-	/** {@code trustedCa} is the trusted-CA line the certificate chained to, when resolved. */
+	/**
+	 * {@code trustedCa} is the trusted-CA line the certificate chained to, when
+	 * resolved.
+	 */
 	public record Verdict(boolean resolved, String identity, List<String> principals, String reason, String trustedCa) {
 
 		static Verdict fail(String reason) {
